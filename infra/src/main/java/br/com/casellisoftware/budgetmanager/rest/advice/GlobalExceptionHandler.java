@@ -31,6 +31,8 @@ import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRatioMismatchExc
 import br.com.casellisoftware.budgetmanager.domain.subscription.exception.SubscriptionAlreadyEndedException;
 import br.com.casellisoftware.budgetmanager.domain.subscription.exception.SubscriptionNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.subscriptioncharge.exception.SubscriptionChargeNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagHierarchyViolationException;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.wallet.exception.IllegalWalletStateTransitionException;
 import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletAllocationExceededException;
 import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletCurrencyMismatchException;
@@ -354,6 +356,28 @@ public class GlobalExceptionHandler {
         problem.setTitle("ReservedBudget not found");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
         return problemResponse(HttpStatus.NOT_FOUND, problem);
+    }
+
+    @ExceptionHandler(TagNotFoundException.class)
+    public ResponseEntity<ProblemDetail> handleTagNotFound(TagNotFoundException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.NOT_FOUND,
+                ex.getMessage()
+        );
+        problem.setTitle("Tag not found");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        return problemResponse(HttpStatus.NOT_FOUND, problem);
+    }
+
+    @ExceptionHandler(TagHierarchyViolationException.class)
+    public ResponseEntity<ProblemDetail> handleTagHierarchyViolation(TagHierarchyViolationException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.UNPROCESSABLE_ENTITY,
+                ex.getMessage()
+        );
+        problem.setTitle("Tag hierarchy violation");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        return problemResponse(HttpStatus.UNPROCESSABLE_ENTITY, problem);
     }
 
     @ExceptionHandler(BulletNotInWalletException.class)
