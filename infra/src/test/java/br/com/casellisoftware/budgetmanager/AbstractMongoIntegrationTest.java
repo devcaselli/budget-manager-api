@@ -13,6 +13,7 @@ import br.com.casellisoftware.budgetmanager.persistence.reservedbudget.ReservedB
 import br.com.casellisoftware.budgetmanager.persistence.subscription.SubscriptionDocument;
 import br.com.casellisoftware.budgetmanager.persistence.subscriptioncharge.SubscriptionChargeDocument;
 import br.com.casellisoftware.budgetmanager.persistence.sync.SyncPreferenceDocument;
+import br.com.casellisoftware.budgetmanager.persistence.tag.TagDocument;
 import br.com.casellisoftware.budgetmanager.persistence.wallet.WalletDocument;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +42,7 @@ public abstract class AbstractMongoIntegrationTest {
             PaymentDocument.class,
             ReservedBudgetDocument.class,
             SubscriptionChargeDocument.class,
+            TagDocument.class,
             SubscriptionDocument.class,
             SyncPreferenceDocument.class,
             WalletDocument.class
