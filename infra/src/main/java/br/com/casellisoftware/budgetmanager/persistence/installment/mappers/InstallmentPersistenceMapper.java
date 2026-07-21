@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Currency;
+import java.util.Set;
 
 @Mapper(config = ProjectMapper.class)
 public interface InstallmentPersistenceMapper {
@@ -73,7 +74,8 @@ public interface InstallmentPersistenceMapper {
                 document.isDeleted(),
                 document.getDeletedAt(),
                 document.getFlag() == null ? FlagEnum.NONE : document.getFlag(),
-                document.getOwnerId() == null ? Installment.LEGACY_OWNER_ID : document.getOwnerId()
+                document.getOwnerId() == null ? Installment.LEGACY_OWNER_ID : document.getOwnerId(),
+                document.getTagIds() == null ? Set.of() : document.getTagIds()
         );
     }
 

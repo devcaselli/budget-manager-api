@@ -6,6 +6,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
+import java.util.Set;
 
 public record InstallmentResponseDto(
         String id,
@@ -26,6 +27,7 @@ public record InstallmentResponseDto(
         boolean shared,
         BigDecimal ownerRatio,
         BigDecimal effectiveOriginalValue,
-        BigDecimal effectiveInstallmentValue
+        BigDecimal effectiveInstallmentValue,
+        Set<String> tagIds
 ) {
 }

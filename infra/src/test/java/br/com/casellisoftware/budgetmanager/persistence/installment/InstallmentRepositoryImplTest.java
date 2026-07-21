@@ -252,4 +252,35 @@ class InstallmentRepositoryImplTest extends AbstractMongoIntegrationTest {
         assertThat(firstPage.totalPages()).isEqualTo(2);
         assertThat(secondPage.content()).hasSize(1);
     }
+
+    @Test
+    void save_thenFindById_roundTripsTagIds() {
+        Installment withTags = installment("Notebook", "cc1", "w1", YearMonth.of(2026, 5), 6, "6000.00", "1000.00")
+                .patch(br.com.casellisoftware.budgetmanager.domain.installment.InstallmentPatch.empty()
+                        .withTagIds(java.util.Set.of("tag-1", "tag-2")));
+
+        Installment saved = repository.save(withTags);
+
+        assertThat(repository.findById(saved.getId()))
+                .isPresent()
+                .get()
+                .extracting(Installment::getTagIds)
+                .isEqualTo(java.util.Set.of("tag-1", "tag-2"));
+    }
+
+    @Test
+    void findById_legacyDocumentWithoutTagIds_rehydratesAsEmptySet() {
+        Installment saved = repository.save(installment(
+                "Notebook", "cc1", "w1", YearMonth.of(2026, 5), 6, "6000.00", "1000.00"));
+
+        // Simulate a pre-existing document written before the tagIds field existed.
+        mongoOperations.getCollection("installmentDocument")
+                .updateOne(new Document("_id", saved.getId()), new Document("$unset", new Document("tagIds", "")));
+
+        assertThat(repository.findById(saved.getId()))
+                .isPresent()
+                .get()
+                .extracting(Installment::getTagIds)
+                .isEqualTo(java.util.Set.of());
+    }
 }

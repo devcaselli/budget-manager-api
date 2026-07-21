@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
+import java.util.Set;
 
 @Document
 @Getter
@@ -75,6 +76,8 @@ public class InstallmentDocument {
 
     private FlagEnum flag;
 
+    private Set<String> tagIds;
+
     public InstallmentDocument(String id,
                                Long version,
                                String description,
@@ -93,6 +96,6 @@ public class InstallmentDocument {
                                FlagEnum flag) {
         this(id, br.com.casellisoftware.budgetmanager.domain.installment.Installment.LEGACY_OWNER_ID, version, description, null,
                 originalAmount, installmentAmount, currency, installmentNumber, purchaseDate, lastInstallmentDate,
-                creditCardId, sourceExpenseId, sourceWalletId, sourceEffectiveMonth, deleted, deletedAt, flag);
+                creditCardId, sourceExpenseId, sourceWalletId, sourceEffectiveMonth, deleted, deletedAt, flag, null);
     }
 }

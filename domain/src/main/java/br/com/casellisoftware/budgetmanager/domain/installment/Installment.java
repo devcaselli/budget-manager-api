@@ -10,6 +10,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -34,7 +35,8 @@ public record Installment(
         YearMonth sourceEffectiveMonth,
         boolean deleted,
         LocalDateTime deletedAt,
-        FlagEnum flag
+        FlagEnum flag,
+        Set<String> tagIds
 ) implements FlagAware {
 
     public static final String LEGACY_OWNER_ID = "legacy";
@@ -52,6 +54,7 @@ public record Installment(
         sourceWalletId = normalizeSourceWalletId(sourceWalletId);
         sourceEffectiveMonth = Objects.requireNonNull(sourceEffectiveMonth, "sourceEffectiveMonth must not be null");
         flag = flag == null ? FlagEnum.NONE : flag;
+        tagIds = tagIds == null ? Set.of() : Set.copyOf(tagIds);
 
         validateInvariants(
                 originalValue,
@@ -94,7 +97,8 @@ public record Installment(
                 sourceEffectiveMonth,
                 deleted,
                 deletedAt,
-                flag
+                flag,
+                Set.of()
         );
     }
 
@@ -195,6 +199,24 @@ public record Installment(
                                      FlagEnum flag,
                                      Clock clock,
                                      String ownerId) {
+        return create(description, details, originalValue, installmentValue, installmentNumber, purchaseDate,
+                creditCardId, sourceExpenseId, sourceWalletId, sourceEffectiveMonth, flag, clock, ownerId, Set.of());
+    }
+
+    public static Installment create(String description,
+                                     String details,
+                                     Money originalValue,
+                                     Money installmentValue,
+                                     int installmentNumber,
+                                     LocalDate purchaseDate,
+                                     String creditCardId,
+                                     String sourceExpenseId,
+                                     String sourceWalletId,
+                                     YearMonth sourceEffectiveMonth,
+                                     FlagEnum flag,
+                                     Clock clock,
+                                     String ownerId,
+                                     Set<String> tagIds) {
         Objects.requireNonNull(clock, "clock must not be null");
         if (purchaseDate.isAfter(LocalDate.now(clock))) {
             throw new IllegalArgumentException("purchaseDate must not be in the future");
@@ -216,7 +238,8 @@ public record Installment(
                 sourceEffectiveMonth,
                 false,
                 null,
-                flag
+                flag,
+                tagIds
         );
     }
 
@@ -283,7 +306,8 @@ public record Installment(
                 sourceEffectiveMonth,
                 deleted,
                 deletedAt,
-                flag
+                flag,
+                Set.of()
         );
     }
 
@@ -303,6 +327,28 @@ public record Installment(
                                       LocalDateTime deletedAt,
                                       FlagEnum flag,
                                       String ownerId) {
+        return rebuild(id, description, details, originalValue, installmentValue, installmentNumber, purchaseDate,
+                lastInstallmentDate, creditCardId, sourceExpenseId, sourceWalletId, sourceEffectiveMonth, deleted,
+                deletedAt, flag, ownerId, Set.of());
+    }
+
+    public static Installment rebuild(String id,
+                                      String description,
+                                      String details,
+                                      Money originalValue,
+                                      Money installmentValue,
+                                      int installmentNumber,
+                                      LocalDate purchaseDate,
+                                      YearMonth lastInstallmentDate,
+                                      String creditCardId,
+                                      String sourceExpenseId,
+                                      String sourceWalletId,
+                                      YearMonth sourceEffectiveMonth,
+                                      boolean deleted,
+                                      LocalDateTime deletedAt,
+                                      FlagEnum flag,
+                                      String ownerId,
+                                      Set<String> tagIds) {
         return new Installment(
                 id,
                 ownerId,
@@ -319,7 +365,8 @@ public record Installment(
                 sourceEffectiveMonth,
                 deleted,
                 deletedAt,
-                flag
+                flag,
+                tagIds
         );
     }
 
@@ -344,7 +391,8 @@ public record Installment(
                 this.sourceEffectiveMonth,
                 true,
                 LocalDateTime.now(clock),
-                this.flag
+                this.flag,
+                this.tagIds
         );
     }
 
@@ -403,7 +451,8 @@ public record Installment(
                 resolvedEffectiveMonth,
                 this.deleted,
                 this.deletedAt,
-                patch.flag().orElse(this.flag)
+                patch.flag().orElse(this.flag),
+                patch.tagIds().orElse(this.tagIds)
         );
     }
 
@@ -469,6 +518,10 @@ public record Installment(
 
     public LocalDateTime getDeletedAt() {
         return deletedAt;
+    }
+
+    public Set<String> getTagIds() {
+        return tagIds;
     }
 
     @Override

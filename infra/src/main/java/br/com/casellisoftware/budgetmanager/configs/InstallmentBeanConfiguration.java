@@ -20,6 +20,7 @@ import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalD
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -73,7 +74,8 @@ public class InstallmentBeanConfiguration {
 
     @Bean
     public PatchInstallmentBoundary patchInstallmentBoundary(InstallmentRepository repo,
-                                                              FindCreditCardByIdBoundary findCreditCardByIdBoundary) {
-        return new PatchInstallmentUseCase(repo, findCreditCardByIdBoundary);
+                                                              FindCreditCardByIdBoundary findCreditCardByIdBoundary,
+                                                              TagRepository tagRepository) {
+        return new PatchInstallmentUseCase(repo, findCreditCardByIdBoundary, tagRepository);
     }
 }

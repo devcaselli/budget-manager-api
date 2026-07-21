@@ -46,7 +46,8 @@ public interface InstallmentRestMapper {
                 request.sourceEffectiveMonth(),
                 request.purchaseDate(),
                 request.creditCardId(),
-                null  // ownerId set by controller via withOwnerId()
+                null,  // ownerId set by controller via withOwnerId()
+                request.tagIds()
         );
     }
 }

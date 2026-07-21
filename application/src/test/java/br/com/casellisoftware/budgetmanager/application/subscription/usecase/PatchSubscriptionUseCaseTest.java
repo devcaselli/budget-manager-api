@@ -9,6 +9,8 @@ import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepo
 import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionState;
 import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionVersion;
 import br.com.casellisoftware.budgetmanager.domain.subscription.exception.SubscriptionNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -23,6 +25,7 @@ import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -42,11 +45,68 @@ class PatchSubscriptionUseCaseTest {
     @Mock
     private SubscriptionRepository subscriptionRepository;
 
+    @Mock
+    private TagRepository tagRepository;
+
     private PatchSubscriptionUseCase useCase;
 
     @BeforeEach
     void setUp() {
-        useCase = new PatchSubscriptionUseCase(subscriptionRepository, FIXED_CLOCK);
+        useCase = new PatchSubscriptionUseCase(subscriptionRepository, FIXED_CLOCK, tagRepository);
+    }
+
+    @Test
+    void execute_patchTagIds_validatesOwnershipAndAssigns() {
+        Subscription existing = subscription();
+        PatchSubscriptionInput input = new PatchSubscriptionInput(
+                "subscription-1", null, null, null, FlagEnum.NONE, "legacy", null, Set.of("tag-1"));
+        when(subscriptionRepository.findById("subscription-1", "legacy")).thenReturn(Optional.of(existing));
+        when(subscriptionRepository.save(any(Subscription.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(tagRepository.existsByIdAndOwner("tag-1", "legacy")).thenReturn(true);
+
+        SubscriptionOutput output = useCase.execute(input);
+
+        assertThat(output.tagIds()).containsExactly("tag-1");
+    }
+
+    @Test
+    void execute_patchTagIds_emptySetClearsWithoutValidation() {
+        Subscription existing = subscription();
+        PatchSubscriptionInput input = new PatchSubscriptionInput(
+                "subscription-1", null, null, null, FlagEnum.NONE, "legacy", null, Set.of());
+        when(subscriptionRepository.findById("subscription-1", "legacy")).thenReturn(Optional.of(existing));
+        when(subscriptionRepository.save(any(Subscription.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SubscriptionOutput output = useCase.execute(input);
+
+        assertThat(output.tagIds()).isEmpty();
+        verify(tagRepository, never()).existsByIdAndOwner(any(), any());
+    }
+
+    @Test
+    void execute_patchTagIds_unknownTag_throwsTagNotFoundException() {
+        Subscription existing = subscription();
+        PatchSubscriptionInput input = new PatchSubscriptionInput(
+                "subscription-1", null, null, null, FlagEnum.NONE, "legacy", null, Set.of("missing-tag"));
+        when(subscriptionRepository.findById("subscription-1", "legacy")).thenReturn(Optional.of(existing));
+        when(tagRepository.existsByIdAndOwner("missing-tag", "legacy")).thenReturn(false);
+
+        assertThatThrownBy(() -> useCase.execute(input))
+                .isInstanceOf(TagNotFoundException.class);
+        verify(subscriptionRepository, never()).save(any());
+    }
+
+    @Test
+    void execute_noTagIdsProvided_doesNotTouchTagsOrValidate() {
+        Subscription existing = subscription().withTagIds(Set.of("tag-existing"));
+        PatchSubscriptionInput input = new PatchSubscriptionInput("subscription-1", "music", null);
+        when(subscriptionRepository.findById("subscription-1", "legacy")).thenReturn(Optional.of(existing));
+        when(subscriptionRepository.save(any(Subscription.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SubscriptionOutput output = useCase.execute(input);
+
+        assertThat(output.tagIds()).containsExactly("tag-existing");
+        verify(tagRepository, never()).existsByIdAndOwner(any(), any());
     }
 
     @Test

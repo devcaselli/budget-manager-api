@@ -12,6 +12,7 @@ import org.mapstruct.Mapper;
 
 import java.util.Currency;
 import java.util.List;
+import java.util.Set;
 
 @Mapper(config = ProjectMapper.class)
 public interface SubscriptionPersistenceMapper {
@@ -41,7 +42,8 @@ public interface SubscriptionPersistenceMapper {
                 subscription.getStartMonth(),
                 subscription.getEndMonth(),
                 versions,
-                subscription.getCreditCardId()
+                subscription.getCreditCardId(),
+                subscription.getTagIds()
         );
     }
 
@@ -66,7 +68,8 @@ public interface SubscriptionPersistenceMapper {
                 versions,
                 document.getFlag() == null ? FlagEnum.NONE : document.getFlag(),
                 document.getOwnerId() == null ? Subscription.LEGACY_OWNER_ID : document.getOwnerId(),
-                document.getCreditCardId()
+                document.getCreditCardId(),
+                document.getTagIds() == null ? Set.of() : document.getTagIds()
         );
     }
 

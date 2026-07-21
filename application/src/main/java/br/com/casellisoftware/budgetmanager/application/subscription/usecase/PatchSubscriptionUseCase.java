@@ -9,6 +9,8 @@ import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
 import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionPatch;
 import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
 import br.com.casellisoftware.budgetmanager.domain.subscription.exception.SubscriptionNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -22,10 +24,12 @@ public class PatchSubscriptionUseCase implements PatchSubscriptionBoundary {
 
     private final SubscriptionRepository subscriptionRepository;
     private final Clock clock;
+    private final TagRepository tagRepository;
 
-    public PatchSubscriptionUseCase(SubscriptionRepository subscriptionRepository, Clock clock) {
+    public PatchSubscriptionUseCase(SubscriptionRepository subscriptionRepository, Clock clock, TagRepository tagRepository) {
         this.subscriptionRepository = subscriptionRepository;
         this.clock = clock;
+        this.tagRepository = Objects.requireNonNull(tagRepository, "tagRepository must not be null");
     }
 
     @Override
@@ -35,6 +39,15 @@ public class PatchSubscriptionUseCase implements PatchSubscriptionBoundary {
 
         Subscription existing = subscriptionRepository.findById(input.id(), input.ownerId())
                 .orElseThrow(() -> new SubscriptionNotFoundException(input.id()));
+
+        // Validate every tagId exists and belongs to the owner before applying patch
+        if (input.tagIds() != null && !input.tagIds().isEmpty()) {
+            for (String tagId : input.tagIds()) {
+                if (!tagRepository.existsByIdAndOwner(tagId, input.ownerId())) {
+                    throw new TagNotFoundException(tagId);
+                }
+            }
+        }
 
         SubscriptionPatch patch = PatchSubscriptionInputAssembler.toPatch(input, existing.getCurrency());
         YearMonth effectiveMonth = input.effectiveMonth() != null ? input.effectiveMonth() : YearMonth.now(clock);

@@ -20,7 +20,8 @@ public final class SubscriptionOutputAssembler {
                         .map(SubscriptionOutputAssembler::fromVersion)
                         .toList(),
                 subscription.getFlag(),
-                subscription.getCreditCardId()
+                subscription.getCreditCardId(),
+                subscription.getTagIds()
         );
     }
 

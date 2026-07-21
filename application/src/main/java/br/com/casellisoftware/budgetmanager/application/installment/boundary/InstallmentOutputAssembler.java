@@ -56,7 +56,8 @@ public final class InstallmentOutputAssembler {
                 shared,
                 ownerRatio,
                 effectiveOriginalValue,
-                effectiveInstallmentValue
+                effectiveInstallmentValue,
+                installment.getTagIds()
         );
     }
 }

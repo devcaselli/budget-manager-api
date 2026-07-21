@@ -10,6 +10,8 @@ import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentPatch;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -21,11 +23,14 @@ public class PatchInstallmentUseCase implements PatchInstallmentBoundary {
 
     private final InstallmentRepository installmentRepository;
     private final FindCreditCardByIdBoundary findCreditCardByIdBoundary;
+    private final TagRepository tagRepository;
 
     public PatchInstallmentUseCase(InstallmentRepository installmentRepository,
-                                   FindCreditCardByIdBoundary findCreditCardByIdBoundary) {
+                                   FindCreditCardByIdBoundary findCreditCardByIdBoundary,
+                                   TagRepository tagRepository) {
         this.installmentRepository = Objects.requireNonNull(installmentRepository, "installmentRepository must not be null");
         this.findCreditCardByIdBoundary = Objects.requireNonNull(findCreditCardByIdBoundary, "findCreditCardByIdBoundary must not be null");
+        this.tagRepository = Objects.requireNonNull(tagRepository, "tagRepository must not be null");
     }
 
     @Override
@@ -38,6 +43,15 @@ public class PatchInstallmentUseCase implements PatchInstallmentBoundary {
         // Validate new creditCardId belongs to owner before applying patch
         if (input.creditCardId() != null) {
             findCreditCardByIdBoundary.findById(input.creditCardId(), input.ownerId());
+        }
+
+        // Validate every tagId exists and belongs to the owner before applying patch
+        if (input.tagIds() != null && !input.tagIds().isEmpty()) {
+            for (String tagId : input.tagIds()) {
+                if (!tagRepository.existsByIdAndOwner(tagId, input.ownerId())) {
+                    throw new TagNotFoundException(tagId);
+                }
+            }
         }
 
         InstallmentPatch patch = PatchInstallmentInputAssembler.toPatch(input, existing);

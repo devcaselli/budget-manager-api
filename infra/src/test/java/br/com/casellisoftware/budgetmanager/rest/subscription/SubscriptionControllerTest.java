@@ -12,6 +12,7 @@ import br.com.casellisoftware.budgetmanager.application.subscription.boundary.Su
 import br.com.casellisoftware.budgetmanager.application.subscription.boundary.SubscriptionVersionOutput;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.domain.subscription.exception.SubscriptionNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
 import br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler;
 import br.com.casellisoftware.budgetmanager.rest.subscription.dtos.PagedSubscriptionResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.subscription.dtos.SubscriptionPatchRequestDto;
@@ -31,6 +32,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Set;
 
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.matchesPattern;
@@ -188,6 +190,56 @@ class SubscriptionControllerTest {
     }
 
     @Test
+    void patch_withTagIds_returns200WithTagsInBody() throws Exception {
+        PatchSubscriptionInput input = new PatchSubscriptionInput(
+                "subscription-1", null, null, null, br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum.NONE,
+                "legacy", null, Set.of("tag-1", "tag-2"));
+        SubscriptionOutput output = outputWithTags("subscription-1", Set.of("tag-1", "tag-2"));
+        SubscriptionResponseDto response = responseWithTags("subscription-1", Set.of("tag-1", "tag-2"));
+
+        when(mapper.toPatchInput(eq("subscription-1"), any(SubscriptionPatchRequestDto.class))).thenReturn(input);
+        when(patchSubscriptionBoundary.execute(input)).thenReturn(output);
+        when(mapper.toResponse(output)).thenReturn(response);
+
+        String body = """
+                {
+                    "creditCardId": "cc-1",
+                    "tagIds": ["tag-1", "tag-2"]
+                }
+                """;
+
+        mockMvc.perform(patch(SUBSCRIPTIONS_PATH + "/subscription-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tagIds", containsInAnyOrder("tag-1", "tag-2")));
+    }
+
+    @Test
+    void patch_withUnknownTagId_returns404() throws Exception {
+        PatchSubscriptionInput input = new PatchSubscriptionInput(
+                "subscription-1", null, null, null, br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum.NONE,
+                "legacy", null, Set.of("missing-tag"));
+
+        when(mapper.toPatchInput(eq("subscription-1"), any(SubscriptionPatchRequestDto.class))).thenReturn(input);
+        when(patchSubscriptionBoundary.execute(input)).thenThrow(new TagNotFoundException("missing-tag"));
+
+        String body = """
+                {
+                    "creditCardId": "cc-1",
+                    "tagIds": ["missing-tag"]
+                }
+                """;
+
+        mockMvc.perform(patch(SUBSCRIPTIONS_PATH + "/subscription-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.title").value("Tag not found"));
+    }
+
+    @Test
     void findById_whenFound_returns200WithBody() throws Exception {
         SubscriptionOutput output = output("subscription-1", "Netflix");
         SubscriptionResponseDto response = response("subscription-1", "Netflix");
@@ -295,6 +347,36 @@ class SubscriptionControllerTest {
                 YearMonth.of(2026, 5),
                 null,
                 List.of(new SubscriptionVersionResponseDto(YearMonth.of(2026, 5), new BigDecimal("55.90")))
+        );
+    }
+
+    private static SubscriptionOutput outputWithTags(String id, Set<String> tagIds) {
+        return new SubscriptionOutput(
+                id,
+                "Netflix",
+                "BRL",
+                "PRODUCTION",
+                YearMonth.of(2026, 5),
+                null,
+                List.of(new SubscriptionVersionOutput(YearMonth.of(2026, 5), new BigDecimal("55.90"))),
+                br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum.NONE,
+                "cc-1",
+                tagIds
+        );
+    }
+
+    private static SubscriptionResponseDto responseWithTags(String id, Set<String> tagIds) {
+        return new SubscriptionResponseDto(
+                id,
+                "Netflix",
+                "BRL",
+                "PRODUCTION",
+                YearMonth.of(2026, 5),
+                null,
+                List.of(new SubscriptionVersionResponseDto(YearMonth.of(2026, 5), new BigDecimal("55.90"))),
+                br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum.NONE,
+                "cc-1",
+                tagIds
         );
     }
 }

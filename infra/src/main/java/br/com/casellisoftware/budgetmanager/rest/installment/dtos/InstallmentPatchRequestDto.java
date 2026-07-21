@@ -9,6 +9,7 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.Set;
 
 public record InstallmentPatchRequestDto(
 
@@ -32,6 +33,12 @@ public record InstallmentPatchRequestDto(
 
         LocalDate purchaseDate,
 
-        String creditCardId
+        String creditCardId,
+
+        /**
+         * {@code null} (absent from the JSON body) means "do not touch the current tags".
+         * An empty array clears all tags; a non-empty array replaces the whole set.
+         */
+        Set<String> tagIds
 ) {
 }

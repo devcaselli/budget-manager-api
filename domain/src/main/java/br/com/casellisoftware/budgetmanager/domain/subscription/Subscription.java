@@ -38,6 +38,7 @@ public final class Subscription implements FlagAware {
     private final List<SubscriptionVersion> versions;
     private final FlagEnum flag;
     private final String creditCardId;
+    private final Set<String> tagIds;
 
     public Subscription(String id,
                         String description,
@@ -47,7 +48,7 @@ public final class Subscription implements FlagAware {
                         SubscriptionState state,
                         List<SubscriptionVersion> versions,
                         FlagEnum flag) {
-        this(id, LEGACY_OWNER_ID, description, currency, startMonth, endMonth, state, versions, flag, null);
+        this(id, LEGACY_OWNER_ID, description, currency, startMonth, endMonth, state, versions, flag, null, null);
     }
 
     public Subscription(String id,
@@ -59,7 +60,7 @@ public final class Subscription implements FlagAware {
                         SubscriptionState state,
                         List<SubscriptionVersion> versions,
                         FlagEnum flag) {
-        this(id, ownerId, description, currency, startMonth, endMonth, state, versions, flag, null);
+        this(id, ownerId, description, currency, startMonth, endMonth, state, versions, flag, null, null);
     }
 
     public Subscription(String id,
@@ -72,6 +73,20 @@ public final class Subscription implements FlagAware {
                         List<SubscriptionVersion> versions,
                         FlagEnum flag,
                         String creditCardId) {
+        this(id, ownerId, description, currency, startMonth, endMonth, state, versions, flag, creditCardId, null);
+    }
+
+    public Subscription(String id,
+                        String ownerId,
+                        String description,
+                        Currency currency,
+                        YearMonth startMonth,
+                        YearMonth endMonth,
+                        SubscriptionState state,
+                        List<SubscriptionVersion> versions,
+                        FlagEnum flag,
+                        String creditCardId,
+                        Set<String> tagIds) {
         this.id = id;
         this.ownerId = requireNonBlank(ownerId, "ownerId");
         this.description = validateDescription(description);
@@ -87,6 +102,7 @@ public final class Subscription implements FlagAware {
         validateVersionCurrencies(this.currency, this.versions);
         this.flag = flag == null ? FlagEnum.NONE : flag;
         this.creditCardId = normalizeCreditCardId(creditCardId);
+        this.tagIds = tagIds == null ? Set.of() : Set.copyOf(tagIds);
     }
 
     public static Subscription create(String description,
@@ -121,7 +137,8 @@ public final class Subscription implements FlagAware {
                 Objects.requireNonNull(state, "state must not be null"),
                 List.of(initialVersion),
                 flag,
-                requiredCreditCardId
+                requiredCreditCardId,
+                null
         );
     }
 
@@ -158,7 +175,21 @@ public final class Subscription implements FlagAware {
                                        FlagEnum flag,
                                        String ownerId,
                                        String creditCardId) {
-        return new Subscription(id, ownerId, description, currency, startMonth, endMonth, state, versions, flag, creditCardId);
+        return rebuild(id, description, currency, startMonth, endMonth, state, versions, flag, ownerId, creditCardId, null);
+    }
+
+    public static Subscription rebuild(String id,
+                                       String description,
+                                       Currency currency,
+                                       YearMonth startMonth,
+                                       YearMonth endMonth,
+                                       SubscriptionState state,
+                                       List<SubscriptionVersion> versions,
+                                       FlagEnum flag,
+                                       String ownerId,
+                                       String creditCardId,
+                                       Set<String> tagIds) {
+        return new Subscription(id, ownerId, description, currency, startMonth, endMonth, state, versions, flag, creditCardId, tagIds);
     }
 
     public Subscription rename(String description) {
@@ -166,7 +197,7 @@ public final class Subscription implements FlagAware {
         if (Objects.equals(this.description, renamedDescription)) {
             return this;
         }
-        return new Subscription(this.id, this.ownerId, renamedDescription, this.currency, this.startMonth, this.endMonth, this.state, this.versions, this.flag, this.creditCardId);
+        return new Subscription(this.id, this.ownerId, renamedDescription, this.currency, this.startMonth, this.endMonth, this.state, this.versions, this.flag, this.creditCardId, this.tagIds);
     }
 
     public Subscription withCreditCardId(String creditCardId) {
@@ -174,7 +205,19 @@ public final class Subscription implements FlagAware {
         if (Objects.equals(this.creditCardId, normalized)) {
             return this;
         }
-        return new Subscription(this.id, this.ownerId, this.description, this.currency, this.startMonth, this.endMonth, this.state, this.versions, this.flag, normalized);
+        return new Subscription(this.id, this.ownerId, this.description, this.currency, this.startMonth, this.endMonth, this.state, this.versions, this.flag, normalized, this.tagIds);
+    }
+
+    /**
+     * {@code null} means "not provided". A non-null {@code tagIds} — including an empty set —
+     * replaces the whole tag set (mirrors {@code InstallmentPatch}'s tagIds semantics).
+     */
+    public Subscription withTagIds(Set<String> tagIds) {
+        Set<String> normalized = tagIds == null ? this.tagIds : Set.copyOf(tagIds);
+        if (Objects.equals(this.tagIds, normalized)) {
+            return this;
+        }
+        return new Subscription(this.id, this.ownerId, this.description, this.currency, this.startMonth, this.endMonth, this.state, this.versions, this.flag, this.creditCardId, normalized);
     }
 
     public Subscription addVersion(YearMonth effectiveMonth, Money amount) {
@@ -202,7 +245,7 @@ public final class Subscription implements FlagAware {
                 .collect(Collectors.toCollection(ArrayList::new));
         updatedVersions.add(newVersion);
 
-        return new Subscription(this.id, this.ownerId, this.description, this.currency, this.startMonth, this.endMonth, this.state, updatedVersions, this.flag, this.creditCardId);
+        return new Subscription(this.id, this.ownerId, this.description, this.currency, this.startMonth, this.endMonth, this.state, updatedVersions, this.flag, this.creditCardId, this.tagIds);
     }
 
     public Subscription applyPatch(SubscriptionPatch patch, YearMonth currentMonth) {
@@ -214,7 +257,7 @@ public final class Subscription implements FlagAware {
 
         Subscription patched = this;
         if (patch.flag().isPresent() && !Objects.equals(this.flag, patch.flag().get())) {
-            patched = new Subscription(this.id, this.ownerId, this.description, this.currency, this.startMonth, this.endMonth, this.state, this.versions, patch.flag().get(), this.creditCardId);
+            patched = new Subscription(this.id, this.ownerId, this.description, this.currency, this.startMonth, this.endMonth, this.state, this.versions, patch.flag().get(), this.creditCardId, this.tagIds);
         }
         if (patch.description().isPresent()) {
             patched = patched.rename(patch.description().get());
@@ -224,6 +267,9 @@ public final class Subscription implements FlagAware {
         }
         if (patch.creditCardId().isPresent()) {
             patched = patched.withCreditCardId(patch.creditCardId().get());
+        }
+        if (patch.tagIds().isPresent()) {
+            patched = patched.withTagIds(patch.tagIds().get());
         }
         return patched;
     }
@@ -236,7 +282,7 @@ public final class Subscription implements FlagAware {
         if (normalizedEndMonth.isBefore(this.startMonth)) {
             throw new EndMonthBeforeStartMonthException(this.startMonth, normalizedEndMonth);
         }
-        return new Subscription(this.id, this.ownerId, this.description, this.currency, this.startMonth, normalizedEndMonth, this.state, this.versions, this.flag, this.creditCardId);
+        return new Subscription(this.id, this.ownerId, this.description, this.currency, this.startMonth, normalizedEndMonth, this.state, this.versions, this.flag, this.creditCardId, this.tagIds);
     }
 
     public Money resolveAmount(YearMonth month) {
@@ -295,6 +341,10 @@ public final class Subscription implements FlagAware {
 
     public String getCreditCardId() {
         return creditCardId;
+    }
+
+    public Set<String> getTagIds() {
+        return tagIds;
     }
 
     @Override

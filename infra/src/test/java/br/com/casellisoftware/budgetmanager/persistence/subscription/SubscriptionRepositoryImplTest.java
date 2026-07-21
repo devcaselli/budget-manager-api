@@ -160,4 +160,36 @@ class SubscriptionRepositoryImplTest extends AbstractMongoIntegrationTest {
         assertThat(result.totalElements()).isEqualTo(3);
         assertThat(result.totalPages()).isEqualTo(2);
     }
+
+    @Test
+    void save_thenFindById_roundTripsTagIds() {
+        Subscription withTags = Subscription.create("Netflix", BRL, Money.of("55.90"), YearMonth.of(2026, 5),
+                        SubscriptionState.PRODUCTION, FlagEnum.NONE, "cc-test")
+                .withTagIds(java.util.Set.of("tag-1", "tag-2"));
+
+        Subscription saved = repository.save(withTags);
+
+        assertThat(repository.findById(saved.getId()))
+                .isPresent()
+                .get()
+                .extracting(Subscription::getTagIds)
+                .isEqualTo(java.util.Set.of("tag-1", "tag-2"));
+    }
+
+    @Test
+    void findById_legacyDocumentWithoutTagIds_rehydratesAsEmptySet() {
+        Subscription saved = repository.save(
+                Subscription.create("Netflix", BRL, Money.of("55.90"), YearMonth.of(2026, 5),
+                        SubscriptionState.PRODUCTION, FlagEnum.NONE, "cc-test"));
+
+        // Simulate a pre-existing document written before the tagIds field existed.
+        mongoOperations.getCollection("subscription")
+                .updateOne(new Document("_id", saved.getId()), new Document("$unset", new Document("tagIds", "")));
+
+        assertThat(repository.findById(saved.getId()))
+                .isPresent()
+                .get()
+                .extracting(Subscription::getTagIds)
+                .isEqualTo(java.util.Set.of());
+    }
 }

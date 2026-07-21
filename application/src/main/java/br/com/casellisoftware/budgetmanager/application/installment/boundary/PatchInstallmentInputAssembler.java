@@ -28,6 +28,7 @@ public final class PatchInstallmentInputAssembler {
                 .withInstallmentNumber(input.installmentNumber())
                 .withSourceEffectiveMonth(input.sourceEffectiveMonth())
                 .withPurchaseDate(input.purchaseDate())
-                .withCreditCardId(input.creditCardId());
+                .withCreditCardId(input.creditCardId())
+                .withTagIds(input.tagIds());
     }
 }

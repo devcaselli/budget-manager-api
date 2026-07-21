@@ -24,6 +24,7 @@ import br.com.casellisoftware.budgetmanager.domain.creditcard.CreditCardReposito
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagManager;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
 import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -42,8 +43,9 @@ public class SubscriptionBeanConfiguration {
 
     @Bean
     public PatchSubscriptionBoundary patchSubscriptionBoundary(SubscriptionRepository subscriptionRepository,
-                                                               Clock clock) {
-        PatchSubscriptionUseCase useCase = new PatchSubscriptionUseCase(subscriptionRepository, clock);
+                                                               Clock clock,
+                                                               TagRepository tagRepository) {
+        PatchSubscriptionUseCase useCase = new PatchSubscriptionUseCase(subscriptionRepository, clock, tagRepository);
         return new TransactionalPatchSubscriptionBoundary(useCase);
     }
 

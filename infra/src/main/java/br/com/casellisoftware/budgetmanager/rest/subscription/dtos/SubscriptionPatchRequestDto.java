@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Positive;
 
 import java.math.BigDecimal;
 import java.time.YearMonth;
+import java.util.Set;
 
 public record SubscriptionPatchRequestDto(
         @Pattern(regexp = ".*\\S.*", message = "description must not be blank")
@@ -25,13 +26,27 @@ public record SubscriptionPatchRequestDto(
          * falls back to the current month (clock). Must not predate {@code startMonth} —
          * the domain rejects earlier months.
          */
-        YearMonth effectiveMonth
+        YearMonth effectiveMonth,
+
+        /**
+         * {@code null} (absent from the JSON body) means "do not touch the current tags".
+         * An empty array clears all tags; a non-empty array replaces the whole set.
+         */
+        Set<String> tagIds
 ) {
     public SubscriptionPatchRequestDto(String description, BigDecimal newAmount) {
-        this(description, newAmount, null, FlagEnum.NONE, null);
+        this(description, newAmount, null, FlagEnum.NONE, null, null);
     }
 
     public SubscriptionPatchRequestDto(String description, BigDecimal newAmount, String creditCardId) {
-        this(description, newAmount, creditCardId, FlagEnum.NONE, null);
+        this(description, newAmount, creditCardId, FlagEnum.NONE, null, null);
+    }
+
+    public SubscriptionPatchRequestDto(String description,
+                                       BigDecimal newAmount,
+                                       String creditCardId,
+                                       FlagEnum flag,
+                                       YearMonth effectiveMonth) {
+        this(description, newAmount, creditCardId, flag, effectiveMonth, null);
     }
 }

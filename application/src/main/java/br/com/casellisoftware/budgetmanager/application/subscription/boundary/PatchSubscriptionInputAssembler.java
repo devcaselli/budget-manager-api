@@ -21,6 +21,7 @@ public final class PatchSubscriptionInputAssembler {
                 .withDescription(input.description())
                 .withNewAmount(input.newAmount() == null ? null : Money.of(input.newAmount(), currency))
                 .withCreditCardId(input.creditCardId())
-                .withFlag(input.flag());
+                .withFlag(input.flag())
+                .withTagIds(input.tagIds());
     }
 }

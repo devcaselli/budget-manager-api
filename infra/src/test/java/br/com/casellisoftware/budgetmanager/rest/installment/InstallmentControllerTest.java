@@ -5,12 +5,14 @@ import br.com.casellisoftware.budgetmanager.application.installment.boundary.Fin
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.FindInstallmentsByWalletIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.InstallmentOutput;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.PatchInstallmentBoundary;
+import br.com.casellisoftware.budgetmanager.application.installment.boundary.PatchInstallmentInput;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.SaveStandaloneInstallmentBoundary;
 import br.com.casellisoftware.budgetmanager.domain.creditcard.CreditCardNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentAlreadyDeletedException;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
 import br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler;
 import br.com.casellisoftware.budgetmanager.rest.installment.dtos.InstallmentResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.installment.dtos.PagedInstallmentResponseDto;
@@ -29,6 +31,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Set;
 
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.matchesPattern;
@@ -39,6 +42,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -358,6 +362,101 @@ class InstallmentControllerTest {
                 .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)));
     }
 
+    @Test
+    void patch_withTagIds_returns200WithTagsInBody() throws Exception {
+        InstallmentOutput output = outputWithTags("inst-1", Set.of("tag-1", "tag-2"));
+        InstallmentResponseDto response = responseWithTags("inst-1", Set.of("tag-1", "tag-2"));
+        PatchInstallmentInput patchInput = new PatchInstallmentInput(
+                "inst-1", null, null, null, null, null, null, null, null, null, Set.of("tag-1", "tag-2"));
+
+        when(mapper.toPatchInput(org.mockito.ArgumentMatchers.eq("inst-1"), any())).thenReturn(patchInput);
+        when(patchInstallmentBoundary.execute(any())).thenReturn(output);
+        when(mapper.installmentOutputToInstallmentResponseDto(output)).thenReturn(response);
+
+        String body = """
+                {
+                    "tagIds": ["tag-1", "tag-2"]
+                }
+                """;
+
+        mockMvc.perform(patch(INSTALLMENTS_PATH + "/inst-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tagIds", containsInAnyOrder("tag-1", "tag-2")));
+    }
+
+    @Test
+    void patch_withUnknownTagId_returns404() throws Exception {
+        PatchInstallmentInput patchInput = new PatchInstallmentInput(
+                "inst-1", null, null, null, null, null, null, null, null, null, Set.of("missing-tag"));
+        when(mapper.toPatchInput(org.mockito.ArgumentMatchers.eq("inst-1"), any())).thenReturn(patchInput);
+        when(patchInstallmentBoundary.execute(any())).thenThrow(new TagNotFoundException("missing-tag"));
+
+        String body = """
+                {
+                    "tagIds": ["missing-tag"]
+                }
+                """;
+
+        mockMvc.perform(patch(INSTALLMENTS_PATH + "/inst-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.title").value("Tag not found"));
+    }
+
+    private static InstallmentOutput outputWithTags(String id, Set<String> tagIds) {
+        return new InstallmentOutput(
+                id,
+                "Notebook",
+                null,
+                new BigDecimal("6000.00"),
+                new BigDecimal("1000.00"),
+                "BRL",
+                6,
+                LocalDate.of(2026, 5, 10),
+                YearMonth.of(2026, 10),
+                "cc1",
+                "wallet-1",
+                YearMonth.of(2026, 5),
+                false,
+                null,
+                FlagEnum.NONE,
+                false,
+                null,
+                null,
+                null,
+                tagIds
+        );
+    }
+
+    private static InstallmentResponseDto responseWithTags(String id, Set<String> tagIds) {
+        return new InstallmentResponseDto(
+                id,
+                "Notebook",
+                null,
+                new BigDecimal("6000.00"),
+                new BigDecimal("1000.00"),
+                "BRL",
+                6,
+                LocalDate.of(2026, 5, 10),
+                YearMonth.of(2026, 10),
+                "cc1",
+                "wallet-1",
+                YearMonth.of(2026, 5),
+                false,
+                null,
+                FlagEnum.NONE,
+                false,
+                null,
+                null,
+                null,
+                tagIds
+        );
+    }
+
     private static InstallmentOutput output(String id, boolean deleted, LocalDateTime deletedAt) {
         return new InstallmentOutput(
                 id,
@@ -398,7 +497,8 @@ class InstallmentControllerTest {
                 false,
                 null,
                 null,
-                null
+                null,
+                java.util.Set.of()
         );
     }
 }

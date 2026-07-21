@@ -13,6 +13,7 @@ import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Set;
 
 @Document("subscription")
 @Getter
@@ -45,6 +46,8 @@ public class SubscriptionDocument {
 
     private String creditCardId;
 
+    private Set<String> tagIds;
+
     public SubscriptionDocument(String id,
                                 Long version,
                                 String description,
@@ -55,6 +58,20 @@ public class SubscriptionDocument {
                                 YearMonth endMonth,
                                 List<SubscriptionVersionDocument> versions) {
         this(id, br.com.casellisoftware.budgetmanager.domain.subscription.Subscription.LEGACY_OWNER_ID, version,
-                description, currency, state, flag, startMonth, endMonth, versions, null);
+                description, currency, state, flag, startMonth, endMonth, versions, null, null);
+    }
+
+    public SubscriptionDocument(String id,
+                                String ownerId,
+                                Long version,
+                                String description,
+                                String currency,
+                                String state,
+                                FlagEnum flag,
+                                YearMonth startMonth,
+                                YearMonth endMonth,
+                                List<SubscriptionVersionDocument> versions,
+                                String creditCardId) {
+        this(id, ownerId, version, description, currency, state, flag, startMonth, endMonth, versions, creditCardId, null);
     }
 }

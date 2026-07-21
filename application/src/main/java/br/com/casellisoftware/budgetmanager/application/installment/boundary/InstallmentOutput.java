@@ -6,6 +6,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
+import java.util.Set;
 
 public record InstallmentOutput(
         String id,
@@ -26,7 +27,8 @@ public record InstallmentOutput(
         boolean shared,
         BigDecimal ownerRatio,
         BigDecimal effectiveOriginalValue,
-        BigDecimal effectiveInstallmentValue
+        BigDecimal effectiveInstallmentValue,
+        Set<String> tagIds
 ) {
     public InstallmentOutput(String id,
                              String description,
@@ -46,6 +48,6 @@ public record InstallmentOutput(
         this(id, description, details, originalValue, installmentValue, currency,
                 installmentNumber, purchaseDate, lastInstallmentDate, creditCardId,
                 sourceWalletId, sourceEffectiveMonth, deleted, deletedAt, flag,
-                false, null, originalValue, installmentValue);
+                false, null, originalValue, installmentValue, Set.of());
     }
 }

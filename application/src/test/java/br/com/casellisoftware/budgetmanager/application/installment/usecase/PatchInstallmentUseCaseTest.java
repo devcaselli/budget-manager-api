@@ -10,6 +10,8 @@ import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentNotFou
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.LastInstallmentDateCalculator;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,6 +24,7 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.Currency;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -49,11 +52,14 @@ class PatchInstallmentUseCaseTest {
     @Mock
     private FindCreditCardByIdBoundary findCreditCardByIdBoundary;
 
+    @Mock
+    private TagRepository tagRepository;
+
     private PatchInstallmentUseCase useCase;
 
     @BeforeEach
     void setUp() {
-        useCase = new PatchInstallmentUseCase(installmentRepository, findCreditCardByIdBoundary);
+        useCase = new PatchInstallmentUseCase(installmentRepository, findCreditCardByIdBoundary, tagRepository);
     }
 
     @Test
@@ -72,6 +78,67 @@ class PatchInstallmentUseCaseTest {
         assertThat(output.originalValue()).isEqualByComparingTo("6000.00");
         assertThat(output.installmentValue()).isEqualByComparingTo("1000.00");
         verify(findCreditCardByIdBoundary, never()).findById(any(), any());
+    }
+
+    @Test
+    void execute_patchTagIds_validatesOwnershipAndAssigns() {
+        Installment existing = existingInstallment();
+        when(installmentRepository.findById(INSTALLMENT_ID, OWNER_ID)).thenReturn(Optional.of(existing));
+        when(installmentRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(tagRepository.existsByIdAndOwner("tag-1", OWNER_ID)).thenReturn(true);
+        when(tagRepository.existsByIdAndOwner("tag-2", OWNER_ID)).thenReturn(true);
+
+        PatchInstallmentInput input = new PatchInstallmentInput(
+                INSTALLMENT_ID, null, null, null, null, null, null, null, null, OWNER_ID, Set.of("tag-1", "tag-2"));
+
+        InstallmentOutput output = useCase.execute(input);
+
+        assertThat(output.tagIds()).containsExactlyInAnyOrder("tag-1", "tag-2");
+    }
+
+    @Test
+    void execute_patchTagIds_emptySetClearsWithoutValidation() {
+        Installment existing = existingInstallment();
+        when(installmentRepository.findById(INSTALLMENT_ID, OWNER_ID)).thenReturn(Optional.of(existing));
+        when(installmentRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        PatchInstallmentInput input = new PatchInstallmentInput(
+                INSTALLMENT_ID, null, null, null, null, null, null, null, null, OWNER_ID, Set.of());
+
+        InstallmentOutput output = useCase.execute(input);
+
+        assertThat(output.tagIds()).isEmpty();
+        verify(tagRepository, never()).existsByIdAndOwner(any(), any());
+    }
+
+    @Test
+    void execute_patchTagIds_unknownTag_throwsTagNotFoundException() {
+        Installment existing = existingInstallment();
+        when(installmentRepository.findById(INSTALLMENT_ID, OWNER_ID)).thenReturn(Optional.of(existing));
+        when(tagRepository.existsByIdAndOwner("missing-tag", OWNER_ID)).thenReturn(false);
+
+        PatchInstallmentInput input = new PatchInstallmentInput(
+                INSTALLMENT_ID, null, null, null, null, null, null, null, null, OWNER_ID, Set.of("missing-tag"));
+
+        assertThatThrownBy(() -> useCase.execute(input))
+                .isInstanceOf(TagNotFoundException.class);
+        verify(installmentRepository, never()).save(any());
+    }
+
+    @Test
+    void execute_noTagIdsProvided_doesNotTouchTagsOrValidate() {
+        Installment existing = existingInstallment().patch(
+                br.com.casellisoftware.budgetmanager.domain.installment.InstallmentPatch.empty().withTagIds(Set.of("tag-existing")));
+        when(installmentRepository.findById(INSTALLMENT_ID, OWNER_ID)).thenReturn(Optional.of(existing));
+        when(installmentRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        PatchInstallmentInput input = new PatchInstallmentInput(
+                INSTALLMENT_ID, "new details", null, null, null, null, null, null, null, OWNER_ID);
+
+        InstallmentOutput output = useCase.execute(input);
+
+        assertThat(output.tagIds()).containsExactly("tag-existing");
+        verify(tagRepository, never()).existsByIdAndOwner(any(), any());
     }
 
     @Test
