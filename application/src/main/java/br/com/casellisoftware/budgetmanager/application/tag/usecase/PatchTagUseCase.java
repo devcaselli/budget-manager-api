@@ -22,9 +22,11 @@ import java.util.Objects;
 public class PatchTagUseCase implements PatchTagBoundary {
 
     private final TagRepository tagRepository;
+    private final TagHierarchyPolicy hierarchyPolicy;
 
     public PatchTagUseCase(TagRepository tagRepository) {
         this.tagRepository = Objects.requireNonNull(tagRepository, "tagRepository must not be null");
+        this.hierarchyPolicy = new TagHierarchyPolicy(tagRepository);
     }
 
     @Override
@@ -34,7 +36,7 @@ public class PatchTagUseCase implements PatchTagBoundary {
                 .orElseThrow(() -> new TagNotFoundException(id));
 
         if (patch.parentId() != null && !patch.parentId().equals(existing.getParentId())) {
-            requireRootParent(patch.parentId(), ownerId);
+            hierarchyPolicy.requireRootParent(patch.parentId(), ownerId);
             if (tagRepository.existsChildOf(id, ownerId)) {
                 throw new TagHierarchyViolationException(
                         "tag already has subtags and cannot become a subtag itself: " + id);
@@ -44,14 +46,5 @@ public class PatchTagUseCase implements PatchTagBoundary {
         Tag patched = existing.rename(patch.name()).withParentId(patch.parentId());
         Tag saved = tagRepository.save(patched);
         return TagOutputAssembler.from(saved);
-    }
-
-    private void requireRootParent(String parentId, String ownerId) {
-        Tag parent = tagRepository.findById(parentId, ownerId)
-                .orElseThrow(() -> new TagNotFoundException(parentId));
-        if (parent.getParentId() != null) {
-            throw new TagHierarchyViolationException(
-                    "parent tag must be a root tag (parentId == null): " + parentId);
-        }
     }
 }
