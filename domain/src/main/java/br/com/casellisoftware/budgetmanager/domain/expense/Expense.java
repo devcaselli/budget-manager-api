@@ -9,6 +9,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -41,6 +42,7 @@ public final class Expense implements FlagAware {
     private final String installmentId;
     /** Optional external id from ingest-api used for deduplication on sync. */
     private final String sourcePendingId;
+    private final Set<String> tagIds;
 
     public Expense(String id,
                    String walletId,
@@ -106,7 +108,28 @@ public final class Expense implements FlagAware {
                    boolean hidden,
                    String installmentId,
                    String ownerId) {
-        this(id, walletId, creditCardId, name, cost, remaining, purchaseDate, paymentIds, flag, hidden, installmentId, ownerId, null);
+        this(id, walletId, creditCardId, name, cost, remaining, purchaseDate, paymentIds, flag, hidden, installmentId, ownerId, (String) null);
+    }
+
+    /**
+     * Same fields as the 12-param overload plus an explicit {@code tagIds} — used when
+     * reconstructing an {@code Expense} from an existing instance whose tags must be
+     * preserved (e.g. {@code SaveShareUseCase}), without going through {@code sourcePendingId}.
+     */
+    public Expense(String id,
+                   String walletId,
+                   String creditCardId,
+                   String name,
+                   Money cost,
+                   Money remaining,
+                   LocalDate purchaseDate,
+                   List<String> paymentIds,
+                   FlagEnum flag,
+                   boolean hidden,
+                   String installmentId,
+                   String ownerId,
+                   Set<String> tagIds) {
+        this(id, walletId, creditCardId, name, cost, remaining, purchaseDate, paymentIds, flag, hidden, installmentId, ownerId, null, tagIds);
     }
 
     /** Canonical constructor — all fields. */
@@ -123,6 +146,24 @@ public final class Expense implements FlagAware {
                    String installmentId,
                    String ownerId,
                    String sourcePendingId) {
+        this(id, walletId, creditCardId, name, cost, remaining, purchaseDate, paymentIds, flag, hidden, installmentId, ownerId, sourcePendingId, Set.of());
+    }
+
+    /** Canonical constructor — all fields, including {@code tagIds}. */
+    public Expense(String id,
+                   String walletId,
+                   String creditCardId,
+                   String name,
+                   Money cost,
+                   Money remaining,
+                   LocalDate purchaseDate,
+                   List<String> paymentIds,
+                   FlagEnum flag,
+                   boolean hidden,
+                   String installmentId,
+                   String ownerId,
+                   String sourcePendingId,
+                   Set<String> tagIds) {
         this.id = id;
         this.ownerId = requireNonBlank(ownerId, "ownerId");
         this.walletId = walletId;
@@ -136,6 +177,7 @@ public final class Expense implements FlagAware {
         this.hidden = hidden;
         this.installmentId = normalizeInstallmentId(installmentId);
         this.sourcePendingId = sourcePendingId;
+        this.tagIds = tagIds == null ? Set.of() : Set.copyOf(tagIds);
     }
 
     /**
@@ -250,7 +292,7 @@ public final class Expense implements FlagAware {
     public Expense debit(Money amount) {
         Money newRemaining = this.remaining.debitBy(amount);
         return new Expense(this.id, this.walletId, this.creditCardId, this.name, this.cost, newRemaining,
-                this.purchaseDate, this.paymentIds, this.flag, this.hidden, this.installmentId, this.ownerId);
+                this.purchaseDate, this.paymentIds, this.flag, this.hidden, this.installmentId, this.ownerId, this.tagIds);
     }
 
     /**
@@ -265,7 +307,7 @@ public final class Expense implements FlagAware {
                     "credit overflows expense cost: " + newRemaining.amount() + " > " + this.cost.amount());
         }
         return new Expense(this.id, this.walletId, this.creditCardId, this.name, this.cost, newRemaining,
-                this.purchaseDate, this.paymentIds, this.flag, this.hidden, this.installmentId, this.ownerId);
+                this.purchaseDate, this.paymentIds, this.flag, this.hidden, this.installmentId, this.ownerId, this.tagIds);
     }
 
     /**
@@ -280,7 +322,7 @@ public final class Expense implements FlagAware {
 
         Money newRemaining = this.remaining.debitBy(payment.getAmount());
         return new Expense(this.id, this.walletId, this.creditCardId, this.name, this.cost, newRemaining,
-                this.purchaseDate, updatedIds, this.flag, this.hidden, this.installmentId, this.ownerId);
+                this.purchaseDate, updatedIds, this.flag, this.hidden, this.installmentId, this.ownerId, this.tagIds);
     }
 
     /**
@@ -299,20 +341,22 @@ public final class Expense implements FlagAware {
         Money patchedCost = patch.cost().orElse(this.cost);
         LocalDate patchedPurchaseDate = patch.purchaseDate().orElse(this.purchaseDate);
         FlagEnum patchedFlag = patch.flag().orElse(this.flag);
+        Set<String> patchedTagIds = patch.tagIds().orElse(this.tagIds);
 
         if (Objects.equals(this.name, patchedName)
                 && Objects.equals(this.cost, patchedCost)
                 && Objects.equals(this.purchaseDate, patchedPurchaseDate)
-                && Objects.equals(this.flag, patchedFlag)) {
+                && Objects.equals(this.flag, patchedFlag)
+                && Objects.equals(this.tagIds, patchedTagIds)) {
             return this;
         }
 
-        return copyWith(patchedName, patchedCost, patchedPurchaseDate, patchedFlag);
+        return copyWith(patchedName, patchedCost, patchedPurchaseDate, patchedFlag, patchedTagIds);
     }
 
-    private Expense copyWith(String name, Money cost, LocalDate purchaseDate, FlagEnum flag) {
+    private Expense copyWith(String name, Money cost, LocalDate purchaseDate, FlagEnum flag, Set<String> tagIds) {
         return new Expense(this.id, this.walletId, this.creditCardId, name, cost, this.remaining,
-                purchaseDate, this.paymentIds, flag, this.hidden, this.installmentId, this.ownerId);
+                purchaseDate, this.paymentIds, flag, this.hidden, this.installmentId, this.ownerId, tagIds);
     }
 
     /**
@@ -339,7 +383,7 @@ public final class Expense implements FlagAware {
 
     private Expense copyWithHidden(boolean hidden) {
         return new Expense(this.id, this.walletId, this.creditCardId, this.name, this.cost, this.remaining,
-                this.purchaseDate, this.paymentIds, this.flag, hidden, this.installmentId, this.ownerId);
+                this.purchaseDate, this.paymentIds, this.flag, hidden, this.installmentId, this.ownerId, this.tagIds);
     }
 
     /**
@@ -350,7 +394,7 @@ public final class Expense implements FlagAware {
     public Expense restoreAmount(Money amount) {
         Objects.requireNonNull(amount, "amount must not be null");
         return new Expense(this.id, this.walletId, this.creditCardId, this.name, amount, amount,
-                this.purchaseDate, this.paymentIds, this.flag, false, this.installmentId, this.ownerId);
+                this.purchaseDate, this.paymentIds, this.flag, false, this.installmentId, this.ownerId, this.tagIds);
     }
 
     public Expense linkToInstallment(String installmentId) {
@@ -366,7 +410,8 @@ public final class Expense implements FlagAware {
                 this.flag,
                 this.hidden,
                 Objects.requireNonNull(installmentId, "installmentId must not be null"),
-                this.ownerId
+                this.ownerId,
+                this.tagIds
         );
     }
 
@@ -421,6 +466,19 @@ public final class Expense implements FlagAware {
 
     public String getSourcePendingId() {
         return sourcePendingId;
+    }
+
+    public Set<String> getTagIds() {
+        return tagIds;
+    }
+
+    /**
+     * Returns a new {@code Expense} with {@code tagIds} replaced (defensive copy). Mirrors
+     * {@code Installment}/{@code Subscription}'s copy-method precedent (Fase 1).
+     */
+    public Expense withTagIds(Set<String> tagIds) {
+        return new Expense(this.id, this.walletId, this.creditCardId, this.name, this.cost, this.remaining,
+                this.purchaseDate, this.paymentIds, this.flag, this.hidden, this.installmentId, this.ownerId, tagIds);
     }
 
     @Override

@@ -6,14 +6,17 @@ import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseNotFoundExcept
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.persistence.expense.mappers.ExpensePersistenceMapper;
+import org.bson.Document;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.mongodb.core.MongoOperations;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -24,6 +27,9 @@ class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
 
     @Autowired
     private ExpenseRepositoryImpl repository;
+
+    @Autowired
+    private MongoOperations mongoOperations;
 
     private static final LocalDate PURCHASE_DATE = LocalDate.now().minusDays(1);
     private static final String CREDIT_CARD_ID = "cc-1";
@@ -213,5 +219,33 @@ class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
         repository.deleteById(saved.getId(), "owner-1");
 
         assertThat(repository.findById(saved.getId())).isEmpty();
+    }
+
+    @Test
+    void save_thenFindById_roundTripsTagIds() {
+        Expense withTags = newExpense("lunch", "10.50", "wallet-1").withTagIds(Set.of("tag-1", "tag-2"));
+
+        Expense saved = repository.save(withTags);
+
+        assertThat(repository.findById(saved.getId()))
+                .isPresent()
+                .get()
+                .extracting(Expense::getTagIds)
+                .isEqualTo(Set.of("tag-1", "tag-2"));
+    }
+
+    @Test
+    void findById_legacyDocumentWithoutTagIds_rehydratesAsEmptySet() {
+        Expense saved = repository.save(newExpense("coffee", "5.00", "wallet-1"));
+
+        // Simulate a pre-existing document written before the tagIds field existed.
+        mongoOperations.getCollection("expenseDocument")
+                .updateOne(new Document("_id", saved.getId()), new Document("$unset", new Document("tagIds", "")));
+
+        assertThat(repository.findById(saved.getId()))
+                .isPresent()
+                .get()
+                .extracting(Expense::getTagIds)
+                .isEqualTo(Set.of());
     }
 }

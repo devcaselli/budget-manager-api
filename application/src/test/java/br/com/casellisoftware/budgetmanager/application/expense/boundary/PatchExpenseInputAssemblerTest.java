@@ -1,10 +1,12 @@
 package br.com.casellisoftware.budgetmanager.application.expense.boundary;
 
+import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -42,5 +44,38 @@ class PatchExpenseInputAssemblerTest {
         assertThat(patch.cost()).isEmpty();
         assertThat(patch.purchaseDate()).isEmpty();
         assertThat(patch.appliedFieldNames()).containsExactly("name");
+    }
+
+    @Test
+    void toPatch_whenTagIdsPresent_mapsToDomainPatch() {
+        var input = new PatchExpenseInput(
+                "expense-1", null, null, null, FlagEnum.NONE, "owner-1", Set.of("tag-1"));
+
+        var patch = PatchExpenseInputAssembler.toPatch(input);
+
+        assertThat(patch.tagIds()).contains(Set.of("tag-1"));
+        assertThat(patch.appliedFieldNames()).containsExactly("tagIds");
+    }
+
+    @Test
+    void toPatch_whenTagIdsNull_doesNotTouchTags() {
+        var input = new PatchExpenseInput(
+                "expense-1", null, null, null, FlagEnum.NONE, "owner-1", null);
+
+        var patch = PatchExpenseInputAssembler.toPatch(input);
+
+        assertThat(patch.tagIds()).isEmpty();
+        assertThat(patch.appliedFieldNames()).isEmpty();
+    }
+
+    @Test
+    void toPatch_whenTagIdsEmptySet_clearsTags() {
+        var input = new PatchExpenseInput(
+                "expense-1", null, null, null, FlagEnum.NONE, "owner-1", Set.of());
+
+        var patch = PatchExpenseInputAssembler.toPatch(input);
+
+        assertThat(patch.tagIds()).contains(Set.of());
+        assertThat(patch.appliedFieldNames()).containsExactly("tagIds");
     }
 }

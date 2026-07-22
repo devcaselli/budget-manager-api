@@ -23,6 +23,7 @@ import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalD
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalSaveExpenseBoundary;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -70,8 +71,8 @@ public class ExpenseBeanConfiguration {
     }
 
     @Bean
-    public PatchExpenseUseCase patchExpenseUseCase(ExpenseRepository repository) {
-        return new PatchExpenseUseCase(repository);
+    public PatchExpenseUseCase patchExpenseUseCase(ExpenseRepository repository, TagRepository tagRepository) {
+        return new PatchExpenseUseCase(repository, tagRepository);
     }
 
     @Bean

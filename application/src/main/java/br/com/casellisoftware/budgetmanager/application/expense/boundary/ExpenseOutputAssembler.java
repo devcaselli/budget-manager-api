@@ -44,7 +44,8 @@ public final class ExpenseOutputAssembler {
                 installment ? installmentNumber : null,
                 expense.getInstallmentId(),
                 expense.getPaymentIds(),
-                expense.getFlag()
+                expense.getFlag(),
+                expense.getTagIds()
         );
     }
 }

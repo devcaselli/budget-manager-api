@@ -6,9 +6,13 @@ import br.com.casellisoftware.budgetmanager.application.expense.boundary.Expense
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.FindAllMineExpensesBoundary;
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.FindExpensesByWalletIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.FindMineExpensesBoundary;
+import br.com.casellisoftware.budgetmanager.application.expense.boundary.PatchExpenseBoundary;
+import br.com.casellisoftware.budgetmanager.application.expense.boundary.PatchExpenseInput;
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.SaveExpenseBoundary;
+import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletNotFoundException;
 import br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler;
 import br.com.casellisoftware.budgetmanager.rest.expense.dtos.ExpenseRequestDto;
@@ -28,6 +32,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
@@ -44,6 +49,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -85,6 +91,9 @@ class ExpenseControllerTest {
 
     @MockitoBean
     private DeleteExpenseByIdBoundary deleteExpenseByIdBoundary;
+
+    @MockitoBean
+    private PatchExpenseBoundary patchExpenseBoundary;
 
     @MockitoBean
     private ExpenseRestMapper mapper;
@@ -382,7 +391,8 @@ class ExpenseControllerTest {
                 CREDIT_CARD_ID,
                 false,
                 null,
-                null
+                null,
+                Set.of()
         );
 
         when(findMineExpensesBoundary.execute(12, "legacy")).thenReturn(List.of(output));
@@ -455,7 +465,8 @@ class ExpenseControllerTest {
                 CREDIT_CARD_ID,
                 true,
                 12,
-                null
+                null,
+                Set.of()
         );
 
         when(findAllMineExpensesBoundary.execute("legacy")).thenReturn(List.of(output));
@@ -569,5 +580,161 @@ class ExpenseControllerTest {
                 .andExpect(status().isOk());
 
         verify(findExpensesByWalletIdBoundary).execute(eq("wallet-1"), eq(0), eq(20), eq(true), anyString());
+    }
+
+    // ---------- Patch ----------
+
+    @Test
+    void patch_withTagIds_returns200WithTagsInBody() throws Exception {
+        ExpenseOutput output = outputWithTags("exp-1", Set.of("tag-1", "tag-2"));
+        ExpenseResponseDto response = responseWithTags("exp-1", Set.of("tag-1", "tag-2"));
+        PatchExpenseInput patchInput = new PatchExpenseInput(
+                "exp-1", null, null, null, null, null, Set.of("tag-1", "tag-2"));
+
+        when(mapper.toPatchInput(eq("exp-1"), any())).thenReturn(patchInput);
+        when(patchExpenseBoundary.execute(any())).thenReturn(output);
+        when(mapper.expenseOutputToExpenseResponseDto(output)).thenReturn(response);
+
+        String body = """
+                {
+                    "tagIds": ["tag-1", "tag-2"]
+                }
+                """;
+
+        mockMvc.perform(patch(EXPENSES_PATH + "/exp-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tagIds", containsInAnyOrder("tag-1", "tag-2")));
+    }
+
+    @Test
+    void patch_clearingTagIds_returns200WithEmptyTags() throws Exception {
+        ExpenseOutput output = outputWithTags("exp-1", Set.of());
+        ExpenseResponseDto response = responseWithTags("exp-1", Set.of());
+        PatchExpenseInput patchInput = new PatchExpenseInput(
+                "exp-1", null, null, null, null, null, Set.of());
+
+        when(mapper.toPatchInput(eq("exp-1"), any())).thenReturn(patchInput);
+        when(patchExpenseBoundary.execute(any())).thenReturn(output);
+        when(mapper.expenseOutputToExpenseResponseDto(output)).thenReturn(response);
+
+        String body = """
+                {
+                    "tagIds": []
+                }
+                """;
+
+        mockMvc.perform(patch(EXPENSES_PATH + "/exp-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tagIds").isArray())
+                .andExpect(jsonPath("$.tagIds.length()").value(0));
+    }
+
+    @Test
+    void patch_scalarField_stillWorks() throws Exception {
+        ExpenseOutput output = new ExpenseOutput("exp-1", "dinner", new BigDecimal("30.00"),
+                LocalDate.of(2026, 4, 22), "wallet-1", CREDIT_CARD_ID, new BigDecimal("30.00"), List.of(), FlagEnum.NONE);
+        ExpenseResponseDto response = new ExpenseResponseDto("exp-1", "dinner", new BigDecimal("30.00"),
+                LocalDate.of(2026, 4, 22), new BigDecimal("30.00"), "wallet-1", CREDIT_CARD_ID, List.of(), FlagEnum.NONE);
+        PatchExpenseInput patchInput = new PatchExpenseInput(
+                "exp-1", "dinner", null, null, null, null, null);
+
+        when(mapper.toPatchInput(eq("exp-1"), any())).thenReturn(patchInput);
+        when(patchExpenseBoundary.execute(any())).thenReturn(output);
+        when(mapper.expenseOutputToExpenseResponseDto(output)).thenReturn(response);
+
+        String body = """
+                {
+                    "name": "dinner"
+                }
+                """;
+
+        mockMvc.perform(patch(EXPENSES_PATH + "/exp-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("dinner"));
+    }
+
+    @Test
+    void patch_withUnknownTagId_returns404() throws Exception {
+        PatchExpenseInput patchInput = new PatchExpenseInput(
+                "exp-1", null, null, null, null, null, Set.of("missing-tag"));
+        when(mapper.toPatchInput(eq("exp-1"), any())).thenReturn(patchInput);
+        when(patchExpenseBoundary.execute(any())).thenThrow(new TagNotFoundException("missing-tag"));
+
+        String body = """
+                {
+                    "tagIds": ["missing-tag"]
+                }
+                """;
+
+        mockMvc.perform(patch(EXPENSES_PATH + "/exp-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.title").value("Tag not found"));
+    }
+
+    @Test
+    void patch_expenseNotFound_returns404() throws Exception {
+        PatchExpenseInput patchInput = new PatchExpenseInput(
+                "exp-missing", "dinner", null, null, null, null, null);
+        when(mapper.toPatchInput(eq("exp-missing"), any())).thenReturn(patchInput);
+        when(patchExpenseBoundary.execute(any())).thenThrow(new ExpenseNotFoundException("exp-missing"));
+
+        String body = """
+                {
+                    "name": "dinner"
+                }
+                """;
+
+        mockMvc.perform(patch(EXPENSES_PATH + "/exp-missing")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.title").value("Expense not found"))
+                .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)));
+    }
+
+    private static ExpenseOutput outputWithTags(String id, Set<String> tagIds) {
+        return new ExpenseOutput(
+                id,
+                "Lunch",
+                new BigDecimal("10.50"),
+                LocalDate.of(2026, 4, 10),
+                new BigDecimal("10.50"),
+                "wallet-1",
+                null,
+                CREDIT_CARD_ID,
+                false,
+                null,
+                null,
+                List.of(),
+                FlagEnum.NONE,
+                tagIds
+        );
+    }
+
+    private static ExpenseResponseDto responseWithTags(String id, Set<String> tagIds) {
+        return new ExpenseResponseDto(
+                id,
+                "Lunch",
+                new BigDecimal("10.50"),
+                LocalDate.of(2026, 4, 10),
+                new BigDecimal("10.50"),
+                "wallet-1",
+                null,
+                CREDIT_CARD_ID,
+                false,
+                null,
+                null,
+                tagIds
+        );
     }
 }

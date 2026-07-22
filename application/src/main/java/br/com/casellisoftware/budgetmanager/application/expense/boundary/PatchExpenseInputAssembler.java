@@ -14,6 +14,7 @@ public final class PatchExpenseInputAssembler {
                 .withName(input.name())
                 .withCost(input.cost() == null ? null : Money.of(input.cost()))
                 .withPurchaseDate(input.purchaseDate())
-                .withFlag(input.flag());
+                .withFlag(input.flag())
+                .withTagIds(input.tagIds());
     }
 }

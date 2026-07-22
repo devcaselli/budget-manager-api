@@ -191,7 +191,8 @@ public class SaveShareUseCase implements SaveShareBoundary {
                             existing.getFlag(),
                             false,
                             installment.getId(),
-                            input.ownerId()
+                            input.ownerId(),
+                            existing.getTagIds()
                     );
                     expenseRepository.save(updated);
                 });

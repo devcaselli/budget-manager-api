@@ -2,9 +2,11 @@ package br.com.casellisoftware.budgetmanager.rest.expense.mappers;
 
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.ExpenseInput;
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.ExpenseOutput;
+import br.com.casellisoftware.budgetmanager.application.expense.boundary.PatchExpenseInput;
 import br.com.casellisoftware.budgetmanager.configs.mapstruct.ProjectMapper;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
+import br.com.casellisoftware.budgetmanager.rest.expense.dtos.ExpensePatchRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.expense.dtos.ExpenseRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.expense.dtos.ExpenseResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.expense.dtos.PagedExpenseResponseDto;
@@ -44,6 +46,18 @@ public interface ExpenseRestMapper {
      */
     default BigDecimal map(Money value) {
         return value == null ? null : value.amount();
+    }
+
+    default PatchExpenseInput toPatchInput(String id, ExpensePatchRequestDto request) {
+        return new PatchExpenseInput(
+                id,
+                request.name(),
+                request.cost(),
+                request.purchaseDate(),
+                request.flag(),
+                null,  // ownerId set by controller via withOwnerId()
+                request.tagIds()
+        );
     }
 
     /**

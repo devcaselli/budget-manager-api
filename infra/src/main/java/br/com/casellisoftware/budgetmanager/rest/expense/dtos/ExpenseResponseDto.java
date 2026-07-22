@@ -3,6 +3,7 @@ package br.com.casellisoftware.budgetmanager.rest.expense.dtos;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 
 public record ExpenseResponseDto(
          String id,
@@ -15,7 +16,8 @@ public record ExpenseResponseDto(
          String creditCardId,
          boolean installment,
          Integer installmentNumber,
-         String installmentId
+         String installmentId,
+         Set<String> tagIds
 ) {
     public ExpenseResponseDto(String id,
                               String name,
@@ -26,6 +28,6 @@ public record ExpenseResponseDto(
                               String creditCardId,
                               List<String> paymentIds,
                               br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum flag) {
-        this(id, name, cost, purchaseDate, remaining, walletId, null, creditCardId, false, null, null);
+        this(id, name, cost, purchaseDate, remaining, walletId, null, creditCardId, false, null, null, Set.of());
     }
 }

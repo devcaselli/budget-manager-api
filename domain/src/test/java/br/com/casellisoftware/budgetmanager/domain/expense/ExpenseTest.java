@@ -316,4 +316,93 @@ class ExpenseTest {
 
         assertThat(roundTripped.isHidden()).isFalse();
     }
+
+    @Test
+    void create_defaultTagIdsIsEmpty() {
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null);
+
+        assertThat(expense.getTagIds()).isEmpty();
+    }
+
+    @Test
+    void withTagIds_makesDefensiveCopy() {
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null);
+        Set<String> mutable = new HashSet<>(Set.of("tag-1"));
+
+        Expense tagged = expense.withTagIds(mutable);
+        mutable.add("tag-2");
+
+        assertThat(tagged.getTagIds()).containsExactly("tag-1");
+    }
+
+    @Test
+    void withTagIds_immutable_rejectsMutation() {
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null)
+                .withTagIds(Set.of("tag-1"));
+
+        assertThatThrownBy(() -> expense.getTagIds().add("tag-2"))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void patch_tagIdsAbsent_preservesExistingTags() {
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null)
+                .withTagIds(Set.of("tag-1"));
+
+        Expense patched = expense.patch(ExpensePatch.empty().withName("dinner"));
+
+        assertThat(patched.getTagIds()).containsExactly("tag-1");
+    }
+
+    @Test
+    void patch_tagIdsPresentEmpty_clearsTags() {
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null)
+                .withTagIds(Set.of("tag-1"));
+
+        Expense patched = expense.patch(ExpensePatch.empty().withTagIds(Set.of()));
+
+        assertThat(patched.getTagIds()).isEmpty();
+    }
+
+    @Test
+    void patch_tagIdsPresentNonEmpty_replacesWholeSet() {
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null)
+                .withTagIds(Set.of("tag-1"));
+
+        Expense patched = expense.patch(ExpensePatch.empty().withTagIds(Set.of("tag-2", "tag-3")));
+
+        assertThat(patched.getTagIds()).containsExactlyInAnyOrder("tag-2", "tag-3");
+    }
+
+    @Test
+    void patch_sameTagIds_shortCircuitsWithOtherFieldsUnchanged() {
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null)
+                .withTagIds(Set.of("tag-1"));
+
+        Expense patched = expense.patch(ExpensePatch.empty().withTagIds(Set.of("tag-1")));
+
+        assertThat(patched).isSameAs(expense);
+    }
+
+    @Test
+    void debit_credit_pay_hide_restoreAmount_linkToInstallment_preserveTagIds() {
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", Money.of("100.00"), YESTERDAY, null)
+                .withTagIds(Set.of("tag-1"));
+
+        assertThat(expense.debit(Money.of("10.00")).getTagIds()).containsExactly("tag-1");
+        assertThat(expense.debit(Money.of("10.00")).credit(Money.of("10.00")).getTagIds()).containsExactly("tag-1");
+        Payment payment = Payment.rebuild(
+                "payment-1",
+                Money.of("5.00"),
+                Instant.parse("2026-04-21T10:00:00Z"),
+                "partial payment",
+                expense.getId(),
+                "w1",
+                "bullet-1"
+        );
+        assertThat(expense.pay(payment).getTagIds()).containsExactly("tag-1");
+        assertThat(expense.hide().getTagIds()).containsExactly("tag-1");
+        assertThat(expense.restoreAmount(Money.of("50.00")).getTagIds()).containsExactly("tag-1");
+        assertThat(expense.linkToInstallment("installment-1").getTagIds()).containsExactly("tag-1");
+    }
 }

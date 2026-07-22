@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -49,5 +50,30 @@ class ExpensePatchTest {
         assertThat(patch.cost()).contains(Money.of("30.00"));
         assertThat(patch.purchaseDate()).contains(LocalDate.of(2026, 4, 22));
         assertThat(patch.appliedFieldNames()).containsExactly("name", "cost", "purchaseDate");
+    }
+
+    @Test
+    void withTagIds_null_isNoOp() {
+        ExpensePatch patch = ExpensePatch.empty().withTagIds(null);
+
+        assertThat(patch.isEmpty()).isTrue();
+        assertThat(patch.tagIds()).isEmpty();
+    }
+
+    @Test
+    void withTagIds_emptySet_isPresentAndClears() {
+        ExpensePatch patch = ExpensePatch.empty().withTagIds(Set.of());
+
+        assertThat(patch.isEmpty()).isFalse();
+        assertThat(patch.tagIds()).contains(Set.of());
+        assertThat(patch.appliedFieldNames()).containsExactly("tagIds");
+    }
+
+    @Test
+    void withTagIds_nonEmptySet_replacesWholeSet() {
+        ExpensePatch patch = ExpensePatch.empty().withTagIds(Set.of("tag-1", "tag-2"));
+
+        assertThat(patch.tagIds()).contains(Set.of("tag-1", "tag-2"));
+        assertThat(patch.appliedFieldNames()).containsExactly("tagIds");
     }
 }

@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Currency;
+import java.util.Set;
 
 /**
  * MapStruct mapper between {@link Expense} and {@link ExpenseDocument}.
@@ -64,7 +65,8 @@ public interface ExpensePersistenceMapper {
                 document.isHidden(),
                 document.getInstallmentId(),
                 document.getOwnerId() == null ? Expense.LEGACY_OWNER_ID : document.getOwnerId(),
-                document.getSourcePendingId()
+                document.getSourcePendingId(),
+                document.getTagIds() == null ? Set.of() : document.getTagIds()
         );
     }
 

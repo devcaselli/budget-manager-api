@@ -5,9 +5,11 @@ import br.com.casellisoftware.budgetmanager.application.expense.boundary.Expense
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.FindAllMineExpensesBoundary;
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.FindExpensesByWalletIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.FindMineExpensesBoundary;
+import br.com.casellisoftware.budgetmanager.application.expense.boundary.PatchExpenseBoundary;
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.SaveExpenseBoundary;
 import br.com.casellisoftware.budgetmanager.application.shared.AuthenticatedUser;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
+import br.com.casellisoftware.budgetmanager.rest.expense.dtos.ExpensePatchRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.expense.dtos.ExpenseRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.expense.dtos.ExpenseResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.expense.dtos.PagedExpenseResponseDto;
@@ -44,6 +46,7 @@ public class ExpenseController {
     private final FindMineExpensesBoundary findMineExpensesBoundary;
     private final FindAllMineExpensesBoundary findAllMineExpensesBoundary;
     private final DeleteExpenseByIdBoundary deleteExpenseByIdBoundary;
+    private final PatchExpenseBoundary patchExpenseBoundary;
     private final ExpenseRestMapper mapper;
 
     @PostMapping
@@ -103,6 +106,15 @@ public class ExpenseController {
         PagedExpenseResponseDto response = mapper.toPagedResponse(result);
 
         return ResponseEntity.ok(response);
+    }
+
+    @PatchMapping("/{id}")
+    public ResponseEntity<ExpenseResponseDto> patch(@PathVariable String id,
+                                                    @Valid @RequestBody ExpensePatchRequestDto request,
+                                                    AuthenticatedUser authenticatedUser) {
+        var input = mapper.toPatchInput(id, request).withOwnerId(authenticatedUser.ownerId());
+        ExpenseOutput output = patchExpenseBoundary.execute(input);
+        return ResponseEntity.ok(mapper.expenseOutputToExpenseResponseDto(output));
     }
 
     @DeleteMapping("/{id}")

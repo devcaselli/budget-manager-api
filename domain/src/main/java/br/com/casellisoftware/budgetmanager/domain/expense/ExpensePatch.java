@@ -8,17 +8,32 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
+/**
+ * <p>{@code tagIds} has different empty-vs-absent semantics than the other fields: absent
+ * ({@code Optional.empty()}) means "do not touch the current tags", while a <em>present</em>
+ * value — including {@code Optional.of(Set.of())} — replaces the whole set (present-and-empty
+ * clears all tags). Mirrors {@code InstallmentPatch} (Fase 1).</p>
+ */
 public record ExpensePatch(
         Optional<String> name,
         Optional<Money> cost,
         Optional<LocalDate> purchaseDate,
-        Optional<FlagEnum> flag
+        Optional<FlagEnum> flag,
+        Optional<Set<String>> tagIds
 ) {
     public ExpensePatch(Optional<String> name,
                         Optional<Money> cost,
                         Optional<LocalDate> purchaseDate) {
-        this(name, cost, purchaseDate, Optional.empty());
+        this(name, cost, purchaseDate, Optional.empty(), Optional.empty());
+    }
+
+    public ExpensePatch(Optional<String> name,
+                        Optional<Money> cost,
+                        Optional<LocalDate> purchaseDate,
+                        Optional<FlagEnum> flag) {
+        this(name, cost, purchaseDate, flag, Optional.empty());
     }
 
     public ExpensePatch {
@@ -26,32 +41,41 @@ public record ExpensePatch(
         Objects.requireNonNull(cost, "cost must not be null");
         Objects.requireNonNull(purchaseDate, "purchaseDate must not be null");
         Objects.requireNonNull(flag, "flag must not be null");
+        Objects.requireNonNull(tagIds, "tagIds must not be null");
     }
 
     public static ExpensePatch empty() {
-        return new ExpensePatch(Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+        return new ExpensePatch(Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     public ExpensePatch withName(String name) {
-        return name == null ? this : new ExpensePatch(Optional.of(name), cost, purchaseDate, flag);
+        return name == null ? this : new ExpensePatch(Optional.of(name), cost, purchaseDate, flag, tagIds);
     }
 
     public ExpensePatch withCost(Money cost) {
-        return cost == null ? this : new ExpensePatch(name, Optional.of(cost), purchaseDate, flag);
+        return cost == null ? this : new ExpensePatch(name, Optional.of(cost), purchaseDate, flag, tagIds);
     }
 
     public ExpensePatch withPurchaseDate(LocalDate purchaseDate) {
-        return purchaseDate == null ? this : new ExpensePatch(name, cost, Optional.of(purchaseDate), flag);
+        return purchaseDate == null ? this : new ExpensePatch(name, cost, Optional.of(purchaseDate), flag, tagIds);
     }
 
     public ExpensePatch withFlag(FlagEnum flag) {
         return flag == null || flag == FlagEnum.NONE
                 ? this
-                : new ExpensePatch(name, cost, purchaseDate, Optional.of(flag));
+                : new ExpensePatch(name, cost, purchaseDate, Optional.of(flag), tagIds);
+    }
+
+    /**
+     * {@code null} means "not provided" (existing tags untouched). A non-null {@code tagIds}
+     * — including an empty set — replaces the whole tag set (see class Javadoc).
+     */
+    public ExpensePatch withTagIds(Set<String> tagIds) {
+        return tagIds == null ? this : new ExpensePatch(name, cost, purchaseDate, flag, Optional.of(Set.copyOf(tagIds)));
     }
 
     public boolean isEmpty() {
-        return name.isEmpty() && cost.isEmpty() && purchaseDate.isEmpty() && flag.isEmpty();
+        return name.isEmpty() && cost.isEmpty() && purchaseDate.isEmpty() && flag.isEmpty() && tagIds.isEmpty();
     }
 
     public List<String> appliedFieldNames() {
@@ -60,6 +84,7 @@ public record ExpensePatch(
         cost.ifPresent(ignored -> fields.add("cost"));
         purchaseDate.ifPresent(ignored -> fields.add("purchaseDate"));
         flag.ifPresent(ignored -> fields.add("flag"));
+        tagIds.ifPresent(ignored -> fields.add("tagIds"));
         return List.copyOf(fields);
     }
 }

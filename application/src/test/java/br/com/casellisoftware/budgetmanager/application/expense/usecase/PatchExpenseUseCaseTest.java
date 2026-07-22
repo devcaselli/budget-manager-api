@@ -6,10 +6,12 @@ import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -17,6 +19,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -29,12 +32,20 @@ import static org.mockito.Mockito.when;
 class PatchExpenseUseCaseTest {
 
     private static final String CREDIT_CARD_ID = "cc-1";
+    private static final String OWNER_ID = "legacy";
 
     @Mock
     private ExpenseRepository expenseRepository;
 
-    @InjectMocks
+    @Mock
+    private TagRepository tagRepository;
+
     private PatchExpenseUseCase useCase;
+
+    @BeforeEach
+    void setUp() {
+        useCase = new PatchExpenseUseCase(expenseRepository, tagRepository);
+    }
 
     @Test
     void execute_patchesOnlyFieldsPresentInContract() {
@@ -133,5 +144,79 @@ class PatchExpenseUseCaseTest {
                 .hasMessageContaining("expense-missing");
 
         verify(expenseRepository, never()).save(any());
+    }
+
+    @Test
+    void execute_patchTagIds_validatesOwnershipAndAssigns() {
+        Expense existing = existingExpense();
+        when(expenseRepository.findById("expense-1", OWNER_ID)).thenReturn(Optional.of(existing));
+        when(expenseRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(tagRepository.findExistingIds(Set.of("tag-1", "tag-2"), OWNER_ID)).thenReturn(Set.of("tag-1", "tag-2"));
+
+        PatchExpenseInput input = new PatchExpenseInput(
+                "expense-1", null, null, null, null, OWNER_ID, Set.of("tag-1", "tag-2"));
+
+        ExpenseOutput output = useCase.execute(input);
+
+        assertThat(output.tagIds()).containsExactlyInAnyOrder("tag-1", "tag-2");
+    }
+
+    @Test
+    void execute_patchTagIds_emptySetClearsWithoutValidation() {
+        Expense existing = existingExpense().withTagIds(Set.of("tag-existing"));
+        when(expenseRepository.findById("expense-1", OWNER_ID)).thenReturn(Optional.of(existing));
+        when(expenseRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        PatchExpenseInput input = new PatchExpenseInput(
+                "expense-1", null, null, null, null, OWNER_ID, Set.of());
+
+        ExpenseOutput output = useCase.execute(input);
+
+        assertThat(output.tagIds()).isEmpty();
+        verify(tagRepository, never()).findExistingIds(any(), any());
+    }
+
+    @Test
+    void execute_patchTagIds_unknownTag_throwsTagNotFoundException() {
+        Expense existing = existingExpense();
+        when(expenseRepository.findById("expense-1", OWNER_ID)).thenReturn(Optional.of(existing));
+        when(tagRepository.findExistingIds(Set.of("missing-tag"), OWNER_ID)).thenReturn(Set.of());
+
+        PatchExpenseInput input = new PatchExpenseInput(
+                "expense-1", null, null, null, null, OWNER_ID, Set.of("missing-tag"));
+
+        assertThatThrownBy(() -> useCase.execute(input))
+                .isInstanceOf(TagNotFoundException.class);
+        verify(expenseRepository, never()).save(any());
+    }
+
+    @Test
+    void execute_noTagIdsProvided_doesNotTouchTagsOrValidate() {
+        Expense existing = existingExpense().withTagIds(Set.of("tag-existing"));
+        when(expenseRepository.findById("expense-1", OWNER_ID)).thenReturn(Optional.of(existing));
+        when(expenseRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        PatchExpenseInput input = new PatchExpenseInput(
+                "expense-1", "dinner", null, null, null, OWNER_ID, null);
+
+        ExpenseOutput output = useCase.execute(input);
+
+        assertThat(output.tagIds()).containsExactly("tag-existing");
+        verify(tagRepository, never()).findExistingIds(any(), any());
+    }
+
+    private static Expense existingExpense() {
+        return new Expense(
+                "expense-1",
+                "wallet-1",
+                CREDIT_CARD_ID,
+                "lunch",
+                Money.of("25.00"),
+                Money.of("10.00"),
+                LocalDate.of(2026, 4, 21),
+                List.of("payment-1"),
+                null,
+                OWNER_ID
+        );
     }
 }
