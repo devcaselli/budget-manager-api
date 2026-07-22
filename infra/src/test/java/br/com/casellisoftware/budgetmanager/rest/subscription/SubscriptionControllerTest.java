@@ -216,6 +216,49 @@ class SubscriptionControllerTest {
     }
 
     @Test
+    void patch_tagIdsOnly_omittingCreditCardId_returns200() throws Exception {
+        PatchSubscriptionInput input = new PatchSubscriptionInput(
+                "subscription-1", null, null, null, br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum.NONE,
+                "legacy", null, Set.of("tag-1"));
+        SubscriptionOutput output = outputWithTags("subscription-1", Set.of("tag-1"));
+        SubscriptionResponseDto response = responseWithTags("subscription-1", Set.of("tag-1"));
+
+        when(mapper.toPatchInput(eq("subscription-1"), any(SubscriptionPatchRequestDto.class))).thenReturn(input);
+        when(patchSubscriptionBoundary.execute(input)).thenReturn(output);
+        when(mapper.toResponse(output)).thenReturn(response);
+
+        String body = """
+                {
+                    "tagIds": ["tag-1"]
+                }
+                """;
+
+        mockMvc.perform(patch(SUBSCRIPTIONS_PATH + "/subscription-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tagIds", containsInAnyOrder("tag-1")));
+    }
+
+    @Test
+    void patch_descriptionOnly_omittingCreditCardId_returns200() throws Exception {
+        SubscriptionPatchRequestDto request = new SubscriptionPatchRequestDto("Netflix Premium", null);
+        PatchSubscriptionInput input = new PatchSubscriptionInput("subscription-1", "Netflix Premium", null);
+        SubscriptionOutput output = output("subscription-1", "Netflix Premium");
+        SubscriptionResponseDto response = response("subscription-1", "Netflix Premium");
+
+        when(mapper.toPatchInput(eq("subscription-1"), any(SubscriptionPatchRequestDto.class))).thenReturn(input);
+        when(patchSubscriptionBoundary.execute(input)).thenReturn(output);
+        when(mapper.toResponse(output)).thenReturn(response);
+
+        mockMvc.perform(patch(SUBSCRIPTIONS_PATH + "/subscription-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.description").value("Netflix Premium"));
+    }
+
+    @Test
     void patch_withUnknownTagId_returns404() throws Exception {
         PatchSubscriptionInput input = new PatchSubscriptionInput(
                 "subscription-1", null, null, null, br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum.NONE,

@@ -1,7 +1,6 @@
 package br.com.casellisoftware.budgetmanager.rest.subscription.dtos;
 
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 
@@ -16,7 +15,12 @@ public record SubscriptionPatchRequestDto(
         @Positive(message = "newAmount must be positive")
         BigDecimal newAmount,
 
-        @NotBlank(message = "creditCardId must not be blank")
+        /**
+         * {@code null} (absent from the JSON body) means "do not touch the current credit
+         * card" — validated only when present, same convention as {@code tagIds}. Explicit
+         * blank string is intentionally left unvalidated here; downstream credit-card lookup
+         * will reject an unresolvable id.
+         */
         String creditCardId,
 
         FlagEnum flag,
