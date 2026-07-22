@@ -63,6 +63,16 @@ public final class SubscriptionWalletBalanceCalculator {
         return total;
     }
 
+    /**
+     * Public per-item variant of the share-ratio-adjusted value used internally by
+     * {@link #subscriptionTotal(Wallet, List, ShareRepository)}. Exposed so other
+     * consumers (e.g. tag accumulation) can reuse the exact same resolved amount
+     * instead of recomputing/duplicating the share-ratio rule.
+     */
+    public static Money effectiveValueFor(Money resolvedAmount, Share activeShare, YearMonth walletMonth) {
+        return applyOwnerRatio(resolvedAmount, activeShare, walletMonth);
+    }
+
     public static BigDecimal effectiveRemainingAmount(Wallet wallet, List<Subscription> subscriptions) {
         return effectiveRemainingAmount(wallet, subscriptions, null);
     }

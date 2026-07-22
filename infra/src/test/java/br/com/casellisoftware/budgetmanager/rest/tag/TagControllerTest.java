@@ -1,5 +1,9 @@
 package br.com.casellisoftware.budgetmanager.rest.tag;
 
+import br.com.casellisoftware.budgetmanager.application.tag.accumulation.AccumulationSourceType;
+import br.com.casellisoftware.budgetmanager.application.tag.accumulation.TagAccumulationBoundary;
+import br.com.casellisoftware.budgetmanager.application.tag.accumulation.TagAccumulationEntry;
+import br.com.casellisoftware.budgetmanager.application.tag.accumulation.TagAccumulationOutput;
 import br.com.casellisoftware.budgetmanager.application.tag.boundary.DeleteTagBoundary;
 import br.com.casellisoftware.budgetmanager.application.tag.boundary.FindAllTagsBoundary;
 import br.com.casellisoftware.budgetmanager.application.tag.boundary.PatchTagBoundary;
@@ -7,9 +11,13 @@ import br.com.casellisoftware.budgetmanager.application.tag.boundary.PatchTagInp
 import br.com.casellisoftware.budgetmanager.application.tag.boundary.SaveTagBoundary;
 import br.com.casellisoftware.budgetmanager.application.tag.boundary.TagInput;
 import br.com.casellisoftware.budgetmanager.application.tag.boundary.TagOutput;
+import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagHierarchyViolationException;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletNotFoundException;
 import br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler;
+import br.com.casellisoftware.budgetmanager.rest.tag.dtos.TagAccumulationEntryResponseDto;
+import br.com.casellisoftware.budgetmanager.rest.tag.dtos.TagAccumulationResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.tag.dtos.TagPatchRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.tag.dtos.TagRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.tag.dtos.TagResponseDto;
@@ -23,7 +31,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
 
+import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -64,6 +74,9 @@ class TagControllerTest {
 
     @MockitoBean
     private DeleteTagBoundary deleteTagBoundary;
+
+    @MockitoBean
+    private TagAccumulationBoundary tagAccumulationBoundary;
 
     @MockitoBean
     private TagRestMapper mapper;
@@ -196,5 +209,45 @@ class TagControllerTest {
         mockMvc.perform(delete(TAGS_PATH + "/missing"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.title").value("Tag not found"));
+    }
+
+    @Test
+    void accumulation_validWallet_returns200WithEntries() throws Exception {
+        TagAccumulationEntry entry = new TagAccumulationEntry(
+                "tag-1", "Food", null, Money.of("150.00"),
+                Map.of(AccumulationSourceType.EXPENSE, Money.of("150.00")));
+        TagAccumulationOutput output = new TagAccumulationOutput("wallet-1", List.of(entry));
+        TagAccumulationEntryResponseDto entryDto = new TagAccumulationEntryResponseDto(
+                "tag-1", "Food", null, new BigDecimal("150.00"), Map.of("EXPENSE", new BigDecimal("150.00")));
+        TagAccumulationResponseDto responseDto = new TagAccumulationResponseDto("wallet-1", List.of(entryDto));
+
+        when(tagAccumulationBoundary.execute(eq("wallet-1"), anyString())).thenReturn(output);
+        when(mapper.tagAccumulationOutputToResponseDto(output)).thenReturn(responseDto);
+
+        mockMvc.perform(get(TAGS_PATH + "/accumulation").param("walletId", "wallet-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.walletId").value("wallet-1"))
+                .andExpect(jsonPath("$.entries[0].tagId").value("tag-1"))
+                .andExpect(jsonPath("$.entries[0].total").value(150.00))
+                .andExpect(jsonPath("$.entries[0].breakdown.EXPENSE").value(150.00));
+    }
+
+    @Test
+    void accumulation_missingWalletIdParam_returns400() throws Exception {
+        mockMvc.perform(get(TAGS_PATH + "/accumulation"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE));
+
+        verify(tagAccumulationBoundary, never()).execute(any(), anyString());
+    }
+
+    @Test
+    void accumulation_walletNotFound_returns404() throws Exception {
+        when(tagAccumulationBoundary.execute(eq("missing-wallet"), anyString()))
+                .thenThrow(new WalletNotFoundException("missing-wallet"));
+
+        mockMvc.perform(get(TAGS_PATH + "/accumulation").param("walletId", "missing-wallet"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.title").value("Wallet not found"));
     }
 }

@@ -62,14 +62,20 @@ public final class InstallmentWalletBalanceCalculator {
                                 + ", installmentId=" + installment.getId() + ")"
                 );
             }
-            total = total.add(effectiveValue(installment, walletCurrency,
+            total = total.add(effectiveValueFor(installment, walletCurrency,
                     activeShares.get(installment.getId()), wallet.getEffectiveMonth()));
         }
         return total;
     }
 
-    private static Money effectiveValue(Installment installment, Currency currency, Share activeShare,
-                                        java.time.YearMonth walletMonth) {
+    /**
+     * Public per-item variant of the share-ratio-adjusted value used internally by
+     * {@link #installmentTotal(Wallet, List, ShareRepository)}. Exposed so other
+     * consumers (e.g. tag accumulation) can reuse the exact same value resolution
+     * instead of recomputing/duplicating the share-ratio rule.
+     */
+    public static Money effectiveValueFor(Installment installment, Currency currency, Share activeShare,
+                                          java.time.YearMonth walletMonth) {
         if (activeShare == null || !activeShare.isEffectiveFor(walletMonth)) {
             return installment.getInstallmentValue();
         }

@@ -1,16 +1,20 @@
 package br.com.casellisoftware.budgetmanager.rest.tag;
 
 import br.com.casellisoftware.budgetmanager.application.shared.AuthenticatedUser;
+import br.com.casellisoftware.budgetmanager.application.tag.accumulation.TagAccumulationBoundary;
+import br.com.casellisoftware.budgetmanager.application.tag.accumulation.TagAccumulationOutput;
 import br.com.casellisoftware.budgetmanager.application.tag.boundary.DeleteTagBoundary;
 import br.com.casellisoftware.budgetmanager.application.tag.boundary.FindAllTagsBoundary;
 import br.com.casellisoftware.budgetmanager.application.tag.boundary.PatchTagBoundary;
 import br.com.casellisoftware.budgetmanager.application.tag.boundary.SaveTagBoundary;
 import br.com.casellisoftware.budgetmanager.application.tag.boundary.TagOutput;
+import br.com.casellisoftware.budgetmanager.rest.tag.dtos.TagAccumulationResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.tag.dtos.TagPatchRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.tag.dtos.TagRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.tag.dtos.TagResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.tag.mappers.TagRestMapper;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
@@ -21,6 +25,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
@@ -37,6 +42,7 @@ public class TagController {
     private final PatchTagBoundary patchTagBoundary;
     private final FindAllTagsBoundary findAllTagsBoundary;
     private final DeleteTagBoundary deleteTagBoundary;
+    private final TagAccumulationBoundary tagAccumulationBoundary;
     private final TagRestMapper mapper;
 
     @PostMapping
@@ -82,5 +88,20 @@ public class TagController {
                                            AuthenticatedUser authenticatedUser) {
         deleteTagBoundary.execute(id, authenticatedUser.ownerId());
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Per-tag accumulated totals for a wallet, cross-cutting Expense+Installment+Subscription.
+     * Scoped exactly like wallet deductions: Expense by its direct {@code walletId}, Installment
+     * and Subscription by the wallet's {@code effectiveMonth} (neither has a direct walletId).
+     * No period filter beyond the wallet's own month; no rollup (a parent tag's total excludes
+     * its subtags').
+     */
+    @GetMapping("/accumulation")
+    public ResponseEntity<TagAccumulationResponseDto> accumulation(
+            @RequestParam @NotBlank String walletId,
+            AuthenticatedUser authenticatedUser) {
+        TagAccumulationOutput output = tagAccumulationBoundary.execute(walletId, authenticatedUser.ownerId());
+        return ResponseEntity.ok(mapper.tagAccumulationOutputToResponseDto(output));
     }
 }

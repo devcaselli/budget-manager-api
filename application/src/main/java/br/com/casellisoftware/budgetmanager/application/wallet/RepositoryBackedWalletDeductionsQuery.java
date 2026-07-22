@@ -4,7 +4,6 @@ import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentAffectsWalletSpecification;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudget;
-import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetLink;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetLinkSourceType;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetRepository;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
@@ -137,8 +136,8 @@ public class RepositoryBackedWalletDeductionsQuery implements WalletDeductionsQu
                                           List<Installment> activeInstallments,
                                           List<ReservedBudget> activeReservedBudgets) {
         YearMonth month = wallet.getEffectiveMonth();
-        Set<String> excludedSubIds = linkedSourceIds(activeReservedBudgets, ReservedBudgetLinkSourceType.SUBSCRIPTION, month);
-        Set<String> excludedInstIds = linkedSourceIds(activeReservedBudgets, ReservedBudgetLinkSourceType.INSTALLMENT, month);
+        Set<String> excludedSubIds = ReservedBudgetLinkedSources.idsOfType(activeReservedBudgets, ReservedBudgetLinkSourceType.SUBSCRIPTION, month);
+        Set<String> excludedInstIds = ReservedBudgetLinkedSources.idsOfType(activeReservedBudgets, ReservedBudgetLinkSourceType.INSTALLMENT, month);
 
         List<Subscription> billableSubscriptions = excludedSubIds.isEmpty()
                 ? activeSubscriptions
@@ -156,22 +155,6 @@ public class RepositoryBackedWalletDeductionsQuery implements WalletDeductionsQu
         Money installments = InstallmentWalletBalanceCalculator.installmentTotal(wallet, billableInstallments, shareRepository);
         Money reservedBudgets = ReservedBudgetWalletBalanceCalculator.reservedBudgetTotal(wallet, activeReservedBudgets);
         return new WalletDeductions(subscriptions, installments, reservedBudgets);
-    }
-
-    /**
-     * Collects source IDs of the given type whose link is applicable for {@code month}
-     * across all active reserved budgets.
-     *
-     * @implNote Time complexity: O(R·L). Space: O(linked item count).
-     */
-    private static Set<String> linkedSourceIds(List<ReservedBudget> activeReservedBudgets,
-                                                ReservedBudgetLinkSourceType type,
-                                                YearMonth month) {
-        return activeReservedBudgets.stream()
-                .flatMap(rb -> rb.getLinks().stream())
-                .filter(link -> link.sourceType() == type && link.isApplicable(month))
-                .map(ReservedBudgetLink::sourceId)
-                .collect(Collectors.toSet());
     }
 
     private SubscriptionCacheKey cacheKeyFor(Wallet wallet) {

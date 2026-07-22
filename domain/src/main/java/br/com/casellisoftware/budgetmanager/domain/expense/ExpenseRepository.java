@@ -48,6 +48,12 @@ public interface ExpenseRepository {
      */
     PageResult<Expense> findByWalletId(String walletId, int page, int size, boolean unhidden, String ownerId);
 
+    /**
+     * Unpaged, owner-scoped, non-hidden expenses for a wallet. Used by consumers that need
+     * the whole set to aggregate in-memory (e.g. tag accumulation) rather than a UI page.
+     */
+    List<Expense> findAllByWalletId(String walletId, String ownerId);
+
     List<Expense> findByOwnerIdAndPurchaseDateGreaterThanOrEqual(String ownerId, LocalDate startDate);
 
     List<Expense> findAllByOwnerId(String ownerId);

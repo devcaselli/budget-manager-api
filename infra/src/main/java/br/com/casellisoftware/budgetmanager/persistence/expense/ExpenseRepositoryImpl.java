@@ -124,6 +124,18 @@ public class ExpenseRepositoryImpl implements ExpenseRepository {
     }
 
     @Override
+    public List<Expense> findAllByWalletId(String walletId, String ownerId) {
+        Query query = new Query(new Criteria().andOperator(
+                Criteria.where("ownerId").is(ownerId),
+                Criteria.where("walletId").is(walletId),
+                Criteria.where("hidden").ne(true)));
+
+        return mongoTemplate.find(query, ExpenseDocument.class).stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
     public List<Expense> findByOwnerIdAndPurchaseDateGreaterThanOrEqual(String ownerId, LocalDate startDate) {
         Query query = new Query(new Criteria().andOperator(
                 Criteria.where("ownerId").is(ownerId),
