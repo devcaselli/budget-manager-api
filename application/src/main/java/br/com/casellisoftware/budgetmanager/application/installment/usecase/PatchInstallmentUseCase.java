@@ -45,10 +45,12 @@ public class PatchInstallmentUseCase implements PatchInstallmentBoundary {
             findCreditCardByIdBoundary.findById(input.creditCardId(), input.ownerId());
         }
 
-        // Validate every tagId exists and belongs to the owner before applying patch
+        // Validate every tagId exists and belongs to the owner before applying patch (single
+        // batched round-trip instead of one existsByIdAndOwner call per tagId).
         if (input.tagIds() != null && !input.tagIds().isEmpty()) {
+            var existingIds = tagRepository.findExistingIds(input.tagIds(), input.ownerId());
             for (String tagId : input.tagIds()) {
-                if (!tagRepository.existsByIdAndOwner(tagId, input.ownerId())) {
+                if (!existingIds.contains(tagId)) {
                     throw new TagNotFoundException(tagId);
                 }
             }

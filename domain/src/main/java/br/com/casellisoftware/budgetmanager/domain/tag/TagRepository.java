@@ -1,7 +1,10 @@
 package br.com.casellisoftware.budgetmanager.domain.tag;
 
+import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Port for {@link Tag} persistence. "Not found" is expressed as an empty {@link Optional},
@@ -27,6 +30,19 @@ public interface TagRepository {
     default boolean existsByIdAndOwner(String id, String ownerId) {
         return findById(id, ownerId).isPresent();
     }
+
+    /**
+     * Non-deleted ids among {@code ids} that belong to {@code ownerId}. Used to validate a batch
+     * of {@code tagIds} in a single round-trip instead of one {@link #existsByIdAndOwner} call
+     * per id.
+     */
+    Set<String> findExistingIds(Collection<String> ids, String ownerId);
+
+    /**
+     * Marks every non-deleted direct child of {@code parentId} as deleted, in a single bulk
+     * write. Used by the delete cascade instead of loading and saving each child individually.
+     */
+    void markChildrenDeleted(String parentId, String ownerId, LocalDateTime deletedAt);
 
     /**
      * Whether any non-deleted tag has {@code parentId == id} for {@code ownerId}. Used to

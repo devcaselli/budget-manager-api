@@ -85,8 +85,7 @@ class PatchInstallmentUseCaseTest {
         Installment existing = existingInstallment();
         when(installmentRepository.findById(INSTALLMENT_ID, OWNER_ID)).thenReturn(Optional.of(existing));
         when(installmentRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(tagRepository.existsByIdAndOwner("tag-1", OWNER_ID)).thenReturn(true);
-        when(tagRepository.existsByIdAndOwner("tag-2", OWNER_ID)).thenReturn(true);
+        when(tagRepository.findExistingIds(Set.of("tag-1", "tag-2"), OWNER_ID)).thenReturn(Set.of("tag-1", "tag-2"));
 
         PatchInstallmentInput input = new PatchInstallmentInput(
                 INSTALLMENT_ID, null, null, null, null, null, null, null, null, OWNER_ID, Set.of("tag-1", "tag-2"));
@@ -108,14 +107,14 @@ class PatchInstallmentUseCaseTest {
         InstallmentOutput output = useCase.execute(input);
 
         assertThat(output.tagIds()).isEmpty();
-        verify(tagRepository, never()).existsByIdAndOwner(any(), any());
+        verify(tagRepository, never()).findExistingIds(any(), any());
     }
 
     @Test
     void execute_patchTagIds_unknownTag_throwsTagNotFoundException() {
         Installment existing = existingInstallment();
         when(installmentRepository.findById(INSTALLMENT_ID, OWNER_ID)).thenReturn(Optional.of(existing));
-        when(tagRepository.existsByIdAndOwner("missing-tag", OWNER_ID)).thenReturn(false);
+        when(tagRepository.findExistingIds(Set.of("missing-tag"), OWNER_ID)).thenReturn(Set.of());
 
         PatchInstallmentInput input = new PatchInstallmentInput(
                 INSTALLMENT_ID, null, null, null, null, null, null, null, null, OWNER_ID, Set.of("missing-tag"));
@@ -138,7 +137,7 @@ class PatchInstallmentUseCaseTest {
         InstallmentOutput output = useCase.execute(input);
 
         assertThat(output.tagIds()).containsExactly("tag-existing");
-        verify(tagRepository, never()).existsByIdAndOwner(any(), any());
+        verify(tagRepository, never()).findExistingIds(any(), any());
     }
 
     @Test

@@ -62,7 +62,7 @@ class PatchSubscriptionUseCaseTest {
                 "subscription-1", null, null, null, FlagEnum.NONE, "legacy", null, Set.of("tag-1"));
         when(subscriptionRepository.findById("subscription-1", "legacy")).thenReturn(Optional.of(existing));
         when(subscriptionRepository.save(any(Subscription.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(tagRepository.existsByIdAndOwner("tag-1", "legacy")).thenReturn(true);
+        when(tagRepository.findExistingIds(Set.of("tag-1"), "legacy")).thenReturn(Set.of("tag-1"));
 
         SubscriptionOutput output = useCase.execute(input);
 
@@ -80,7 +80,7 @@ class PatchSubscriptionUseCaseTest {
         SubscriptionOutput output = useCase.execute(input);
 
         assertThat(output.tagIds()).isEmpty();
-        verify(tagRepository, never()).existsByIdAndOwner(any(), any());
+        verify(tagRepository, never()).findExistingIds(any(), any());
     }
 
     @Test
@@ -89,7 +89,7 @@ class PatchSubscriptionUseCaseTest {
         PatchSubscriptionInput input = new PatchSubscriptionInput(
                 "subscription-1", null, null, null, FlagEnum.NONE, "legacy", null, Set.of("missing-tag"));
         when(subscriptionRepository.findById("subscription-1", "legacy")).thenReturn(Optional.of(existing));
-        when(tagRepository.existsByIdAndOwner("missing-tag", "legacy")).thenReturn(false);
+        when(tagRepository.findExistingIds(Set.of("missing-tag"), "legacy")).thenReturn(Set.of());
 
         assertThatThrownBy(() -> useCase.execute(input))
                 .isInstanceOf(TagNotFoundException.class);
@@ -106,7 +106,7 @@ class PatchSubscriptionUseCaseTest {
         SubscriptionOutput output = useCase.execute(input);
 
         assertThat(output.tagIds()).containsExactly("tag-existing");
-        verify(tagRepository, never()).existsByIdAndOwner(any(), any());
+        verify(tagRepository, never()).findExistingIds(any(), any());
     }
 
     @Test

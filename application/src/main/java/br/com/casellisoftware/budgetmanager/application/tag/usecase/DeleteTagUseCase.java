@@ -4,6 +4,8 @@ import br.com.casellisoftware.budgetmanager.application.tag.boundary.DeleteTagBo
 import br.com.casellisoftware.budgetmanager.domain.tag.Tag;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -22,6 +24,8 @@ import java.util.Objects;
  */
 public class DeleteTagUseCase implements DeleteTagBoundary {
 
+    private static final Logger log = LoggerFactory.getLogger(DeleteTagUseCase.class);
+
     private final TagRepository tagRepository;
     private final Clock clock;
 
@@ -38,8 +42,7 @@ public class DeleteTagUseCase implements DeleteTagBoundary {
         LocalDateTime now = LocalDateTime.now(clock);
         tagRepository.save(existing.markDeleted(now));
 
-        tagRepository.findAllByOwner(ownerId).stream()
-                .filter(tag -> id.equals(tag.getParentId()))
-                .forEach(child -> tagRepository.save(child.markDeleted(now)));
+        log.info("Cascading delete to direct subtags of tag id={}, ownerId={}", id, ownerId);
+        tagRepository.markChildrenDeleted(id, ownerId, now);
     }
 }

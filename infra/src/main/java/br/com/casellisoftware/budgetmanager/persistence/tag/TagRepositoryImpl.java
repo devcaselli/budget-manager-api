@@ -4,10 +4,19 @@ import br.com.casellisoftware.budgetmanager.domain.tag.Tag;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
 import br.com.casellisoftware.budgetmanager.persistence.tag.mappers.TagPersistenceMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.mongodb.core.MongoOperations;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import static org.springframework.data.mongodb.core.query.Criteria.where;
 
 /**
  * Dumb adapter: maps entity ↔ document and delegates to Spring Data.
@@ -19,6 +28,7 @@ public class TagRepositoryImpl implements TagRepository {
 
     private final TagMongoRepository mongoRepository;
     private final TagPersistenceMapper mapper;
+    private final MongoOperations mongoOperations;
 
     @Override
     public Tag save(Tag tag) {
@@ -45,5 +55,30 @@ public class TagRepositoryImpl implements TagRepository {
                 .stream()
                 .map(mapper::toDomain)
                 .toList();
+    }
+
+    @Override
+    public boolean existsChildOf(String id, String ownerId) {
+        return mongoRepository.existsByParentIdAndOwnerIdAndDeletedFalse(id, ownerId);
+    }
+
+    @Override
+    public Set<String> findExistingIds(Collection<String> ids, String ownerId) {
+        if (ids == null || ids.isEmpty()) {
+            return Set.of();
+        }
+        return mongoRepository.findAllByIdInAndOwnerIdAndDeletedFalse(ids, ownerId)
+                .stream()
+                .map(TagDocument::getId)
+                .collect(Collectors.toSet());
+    }
+
+    @Override
+    public void markChildrenDeleted(String parentId, String ownerId, LocalDateTime deletedAt) {
+        Query query = Query.query(where("parentId").is(parentId)
+                .and("ownerId").is(ownerId)
+                .and("deleted").is(false));
+        Update update = Update.update("deleted", true).set("deletedAt", deletedAt);
+        mongoOperations.updateMulti(query, update, TagDocument.class);
     }
 }
