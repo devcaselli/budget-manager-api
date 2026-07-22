@@ -59,6 +59,22 @@ class TagRepositoryImplTest extends AbstractMongoIntegrationTest {
     }
 
     @Test
+    void findById_deletedTag_returnsEmpty() {
+        Tag saved = repository.save(Tag.create("Groceries", null, "owner-1"));
+        repository.save(saved.markDeleted(LocalDateTime.now()));
+
+        assertThat(repository.findById(saved.getId(), "owner-1")).isEmpty();
+    }
+
+    @Test
+    void existsByIdAndOwner_deletedTag_returnsFalse() {
+        Tag saved = repository.save(Tag.create("Groceries", null, "owner-1"));
+        repository.save(saved.markDeleted(LocalDateTime.now()));
+
+        assertThat(repository.existsByIdAndOwner(saved.getId(), "owner-1")).isFalse();
+    }
+
+    @Test
     void save_persistsParentId() {
         Tag parent = repository.save(Tag.create("Groceries", null, "owner-1"));
         Tag child = repository.save(Tag.create("Supermarket", parent.getId(), "owner-1"));

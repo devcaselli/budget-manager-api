@@ -36,7 +36,7 @@ public class TagRepositoryImpl implements TagRepository {
 
     @Override
     public Optional<Tag> findById(String id, String ownerId) {
-        return mongoRepository.findByIdAndOwnerId(id, ownerId).map(mapper::toDomain);
+        return mongoRepository.findByIdAndOwnerIdAndDeletedFalse(id, ownerId).map(mapper::toDomain);
     }
 
     @Override
