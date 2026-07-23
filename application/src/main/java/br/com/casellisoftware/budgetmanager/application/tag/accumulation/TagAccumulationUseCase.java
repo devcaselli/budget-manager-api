@@ -122,6 +122,15 @@ public class TagAccumulationUseCase implements TagAccumulationBoundary {
                 .filter(expense -> expense.getInstallmentId() == null)
                 .toList();
 
+        if (expenses.isEmpty()) {
+            return;
+        }
+
+        Map<String, Share> activeShares = shareRepository.findActiveBySourceIds(
+                ShareSourceType.EXPENSE,
+                expenses.stream().map(Expense::getId).toList(),
+                ownerId);
+
         for (Expense expense : expenses) {
             Money cost = expense.getCost();
             if (!wallet.getBudget().currency().equals(cost.currency())) {
@@ -131,8 +140,14 @@ public class TagAccumulationUseCase implements TagAccumulationBoundary {
                                 + " (walletId=" + wallet.getId()
                                 + ", expenseId=" + expense.getId() + ")");
             }
+            // A partially-shared expense's cost still reflects the FULL original amount —
+            // SaveShareUseCase records payer Payments and reduces `remaining`, it never reduces
+            // `cost` itself. Apply the same owner-ratio rule Installment/Subscription use so a
+            // shared expense contributes only the owner's actual portion, not the payers' shares.
+            Money ownerValue = SubscriptionWalletBalanceCalculator.effectiveValueFor(
+                    cost, activeShares.get(expense.getId()), wallet.getEffectiveMonth());
             addToTags(perTag, relevantTagIds(expense.getTagIds(), knownTagIds),
-                    AccumulationSourceType.EXPENSE, cost);
+                    AccumulationSourceType.EXPENSE, ownerValue);
         }
     }
 

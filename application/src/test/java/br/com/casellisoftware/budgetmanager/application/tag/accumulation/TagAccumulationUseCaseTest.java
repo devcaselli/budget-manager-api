@@ -10,7 +10,10 @@ import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudget
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetLinkSourceType;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetRepository;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
+import br.com.casellisoftware.budgetmanager.domain.sharing.Share;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
+import br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType;
+import br.com.casellisoftware.budgetmanager.domain.sharing.ShareStatus;
 import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
 import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
 import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionState;
@@ -109,6 +112,12 @@ class TagAccumulationUseCaseTest {
                 .withTagIds(tagIds);
     }
 
+    private static Share activeExpenseShare(String expenseId, Money totalAmount, Money ownerShare) {
+        Money payerShare = totalAmount.subtract(ownerShare);
+        return Share.create(WALLET_ID, ShareSourceType.EXPENSE, expenseId, totalAmount, ownerShare,
+                List.of(new Share.ShareQuotaAllocation("payer-1", payerShare)), OWNER, java.time.Instant.now());
+    }
+
     // ─── wallet resolution ────────────────────────────────────────────────────
 
     @Test
@@ -178,6 +187,47 @@ class TagAccumulationUseCaseTest {
         assertThat(entry.total()).isEqualTo(Money.of("1000.00", BRL));
         assertThat(entry.breakdown()).containsOnlyKeys(AccumulationSourceType.INSTALLMENT);
         assertThat(entry.breakdown()).containsEntry(AccumulationSourceType.INSTALLMENT, Money.of("1000.00", BRL));
+    }
+
+    // ─── regression: partially-shared expense contributes only owner ratio ──
+
+    @Test
+    void execute_partiallySharedExpense_contributesOnlyOwnerRatio() {
+        Expense sharedExpense = expense("Jantar", Money.of("100.00", BRL), Set.of("t1"));
+        Share share = activeExpenseShare(sharedExpense.getId(), Money.of("100.00", BRL), Money.of("40.00", BRL));
+
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(tag("t1", "Food", null)));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(sharedExpense));
+        when(shareRepository.findActiveBySourceIds(ShareSourceType.EXPENSE, List.of(sharedExpense.getId()), OWNER))
+                .thenReturn(Map.of(sharedExpense.getId(), share));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        // Owner's actual share is 40.00 of the 100.00 total; the 60.00 payer portion must not
+        // be attributed to the owner's tag accumulation.
+        assertThat(output.entries()).hasSize(1);
+        assertThat(output.entries().get(0).total()).isEqualTo(Money.of("40.00", BRL));
+        assertThat(output.entries().get(0).breakdown())
+                .containsEntry(AccumulationSourceType.EXPENSE, Money.of("40.00", BRL));
+    }
+
+    @Test
+    void execute_expenseWithoutActiveShare_contributesFullCost() {
+        Expense unsharedExpense = expense("Lunch", Money.of("50.00", BRL), Set.of("t1"));
+
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(tag("t1", "Food", null)));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(unsharedExpense));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        assertThat(output.entries()).hasSize(1);
+        assertThat(output.entries().get(0).total()).isEqualTo(Money.of("50.00", BRL));
     }
 
     @Test
