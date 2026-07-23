@@ -40,10 +40,12 @@ import java.util.stream.Collectors;
  * scopes wallet deductions (Installment/Subscription via {@code effectiveMonth}, since neither
  * has a direct {@code walletId}; Expense via its direct {@code walletId} field).
  *
- * <p>Reuses the exact same item selection, linked-exclusion, and per-item value resolution as
- * the wallet-deductions query (see {@link InstallmentWalletBalanceCalculator#effectiveValueFor}
- * and {@link SubscriptionWalletBalanceCalculator#effectiveValueFor}) so this endpoint's numbers
- * never drift from what the wallet screen already shows.</p>
+ * <p>Reuses the same item selection and linked-exclusion rules as the wallet-deductions query
+ * for Installment/Subscription (see {@link InstallmentWalletBalanceCalculator#effectiveValueFor}
+ * and {@link SubscriptionWalletBalanceCalculator#effectiveValueFor}), and applies the same
+ * owner-ratio rule to a partially-shared Expense's {@code cost} so all three sources report the
+ * owner's actual portion — not the payers' shares — consistent with what the wallet screen
+ * shows.</p>
  *
  * <p>Multi-tag rule (confirmed by Victor, 2026-07-22): an item tagged with N tags contributes
  * its full effective value to each of the N tags — value is not split/divided across tags.
