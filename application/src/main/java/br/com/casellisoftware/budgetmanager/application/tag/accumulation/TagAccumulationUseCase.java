@@ -26,6 +26,7 @@ import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletCurren
 import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletNotFoundException;
 
 import java.time.YearMonth;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
@@ -107,7 +108,8 @@ public class TagAccumulationUseCase implements TagAccumulationBoundary {
 
         List<TagAccumulationEntry> entries = perTag.entrySet().stream()
                 .map(e -> toEntry(tagsById.get(e.getKey()), e.getValue(), wallet))
-                .sorted((a, b) -> a.tagName().compareToIgnoreCase(b.tagName()))
+                .sorted(Comparator.comparing(TagAccumulationEntry::tagName, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(TagAccumulationEntry::tagId))
                 .toList();
 
         return new TagAccumulationOutput(walletId, entries);

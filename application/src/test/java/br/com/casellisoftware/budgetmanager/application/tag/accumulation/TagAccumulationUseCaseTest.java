@@ -305,6 +305,26 @@ class TagAccumulationUseCaseTest {
                 .allSatisfy(entry -> assertThat(entry.total()).isEqualTo(Money.of("50.00", BRL)));
     }
 
+    @Test
+    void execute_twoTagsWithSameName_sortIsStableByTagId() {
+        // Two tags sharing a name (allowed — uniqueness is per (ownerId, name, parentId), not
+        // global) must sort deterministically by tagId, not depend on HashMap iteration order.
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER))
+                .thenReturn(List.of(tag("tag-b", "Mercado", null), tag("tag-a", "Mercado", "some-parent")));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER))
+                .thenReturn(List.of(
+                        expense("Item 1", Money.of("10.00", BRL), Set.of("tag-b")),
+                        expense("Item 2", Money.of("20.00", BRL), Set.of("tag-a"))));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        assertThat(output.entries()).extracting(TagAccumulationEntry::tagId)
+                .containsExactly("tag-a", "tag-b");
+    }
+
     // ─── rollup NOT applied ───────────────────────────────────────────────────
 
     @Test
