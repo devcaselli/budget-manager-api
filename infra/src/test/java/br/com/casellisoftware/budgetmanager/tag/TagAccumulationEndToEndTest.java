@@ -252,7 +252,10 @@ class TagAccumulationEndToEndTest {
     }
 
     @Test
-    void accumulation_taggedWithSubtag_parentDoesNotInheritChildTotal_noRollup() throws Exception {
+    void accumulation_taggedOnlyOnSubtag_parentInheritsWithoutManualDoubleTagging() throws Exception {
+        // Fase 3: tagging an item ONLY on the subtag rolls up into the parent automatically —
+        // directTotal=0 on the parent, inheritedTotal == the subtag's total, no manual double-tag
+        // needed. The subtag keeps its own isolated entry, unchanged from Fase 2.
         String parentId = createTag("Casa", null);
         String childId = createTag("Mercado", parentId);
         String creditCardId = createCreditCard("Nubank");
@@ -278,13 +281,171 @@ class TagAccumulationEndToEndTest {
                                 """.formatted(childId)))
                 .andExpect(status().isOk());
 
-        // Only the child tag gets an entry — no rollup means the parent contributes nothing
-        // and is not synthesized into the response when it has no directly-tagged items.
+        MvcResult result = mockMvc.perform(get("/tags/accumulation").param("walletId", walletId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries.length()").value(2))
+                .andReturn();
+
+        String body = result.getResponse().getContentAsString();
+        var json = objectMapper.readTree(body);
+        var entries = json.get("entries");
+        tools.jackson.databind.JsonNode parentEntry = null;
+        tools.jackson.databind.JsonNode childEntry = null;
+        for (tools.jackson.databind.JsonNode e : entries) {
+            if (e.get("tagId").asText().equals(parentId)) {
+                parentEntry = e;
+            } else if (e.get("tagId").asText().equals(childId)) {
+                childEntry = e;
+            }
+        }
+        org.assertj.core.api.Assertions.assertThat(parentEntry).isNotNull();
+        org.assertj.core.api.Assertions.assertThat(childEntry).isNotNull();
+        org.assertj.core.api.Assertions.assertThat(parentEntry.get("directTotal").asDouble()).isEqualTo(0.00);
+        org.assertj.core.api.Assertions.assertThat(parentEntry.get("inheritedTotal").asDouble()).isEqualTo(80.00);
+        org.assertj.core.api.Assertions.assertThat(parentEntry.get("total").asDouble()).isEqualTo(80.00);
+        org.assertj.core.api.Assertions.assertThat(childEntry.get("total").asDouble()).isEqualTo(80.00);
+        org.assertj.core.api.Assertions.assertThat(childEntry.get("directTotal").asDouble()).isEqualTo(80.00);
+        org.assertj.core.api.Assertions.assertThat(childEntry.get("inheritedTotal").asDouble()).isEqualTo(0.00);
+    }
+
+    @Test
+    void accumulation_directOnParentPlusSubtag_totalsDirectPlusInherited() throws Exception {
+        String parentId = createTag("Casa", null);
+        String childId = createTag("Mercado", parentId);
+        String creditCardId = createCreditCard("Nubank");
+        String walletId = createWallet("2026-05", 10000.00);
+
+        String directExpenseId = extractId(mockMvc.perform(post("/expenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Aluguel",
+                                  "cost": 50.00,
+                                  "purchaseDate": "2026-05-10",
+                                  "walletId": "%s",
+                                  "creditCardId": "%s"
+                                }
+                                """.formatted(walletId, creditCardId)))
+                .andExpect(status().isCreated())
+                .andReturn());
+        mockMvc.perform(patch("/expenses/{id}", directExpenseId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"tagIds": ["%s"]}
+                                """.formatted(parentId)))
+                .andExpect(status().isOk());
+
+        String childExpenseId = extractId(mockMvc.perform(post("/expenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Compras",
+                                  "cost": 120.00,
+                                  "purchaseDate": "2026-05-11",
+                                  "walletId": "%s",
+                                  "creditCardId": "%s"
+                                }
+                                """.formatted(walletId, creditCardId)))
+                .andExpect(status().isCreated())
+                .andReturn());
+        mockMvc.perform(patch("/expenses/{id}", childExpenseId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"tagIds": ["%s"]}
+                                """.formatted(childId)))
+                .andExpect(status().isOk());
+
         mockMvc.perform(get("/tags/accumulation").param("walletId", walletId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.entries.length()").value(1))
-                .andExpect(jsonPath("$.entries[0].tagId").value(childId))
-                .andExpect(jsonPath("$.entries[0].total").value(80.00));
+                .andExpect(jsonPath("$.entries.length()").value(2))
+                .andExpect(jsonPath("$.entries[?(@.tagId=='%s')].directTotal".formatted(parentId)).value(50.00))
+                .andExpect(jsonPath("$.entries[?(@.tagId=='%s')].inheritedTotal".formatted(parentId)).value(120.00))
+                .andExpect(jsonPath("$.entries[?(@.tagId=='%s')].total".formatted(parentId)).value(170.00));
+    }
+
+    @Test
+    void accumulation_crossSourceUnderSubtag_inheritsAggregateOfAllThreeSources() throws Exception {
+        // Cross-source (Expense + Installment + Subscription) all tagged on the subtag — the
+        // parent's inheritedTotal must reflect the subtag's already-aggregated directTotal
+        // (50 + 1000 + 25 = 1075), confirming the rollup composes correctly with cross-source sums.
+        String parentId = createTag("Transporte", null);
+        String childId = createTag("Uber", parentId);
+        String creditCardId = createCreditCard("Nubank");
+        String walletId = createWallet("2026-05", 10000.00);
+
+        String expenseId = extractId(mockMvc.perform(post("/expenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Corrida",
+                                  "cost": 50.00,
+                                  "purchaseDate": "2026-05-10",
+                                  "walletId": "%s",
+                                  "creditCardId": "%s"
+                                }
+                                """.formatted(walletId, creditCardId)))
+                .andExpect(status().isCreated())
+                .andReturn());
+        mockMvc.perform(patch("/expenses/{id}", expenseId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"tagIds": ["%s"]}
+                                """.formatted(childId)))
+                .andExpect(status().isOk());
+
+        String installmentId = extractId(mockMvc.perform(post("/installments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "description": "Notebook",
+                                  "installmentValue": 1000.00,
+                                  "currency": "BRL",
+                                  "installmentNumber": 2,
+                                  "purchaseDate": "2026-05-10",
+                                  "creditCardId": "%s",
+                                  "sourceEffectiveMonth": "2026-05"
+                                }
+                                """.formatted(creditCardId)))
+                .andExpect(status().isCreated())
+                .andReturn());
+        mockMvc.perform(patch("/installments/{id}", installmentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"tagIds": ["%s"]}
+                                """.formatted(childId)))
+                .andExpect(status().isOk());
+
+        String subscriptionId = extractId(mockMvc.perform(post("/subscriptions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "description": "Streaming",
+                                  "amount": 25.00,
+                                  "currency": "BRL",
+                                  "effectiveMonth": "2026-05",
+                                  "state": "PRODUCTION",
+                                  "creditCardId": "%s"
+                                }
+                                """.formatted(creditCardId)))
+                .andExpect(status().isCreated())
+                .andReturn());
+        mockMvc.perform(patch("/subscriptions/{id}", subscriptionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"creditCardId": "%s", "tagIds": ["%s"]}
+                                """.formatted(creditCardId, childId)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/tags/accumulation").param("walletId", walletId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries.length()").value(2))
+                .andExpect(jsonPath("$.entries[?(@.tagId=='%s')].directTotal".formatted(parentId)).value(0.00))
+                .andExpect(jsonPath("$.entries[?(@.tagId=='%s')].inheritedTotal".formatted(parentId)).value(1075.00))
+                .andExpect(jsonPath("$.entries[?(@.tagId=='%s')].total".formatted(parentId)).value(1075.00))
+                .andExpect(jsonPath("$.entries[?(@.tagId=='%s')].total".formatted(childId)).value(1075.00))
+                .andExpect(jsonPath("$.entries[?(@.tagId=='%s')].breakdown.EXPENSE".formatted(childId)).value(50.00))
+                .andExpect(jsonPath("$.entries[?(@.tagId=='%s')].breakdown.INSTALLMENT".formatted(childId)).value(1000.00))
+                .andExpect(jsonPath("$.entries[?(@.tagId=='%s')].breakdown.SUBSCRIPTION".formatted(childId)).value(25.00));
     }
 
     @Test

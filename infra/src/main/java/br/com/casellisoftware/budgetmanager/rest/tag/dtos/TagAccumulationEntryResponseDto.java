@@ -8,6 +8,8 @@ public record TagAccumulationEntryResponseDto(
         String tagName,
         String parentId,
         BigDecimal total,
+        BigDecimal directTotal,
+        BigDecimal inheritedTotal,
         Map<String, BigDecimal> breakdown
 ) {
 }

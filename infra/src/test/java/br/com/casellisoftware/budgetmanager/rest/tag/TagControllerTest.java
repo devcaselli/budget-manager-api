@@ -214,11 +214,12 @@ class TagControllerTest {
     @Test
     void accumulation_validWallet_returns200WithEntries() throws Exception {
         TagAccumulationEntry entry = new TagAccumulationEntry(
-                "tag-1", "Food", null, Money.of("150.00"),
+                "tag-1", "Food", null, Money.of("150.00"), Money.of("150.00"), Money.of("0.00"),
                 Map.of(AccumulationSourceType.EXPENSE, Money.of("150.00")));
         TagAccumulationOutput output = new TagAccumulationOutput("wallet-1", List.of(entry));
         TagAccumulationEntryResponseDto entryDto = new TagAccumulationEntryResponseDto(
-                "tag-1", "Food", null, new BigDecimal("150.00"), Map.of("EXPENSE", new BigDecimal("150.00")));
+                "tag-1", "Food", null, new BigDecimal("150.00"), new BigDecimal("150.00"), new BigDecimal("0.00"),
+                Map.of("EXPENSE", new BigDecimal("150.00")));
         TagAccumulationResponseDto responseDto = new TagAccumulationResponseDto("wallet-1", List.of(entryDto));
 
         when(tagAccumulationBoundary.execute(eq("wallet-1"), anyString())).thenReturn(output);
@@ -229,7 +230,30 @@ class TagControllerTest {
                 .andExpect(jsonPath("$.walletId").value("wallet-1"))
                 .andExpect(jsonPath("$.entries[0].tagId").value("tag-1"))
                 .andExpect(jsonPath("$.entries[0].total").value(150.00))
+                .andExpect(jsonPath("$.entries[0].directTotal").value(150.00))
+                .andExpect(jsonPath("$.entries[0].inheritedTotal").value(0.00))
                 .andExpect(jsonPath("$.entries[0].breakdown.EXPENSE").value(150.00));
+    }
+
+    @Test
+    void accumulation_parentWithInherited_returns200WithDirectAndInheritedTotals() throws Exception {
+        TagAccumulationEntry parentEntry = new TagAccumulationEntry(
+                "parent-1", "Casa", null, Money.of("200.00"), Money.of("80.00"), Money.of("120.00"),
+                Map.of(AccumulationSourceType.EXPENSE, Money.of("80.00")));
+        TagAccumulationOutput output = new TagAccumulationOutput("wallet-1", List.of(parentEntry));
+        TagAccumulationEntryResponseDto parentDto = new TagAccumulationEntryResponseDto(
+                "parent-1", "Casa", null, new BigDecimal("200.00"), new BigDecimal("80.00"), new BigDecimal("120.00"),
+                Map.of("EXPENSE", new BigDecimal("80.00")));
+        TagAccumulationResponseDto responseDto = new TagAccumulationResponseDto("wallet-1", List.of(parentDto));
+
+        when(tagAccumulationBoundary.execute(eq("wallet-1"), anyString())).thenReturn(output);
+        when(mapper.tagAccumulationOutputToResponseDto(output)).thenReturn(responseDto);
+
+        mockMvc.perform(get(TAGS_PATH + "/accumulation").param("walletId", "wallet-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries[0].total").value(200.00))
+                .andExpect(jsonPath("$.entries[0].directTotal").value(80.00))
+                .andExpect(jsonPath("$.entries[0].inheritedTotal").value(120.00));
     }
 
     @Test

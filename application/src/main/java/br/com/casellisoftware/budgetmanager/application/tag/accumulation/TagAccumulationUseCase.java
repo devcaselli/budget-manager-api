@@ -26,6 +26,7 @@ import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletCurren
 import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletNotFoundException;
 
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -49,8 +50,13 @@ import java.util.stream.Collectors;
  * shows.</p>
  *
  * <p>Multi-tag rule (confirmed by Victor, 2026-07-22): an item tagged with N tags contributes
- * its full effective value to each of the N tags — value is not split/divided across tags.
- * Rollup is NOT applied: a parent tag's total does not include its subtags.</p>
+ * its full effective value to each of the N tags — value is not split/divided across tags.</p>
+ *
+ * <p>Rollup (Fase 3, confirmed by Victor, 2026-07-23): a parent tag's entry exposes 3 numbers —
+ * {@code directTotal} (items tagged directly on it), {@code inheritedTotal} (sum of its subtags'
+ * {@code directTotal}, one level only), and {@code total} (the sum of both). A subtag's entry is
+ * unchanged from Fase 2: {@code total == directTotal}, {@code inheritedTotal} zero. See
+ * {@link TagAccumulationEntry} for the full contract.</p>
  *
  * <p>Aggregation runs in-memory over the wallet-scoped item set (expected low volume per
  * owner/wallet) rather than a Mongo aggregation pipeline — consistent with the rest of the
@@ -106,13 +112,68 @@ public class TagAccumulationUseCase implements TagAccumulationBoundary {
         accumulateInstallments(wallet, ownerId, excludedInstIds, tagsById.keySet(), perTag);
         accumulateSubscriptions(wallet, excludedSubIds, tagsById.keySet(), perTag);
 
-        List<TagAccumulationEntry> entries = perTag.entrySet().stream()
-                .map(e -> toEntry(tagsById.get(e.getKey()), e.getValue(), wallet))
+        List<TagAccumulationEntry> entries = buildEntriesWithRollup(tagsById, perTag, wallet);
+
+        return new TagAccumulationOutput(walletId, entries);
+    }
+
+    /**
+     * Post-processing step over the already-computed {@code perTag} direct totals: resolves each
+     * tag's {@code directTotal} (unchanged from Fase 2's {@code total}), then rolls subtag direct
+     * totals up into their parent's {@code inheritedTotal} — one level only (subtag → parent).
+     *
+     * <p>A parent with zero direct items but subtags that do have value must still materialize an
+     * entry (it would otherwise be absent from {@code perTag}, which only contains tags that
+     * received a direct contribution) — so this iterates {@code tagsById} rather than only
+     * {@code perTag}'s keys. A tag with neither direct nor inherited value is omitted, same as
+     * Fase 2 (no entry for unused tags).</p>
+     */
+    private static List<TagAccumulationEntry> buildEntriesWithRollup(Map<String, Tag> tagsById,
+            Map<String, Map<AccumulationSourceType, Money>> perTag, Wallet wallet) {
+        var currency = wallet.getBudget().currency();
+        Money zero = Money.zero(currency);
+
+        Map<String, Money> directTotalByTag = new HashMap<>();
+        for (Map.Entry<String, Map<AccumulationSourceType, Money>> e : perTag.entrySet()) {
+            directTotalByTag.put(e.getKey(), sumOf(e.getValue(), zero));
+        }
+
+        Map<String, Money> inheritedByParent = new HashMap<>();
+        for (Tag tag : tagsById.values()) {
+            if (tag.getParentId() == null) {
+                continue;
+            }
+            Money subtagDirect = directTotalByTag.get(tag.getId());
+            if (subtagDirect == null || subtagDirect.isZero()) {
+                continue;
+            }
+            inheritedByParent.merge(tag.getParentId(), subtagDirect, Money::add);
+        }
+
+        List<TagAccumulationEntry> entries = new ArrayList<>();
+        for (Tag tag : tagsById.values()) {
+            boolean isParent = tag.getParentId() == null;
+            Money directTotal = directTotalByTag.getOrDefault(tag.getId(), zero);
+            Map<AccumulationSourceType, Money> breakdown = perTag.getOrDefault(tag.getId(), Map.of());
+            Money inheritedTotal = isParent ? inheritedByParent.getOrDefault(tag.getId(), zero) : zero;
+
+            if (directTotal.isZero() && inheritedTotal.isZero()) {
+                continue;
+            }
+
+            Money total = directTotal.add(inheritedTotal);
+            entries.add(new TagAccumulationEntry(
+                    tag.getId(), tag.getName(), tag.getParentId(), total, directTotal, inheritedTotal, breakdown));
+        }
+
+        return entries.stream()
                 .sorted(Comparator.comparing(TagAccumulationEntry::tagName, String.CASE_INSENSITIVE_ORDER)
                         .thenComparing(TagAccumulationEntry::tagId))
                 .toList();
+    }
 
-        return new TagAccumulationOutput(walletId, entries);
+    private static Money sumOf(Map<AccumulationSourceType, Money> breakdown, Money zero) {
+        return breakdown.values().stream().reduce(zero, Money::add);
     }
 
     private void accumulateExpenses(Wallet wallet, String walletId, String ownerId, Set<String> knownTagIds,
@@ -230,9 +291,4 @@ public class TagAccumulationUseCase implements TagAccumulationBoundary {
         }
     }
 
-    private static TagAccumulationEntry toEntry(Tag tag, Map<AccumulationSourceType, Money> breakdown, Wallet wallet) {
-        Money total = breakdown.values().stream()
-                .reduce(Money.zero(wallet.getBudget().currency()), Money::add);
-        return new TagAccumulationEntry(tag.getId(), tag.getName(), tag.getParentId(), total, breakdown);
-    }
 }

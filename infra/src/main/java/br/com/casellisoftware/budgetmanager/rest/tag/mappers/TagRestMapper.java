@@ -47,6 +47,7 @@ public interface TagRestMapper {
                         (a, b) -> a,
                         LinkedHashMap::new));
         return new TagAccumulationEntryResponseDto(
-                entry.tagId(), entry.tagName(), entry.parentId(), entry.total().amount(), breakdown);
+                entry.tagId(), entry.tagName(), entry.parentId(), entry.total().amount(),
+                entry.directTotal().amount(), entry.inheritedTotal().amount(), breakdown);
     }
 }

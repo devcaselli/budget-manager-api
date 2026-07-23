@@ -325,10 +325,13 @@ class TagAccumulationUseCaseTest {
                 .containsExactly("tag-a", "tag-b");
     }
 
-    // ─── rollup NOT applied ───────────────────────────────────────────────────
+    // ─── rollup (Fase 3): subtag direct total rolls up into parent's inheritedTotal ──────────
 
     @Test
-    void execute_taggedWithSubtag_parentDoesNotInheritChildTotal() {
+    void execute_taggedWithSubtag_parentInheritsChildTotal_directZero() {
+        // Fase 3 semantics (reverts Fase 2's "no rollup" decision): a parent tag with zero
+        // directly-tagged items but a subtag with value must still materialize an entry —
+        // directTotal=0, inheritedTotal=subtag's total, total=inheritedTotal.
         when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
         when(tagRepository.findAllByOwner(OWNER))
                 .thenReturn(List.of(tag("parent", "Casa", null), tag("child", "Mercado", "parent")));
@@ -339,12 +342,179 @@ class TagAccumulationUseCaseTest {
 
         TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
 
-        // Only the child tag has an entry (with value); the parent contributes NOTHING —
-        // no rollup means the parent is not synthesized into the response at all when it
-        // has no directly-tagged items of its own.
-        assertThat(output.entries()).hasSize(1);
-        assertThat(output.entries().get(0).tagId()).isEqualTo("child");
-        assertThat(output.entries().get(0).total()).isEqualTo(Money.of("80.00", BRL));
+        assertThat(output.entries()).hasSize(2);
+        TagAccumulationEntry child = output.entries().stream().filter(e -> e.tagId().equals("child")).findFirst().orElseThrow();
+        TagAccumulationEntry parent = output.entries().stream().filter(e -> e.tagId().equals("parent")).findFirst().orElseThrow();
+
+        assertThat(child.total()).isEqualTo(Money.of("80.00", BRL));
+        assertThat(child.directTotal()).isEqualTo(Money.of("80.00", BRL));
+        assertThat(child.inheritedTotal()).isEqualTo(Money.zero(BRL));
+
+        assertThat(parent.directTotal()).isEqualTo(Money.zero(BRL));
+        assertThat(parent.inheritedTotal()).isEqualTo(Money.of("80.00", BRL));
+        assertThat(parent.total()).isEqualTo(Money.of("80.00", BRL));
+        assertThat(parent.breakdown()).isEmpty();
+    }
+
+    @Test
+    void execute_parentWithDirectAndSubtagWithValue_totalsDirectPlusInherited() {
+        // Victor's example: parent "Transporte" R$50 direct + subtag "Uber" R$120 -> parent
+        // total=170, direto=50, herdado=120.
+        Tag parent = tag("transporte", "Transporte", null);
+        Tag uber = tag("uber", "Uber", "transporte");
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(parent, uber));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(
+                expense("Onibus", Money.of("50.00", BRL), Set.of("transporte")),
+                expense("Corrida", Money.of("120.00", BRL), Set.of("uber"))));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        TagAccumulationEntry transporte = output.entries().stream()
+                .filter(e -> e.tagId().equals("transporte")).findFirst().orElseThrow();
+        assertThat(transporte.directTotal()).isEqualTo(Money.of("50.00", BRL));
+        assertThat(transporte.inheritedTotal()).isEqualTo(Money.of("120.00", BRL));
+        assertThat(transporte.total()).isEqualTo(Money.of("170.00", BRL));
+        // Parent breakdown reflects direct items only — not redistributed with inherited value.
+        assertThat(transporte.breakdown()).containsOnly(Map.entry(AccumulationSourceType.EXPENSE, Money.of("50.00", BRL)));
+
+        TagAccumulationEntry uberEntry = output.entries().stream()
+                .filter(e -> e.tagId().equals("uber")).findFirst().orElseThrow();
+        assertThat(uberEntry.total()).isEqualTo(Money.of("120.00", BRL));
+        assertThat(uberEntry.directTotal()).isEqualTo(Money.of("120.00", BRL));
+        assertThat(uberEntry.inheritedTotal()).isEqualTo(Money.zero(BRL));
+    }
+
+    @Test
+    void execute_parentWithMultipleSubtags_inheritedIsSumOfAll() {
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(
+                tag("parent", "Casa", null),
+                tag("child-a", "Mercado", "parent"),
+                tag("child-b", "Luz", "parent")));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(
+                expense("Compras", Money.of("80.00", BRL), Set.of("child-a")),
+                expense("Conta de luz", Money.of("200.00", BRL), Set.of("child-b"))));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        TagAccumulationEntry parent = output.entries().stream()
+                .filter(e -> e.tagId().equals("parent")).findFirst().orElseThrow();
+        assertThat(parent.inheritedTotal()).isEqualTo(Money.of("280.00", BRL));
+        assertThat(parent.total()).isEqualTo(Money.of("280.00", BRL));
+    }
+
+    @Test
+    void execute_rollupIsOneLevel_onlyDirectParentIdCounted() {
+        // Hierarchy is flat (1 level) — this test documents that inherited sums only entries
+        // whose parentId points directly at the parent, not a transitive chain.
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(
+                tag("parent", "Casa", null),
+                tag("child", "Mercado", "parent"),
+                tag("unrelated", "Lazer", null)));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(
+                expense("Compras", Money.of("80.00", BRL), Set.of("child")),
+                expense("Cinema", Money.of("30.00", BRL), Set.of("unrelated"))));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        TagAccumulationEntry parent = output.entries().stream()
+                .filter(e -> e.tagId().equals("parent")).findFirst().orElseThrow();
+        TagAccumulationEntry unrelated = output.entries().stream()
+                .filter(e -> e.tagId().equals("unrelated")).findFirst().orElseThrow();
+        assertThat(parent.inheritedTotal()).isEqualTo(Money.of("80.00", BRL));
+        assertThat(unrelated.inheritedTotal()).isEqualTo(Money.zero(BRL));
+        assertThat(unrelated.total()).isEqualTo(Money.of("30.00", BRL));
+    }
+
+    @Test
+    void execute_itemTaggedOnBothParentAndSubtag_notDeduplicated() {
+        // Confirmed by Victor 2026-07-23: manual double-tagging (parent + its own subtag) is NOT
+        // deduplicated by the rollup — the item counts once via the parent's directTotal and once
+        // more via the subtag's contribution to inheritedTotal. Rollup exists to avoid the NEED
+        // for manual double-tagging, not to forbid or dedupe it if the user does it anyway.
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER))
+                .thenReturn(List.of(tag("parent", "Casa", null), tag("child", "Mercado", "parent")));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER))
+                .thenReturn(List.of(expense("Compras", Money.of("80.00", BRL), Set.of("parent", "child"))));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        TagAccumulationEntry parent = output.entries().stream()
+                .filter(e -> e.tagId().equals("parent")).findFirst().orElseThrow();
+        // directTotal=80 (tagged directly on parent) + inheritedTotal=80 (via child) = 160,
+        // even though it's the SAME R$80 expense counted twice by user choice.
+        assertThat(parent.directTotal()).isEqualTo(Money.of("80.00", BRL));
+        assertThat(parent.inheritedTotal()).isEqualTo(Money.of("80.00", BRL));
+        assertThat(parent.total()).isEqualTo(Money.of("160.00", BRL));
+    }
+
+    @Test
+    void execute_subtagEntry_unchangedFromFase2_zeroInherited() {
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER))
+                .thenReturn(List.of(tag("parent", "Casa", null), tag("child", "Mercado", "parent")));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER))
+                .thenReturn(List.of(
+                        expense("Compras", Money.of("80.00", BRL), Set.of("child")),
+                        expense("Padaria", Money.of("15.00", BRL), Set.of("child"))));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        TagAccumulationEntry child = output.entries().stream()
+                .filter(e -> e.tagId().equals("child")).findFirst().orElseThrow();
+        assertThat(child.total()).isEqualTo(Money.of("95.00", BRL));
+        assertThat(child.directTotal()).isEqualTo(child.total());
+        assertThat(child.inheritedTotal()).isEqualTo(Money.zero(BRL));
+        assertThat(child.breakdown()).containsEntry(AccumulationSourceType.EXPENSE, Money.of("95.00", BRL));
+    }
+
+    @Test
+    void execute_tagWithNoDirectAndNoInherited_producesNoEntry() {
+        // A parent tag that exists but has neither directly-tagged items nor any subtag with
+        // value must not appear in the response — same "no entry for unused tags" rule as Fase 2.
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER))
+                .thenReturn(List.of(tag("parent", "Casa", null), tag("child", "Mercado", "parent")));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of());
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        assertThat(output.entries()).isEmpty();
+    }
+
+    // ─── owner/wallet isolation for rollup ────────────────────────────────────
+
+    @Test
+    void execute_rollupOnlySumsSubtagsFromSameOwnerScopedTagSet() {
+        // tagsById is already owner-scoped (tagRepository.findAllByOwner(ownerId)) — the rollup
+        // reuses it directly, so cross-owner leakage is structurally impossible: a subtag from
+        // another owner never appears in this owner's tagsById in the first place.
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER))
+                .thenReturn(List.of(tag("parent", "Casa", null), tag("child", "Mercado", "parent")));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER))
+                .thenReturn(List.of(expense("Compras", Money.of("80.00", BRL), Set.of("child"))));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        useCase.execute(WALLET_ID, OWNER);
+
+        org.mockito.Mockito.verify(tagRepository).findAllByOwner(OWNER);
     }
 
     // ─── untagged / unknown-tag items ────────────────────────────────────────
