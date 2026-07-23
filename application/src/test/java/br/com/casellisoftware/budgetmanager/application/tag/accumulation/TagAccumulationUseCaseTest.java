@@ -139,6 +139,47 @@ class TagAccumulationUseCaseTest {
         assertThat(entry.breakdown()).containsEntry(AccumulationSourceType.EXPENSE, Money.of("50.00", BRL));
     }
 
+    // ─── regression: installment-child expense must not double-count ────────
+
+    @Test
+    void execute_expenseLinkedToInstallment_isExcludedFromExpenseAccumulation() {
+        Expense installmentChild = expense("Notebook parcel", Money.of("1000.00", BRL), Set.of("t1"))
+                .linkToInstallment("inst-1");
+
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(tag("t1", "Tech", null)));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(installmentChild));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        // The expense is only the materialized parcel of an Installment already summed
+        // separately — it must contribute nothing on its own, or the parcel would be doubled.
+        assertThat(output.entries()).isEmpty();
+    }
+
+    @Test
+    void execute_expenseLinkedToInstallmentAndTaggedInstallmentToo_countsParcelOnlyOnce() {
+        Expense installmentChild = expense("Notebook parcel", Money.of("1000.00", BRL), Set.of("t1"))
+                .linkToInstallment("inst-Notebook");
+        Installment notebook = installment("Notebook", Money.of("1000.00", BRL), Set.of("t1"));
+
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(tag("t1", "Tech", null)));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(installmentChild));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of(notebook));
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        assertThat(output.entries()).hasSize(1);
+        TagAccumulationEntry entry = output.entries().get(0);
+        assertThat(entry.total()).isEqualTo(Money.of("1000.00", BRL));
+        assertThat(entry.breakdown()).containsOnlyKeys(AccumulationSourceType.INSTALLMENT);
+        assertThat(entry.breakdown()).containsEntry(AccumulationSourceType.INSTALLMENT, Money.of("1000.00", BRL));
+    }
+
     @Test
     void execute_installmentWithTag_contributesEffectiveValue() {
         when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));

@@ -113,7 +113,15 @@ public class TagAccumulationUseCase implements TagAccumulationBoundary {
 
     private void accumulateExpenses(Wallet wallet, String walletId, String ownerId, Set<String> knownTagIds,
                                     Map<String, Map<AccumulationSourceType, Money>> perTag) {
-        List<Expense> expenses = expenseRepository.findAllByWalletId(walletId, ownerId);
+        List<Expense> expenses = expenseRepository.findAllByWalletId(walletId, ownerId).stream()
+                // A standard installment purchase materializes BOTH an Expense-child (hidden=false,
+                // installmentId != null) AND an Installment covering the same parcel cost. Counting
+                // the Expense-child here would double the parcel already summed by
+                // accumulateInstallments — so any expense that is itself an installment's child is
+                // excluded from Expense-source accumulation (the Installment source owns that value).
+                .filter(expense -> expense.getInstallmentId() == null)
+                .toList();
+
         for (Expense expense : expenses) {
             Money cost = expense.getCost();
             if (!wallet.getBudget().currency().equals(cost.currency())) {

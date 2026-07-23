@@ -207,6 +207,51 @@ class TagAccumulationEndToEndTest {
     }
 
     @Test
+    void accumulation_fromExpenseInstallmentChild_doesNotDoubleCountOrLeakIntoExpenseSource() throws Exception {
+        // Regression for the java-arch 2026-07-23 review finding: POST /expenses with
+        // installment=true materializes BOTH an Expense-child (hidden=false, installmentId set,
+        // cost = one parcel) AND an Installment covering the same purchase. Tagging the
+        // Expense-child (the natural UI gesture, since it's the taggable item the user sees in
+        // the Expenses list) must NOT surface as an EXPENSE-source contribution — that value
+        // belongs to the Installment source, which (being sourced FROM this same wallet/month)
+        // doesn't even affect this wallet until the month after purchase.
+        String tagId = createTag("Tech", null);
+        String creditCardId = createCreditCard("Nubank");
+        String walletId = createWallet("2026-05", 10000.00);
+
+        String expenseId = extractId(mockMvc.perform(post("/expenses")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Notebook",
+                                  "cost": 2000.00,
+                                  "purchaseDate": "2026-05-10",
+                                  "walletId": "%s",
+                                  "creditCardId": "%s",
+                                  "installment": true,
+                                  "installmentNumber": 2
+                                }
+                                """.formatted(walletId, creditCardId)))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+        mockMvc.perform(patch("/expenses/{id}", expenseId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"tagIds": ["%s"]}
+                                """.formatted(tagId)))
+                .andExpect(status().isOk());
+
+        // The Expense-child's own cost (one parcel, 1000.00) must NOT surface in accumulation —
+        // it belongs to the Installment source, and the Installment itself doesn't reach the May
+        // wallet (from-expense installments exclude their own source month; the parcel is billed
+        // starting the month after purchase).
+        mockMvc.perform(get("/tags/accumulation").param("walletId", walletId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries.length()").value(0));
+    }
+
+    @Test
     void accumulation_taggedWithSubtag_parentDoesNotInheritChildTotal_noRollup() throws Exception {
         String parentId = createTag("Casa", null);
         String childId = createTag("Mercado", parentId);
