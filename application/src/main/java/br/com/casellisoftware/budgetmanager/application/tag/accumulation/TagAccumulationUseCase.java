@@ -178,13 +178,36 @@ public class TagAccumulationUseCase implements TagAccumulationBoundary {
 
     private void accumulateExpenses(Wallet wallet, String walletId, String ownerId, Set<String> knownTagIds,
                                     Map<String, Map<AccumulationSourceType, Money>> perTag) {
-        List<Expense> expenses = expenseRepository.findAllByWalletId(walletId, ownerId).stream()
-                // A standard installment purchase materializes BOTH an Expense-child (hidden=false,
-                // installmentId != null) AND an Installment covering the same parcel cost. Counting
-                // the Expense-child here would double the parcel already summed by
-                // accumulateInstallments — so any expense that is itself an installment's child is
-                // excluded from Expense-source accumulation (the Installment source owns that value).
-                .filter(expense -> expense.getInstallmentId() == null)
+        List<Expense> allExpenses = expenseRepository.findAllByWalletId(walletId, ownerId);
+
+        // A standard installment purchase materializes BOTH an Expense-child (hidden=false,
+        // installmentId != null) AND an Installment covering the same parcel cost. Which of the
+        // two owns the value in a given wallet-month is mutually exclusive, mirroring
+        // InstallmentAffectsWalletSpecification's own month-boundary rule:
+        //   - Installment affects this wallet (isSatisfiedBy == true) -> the Expense-child is
+        //     excluded here (accumulateInstallments already counts it; counting the child too
+        //     would double the parcel).
+        //   - Installment does NOT affect this wallet (isSatisfiedBy == false) -> the Expense-child
+        //     counts here. This covers the from-expense installment's own source month, where the
+        //     Installment itself is excluded by the specification (its first parcel only bills
+        //     from source month + 1 onward) but the purchase still happened and must be counted
+        //     somewhere.
+        // Edge case: if the child's installmentId doesn't resolve in the batch lookup (an orphaned
+        // id — DeleteInstallmentUseCase hard-deletes the child expense in the same transaction as
+        // the installment's soft-delete, so a *deleted* installment can't leave a live child behind;
+        // "unresolved" here means genuinely inconsistent data), the child is excluded — same
+        // conservative default as the old unconditional filter, so it doesn't silently inflate the
+        // accumulation.
+        Set<String> referencedInstallmentIds = allExpenses.stream()
+                .map(Expense::getInstallmentId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<String, Installment> installmentsById = referencedInstallmentIds.isEmpty()
+                ? Map.of()
+                : installmentRepository.findAllByIds(referencedInstallmentIds, ownerId);
+
+        List<Expense> expenses = allExpenses.stream()
+                .filter(expense -> expenseCountsDirectly(expense, installmentsById, wallet))
                 .toList();
 
         if (expenses.isEmpty()) {
@@ -214,6 +237,27 @@ public class TagAccumulationUseCase implements TagAccumulationBoundary {
             addToTags(perTag, relevantTagIds(expense.getTagIds(), knownTagIds),
                     AccumulationSourceType.EXPENSE, ownerValue);
         }
+    }
+
+    /**
+     * Whether an Expense contributes directly to the Expense-source accumulation.
+     *
+     * <p>A plain expense ({@code installmentId == null}) always counts. An installment's
+     * Expense-child counts iff the corresponding Installment does NOT affect this wallet
+     * ({@link InstallmentAffectsWalletSpecification#isSatisfiedBy}) — see the comment in
+     * {@link #accumulateExpenses} for the full rationale, including the missing-installment
+     * fallback.</p>
+     */
+    private static boolean expenseCountsDirectly(Expense expense, Map<String, Installment> installmentsById, Wallet wallet) {
+        String installmentId = expense.getInstallmentId();
+        if (installmentId == null) {
+            return true;
+        }
+        Installment installment = installmentsById.get(installmentId);
+        if (installment == null) {
+            return false;
+        }
+        return !InstallmentAffectsWalletSpecification.isSatisfiedBy(installment, wallet);
     }
 
     private void accumulateInstallments(Wallet wallet, String ownerId, Set<String> excludedInstIds,

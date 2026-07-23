@@ -81,9 +81,13 @@ class TagAccumulationUseCaseTest {
     // ─── helpers ─────────────────────────────────────────────────────────────
 
     private static Wallet wallet() {
+        return wallet(JUN_2025);
+    }
+
+    private static Wallet wallet(YearMonth month) {
         return new Wallet(WALLET_ID, OWNER, "Wallet", Money.of(BigDecimal.valueOf(5000), BRL),
-                Money.of(BigDecimal.valueOf(5000), BRL), JUN_2025.atDay(1), JUN_2025.atEndOfMonth(), false,
-                JUN_2025, WalletState.PRODUCTION, FlagEnum.NONE);
+                Money.of(BigDecimal.valueOf(5000), BRL), month.atDay(1), month.atEndOfMonth(), false,
+                month, WalletState.PRODUCTION, FlagEnum.NONE);
     }
 
     private static Tag tag(String id, String name, String parentId) {
@@ -103,6 +107,22 @@ class TagAccumulationUseCaseTest {
         return Installment.rebuild(
                 "inst-" + name, name, null, originalValue, installmentValue, 2,
                 JUN_2025.atDay(1), JUN_2025.plusMonths(1), "cc-1", null, null, JUN_2025,
+                false, null, FlagEnum.NONE, OWNER, tagIds);
+    }
+
+    /**
+     * From-expense installment (sourceWalletId != null): source month is EXCLUSIVE — the purchase
+     * was already counted as an Expense in the source wallet's month, so the Installment itself
+     * only starts affecting wallets from sourceEffectiveMonth + 1 onward. This is the shape at the
+     * heart of the bug: in sourceEffectiveMonth itself, neither the Installment (excluded by the
+     * spec) nor — before this fix — the Expense-child (excluded unconditionally) counted the value.
+     */
+    private static Installment fromExpenseInstallment(String id, String name, Money installmentValue,
+            Set<String> tagIds) {
+        Money originalValue = Money.of(installmentValue.amount().multiply(BigDecimal.valueOf(2)), BRL);
+        return Installment.rebuild(
+                id, name, null, originalValue, installmentValue, 2,
+                JUN_2025.atDay(10), JUN_2025.plusMonths(1), "cc-1", null, WALLET_ID, JUN_2025,
                 false, null, FlagEnum.NONE, OWNER, tagIds);
     }
 
@@ -152,13 +172,19 @@ class TagAccumulationUseCaseTest {
 
     @Test
     void execute_expenseLinkedToInstallment_isExcludedFromExpenseAccumulation() {
+        // Standalone installment (installment() helper): source month JUN_2025 is inclusive, so
+        // isSatisfiedBy(installment, JUN_2025-wallet) == true -> child stays excluded, same as
+        // the pre-fix behavior for this shape.
+        Installment notebook = installment("Notebook", Money.of("1000.00", BRL), Set.of("t1"));
         Expense installmentChild = expense("Notebook parcel", Money.of("1000.00", BRL), Set.of("t1"))
-                .linkToInstallment("inst-1");
+                .linkToInstallment(notebook.getId());
 
         when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
         when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(tag("t1", "Tech", null)));
         when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(installmentChild));
         when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(installmentRepository.findAllByIds(Set.of(notebook.getId()), OWNER))
+                .thenReturn(Map.of(notebook.getId(), notebook));
         when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
 
         TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
@@ -178,6 +204,8 @@ class TagAccumulationUseCaseTest {
         when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(tag("t1", "Tech", null)));
         when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(installmentChild));
         when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of(notebook));
+        when(installmentRepository.findAllByIds(Set.of("inst-Notebook"), OWNER))
+                .thenReturn(Map.of("inst-Notebook", notebook));
         when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
 
         TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
@@ -187,6 +215,184 @@ class TagAccumulationUseCaseTest {
         assertThat(entry.total()).isEqualTo(Money.of("1000.00", BRL));
         assertThat(entry.breakdown()).containsOnlyKeys(AccumulationSourceType.INSTALLMENT);
         assertThat(entry.breakdown()).containsEntry(AccumulationSourceType.INSTALLMENT, Money.of("1000.00", BRL));
+    }
+
+    // ─── bugfix: from-expense installment's source month must count the child ────
+
+    @Test
+    void execute_fromExpenseInstallmentSourceMonth_childExpenseCounts_installmentDoesNot() {
+        // Mirrors the production case: installment "CT VET" R$175,00, tag "Simone" on the
+        // Installment, tag "Vet" on the Expense-child, wallet at the installment's own
+        // sourceEffectiveMonth (JUN_2025). isSatisfiedBy == false here (from-expense source month
+        // is exclusive) -> before the fix, NEITHER side counted the value; after, the child does.
+        Installment vetInstallment = fromExpenseInstallment("inst-vet", "CT VET",
+                Money.of("175.00", BRL), Set.of("simone"));
+        Expense vetChild = expense("CT VET parcel", Money.of("175.00", BRL), Set.of("vet"))
+                .linkToInstallment("inst-vet");
+
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER))
+                .thenReturn(List.of(tag("simone", "Simone", null), tag("vet", "Vet", null)));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(vetChild));
+        // Not returned by findActiveAffecting: isSatisfiedBy(vetInstallment, JUN_2025) == false
+        // (source month exclusive for from-expense), consistent with production behavior.
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(installmentRepository.findAllByIds(Set.of("inst-vet"), OWNER))
+                .thenReturn(Map.of("inst-vet", vetInstallment));
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        assertThat(output.entries()).hasSize(1);
+        TagAccumulationEntry vetEntry = output.entries().get(0);
+        assertThat(vetEntry.tagId()).isEqualTo("vet");
+        assertThat(vetEntry.total()).isEqualTo(Money.of("175.00", BRL));
+        assertThat(vetEntry.breakdown()).containsEntry(AccumulationSourceType.EXPENSE, Money.of("175.00", BRL));
+        // "simone" tag (on the Installment) must NOT produce an entry — the Installment doesn't
+        // bill this month, and it wasn't returned by findActiveAffecting.
+        assertThat(output.entries()).extracting(TagAccumulationEntry::tagId).doesNotContain("simone");
+    }
+
+    @Test
+    void execute_fromExpenseInstallmentMonthAfterSource_installmentCounts_childDoesNot() {
+        // Mandatory anti-double-count regression: one month AFTER the source month, the
+        // Installment now bills (isSatisfiedBy == true) -> the Expense-child must NOT count,
+        // even though it carries its own (different) tag. This is the original purpose of the
+        // filter and must never regress.
+        YearMonth monthAfterSource = JUN_2025.plusMonths(1);
+        Installment vetInstallment = fromExpenseInstallment("inst-vet", "CT VET",
+                Money.of("175.00", BRL), Set.of("simone"));
+        Expense vetChild = expense("CT VET parcel", Money.of("175.00", BRL), Set.of("vet"))
+                .linkToInstallment("inst-vet");
+
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet(monthAfterSource)));
+        when(tagRepository.findAllByOwner(OWNER))
+                .thenReturn(List.of(tag("simone", "Simone", null), tag("vet", "Vet", null)));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(vetChild));
+        when(installmentRepository.findActiveAffecting(monthAfterSource, OWNER)).thenReturn(List.of(vetInstallment));
+        when(installmentRepository.findAllByIds(Set.of("inst-vet"), OWNER))
+                .thenReturn(Map.of("inst-vet", vetInstallment));
+        when(subscriptionRepository.findActiveFor(monthAfterSource, SubscriptionState.PRODUCTION, OWNER))
+                .thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        assertThat(output.entries()).hasSize(1);
+        TagAccumulationEntry simoneEntry = output.entries().get(0);
+        assertThat(simoneEntry.tagId()).isEqualTo("simone");
+        assertThat(simoneEntry.total()).isEqualTo(Money.of("175.00", BRL));
+        assertThat(simoneEntry.breakdown()).containsOnlyKeys(AccumulationSourceType.INSTALLMENT);
+        // "vet" tag (on the Expense-child) must NOT produce an entry this month — counting it
+        // alongside the Installment would double-count the same R$175,00 parcel.
+        assertThat(output.entries()).extracting(TagAccumulationEntry::tagId).doesNotContain("vet");
+    }
+
+    @Test
+    void execute_standaloneInstallmentChildExpense_sourceMonthInclusive_childExcluded() {
+        // The fix targets from-expense installments only. Standalone (sourceWalletId == null) is
+        // already inclusive at its own source month per the spec, and normally has no
+        // Expense-child — but if one exists (e.g. data inconsistency), isSatisfiedBy == true at
+        // the source month must still exclude the child, same as any other month it bills.
+        Installment standalone = installment("Standalone", Money.of("500.00", BRL), Set.of("inst-tag"));
+        Expense child = expense("Standalone parcel", Money.of("500.00", BRL), Set.of("child-tag"))
+                .linkToInstallment(standalone.getId());
+
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER))
+                .thenReturn(List.of(tag("inst-tag", "InstTag", null), tag("child-tag", "ChildTag", null)));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(child));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of(standalone));
+        when(installmentRepository.findAllByIds(Set.of(standalone.getId()), OWNER))
+                .thenReturn(Map.of(standalone.getId(), standalone));
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        assertThat(output.entries()).hasSize(1);
+        assertThat(output.entries().get(0).tagId()).isEqualTo("inst-tag");
+        assertThat(output.entries()).extracting(TagAccumulationEntry::tagId).doesNotContain("child-tag");
+    }
+
+    @Test
+    void execute_childExpenseWithMissingInstallment_defaultsToExcluded_noExceptionPropagated() {
+        // Edge case: installmentId doesn't resolve via findAllByIds (an orphaned id — a genuinely
+        // deleted installment can't leave this state, since DeleteInstallmentUseCase hard-deletes
+        // the child expense in the same transaction). Safe default: the child does NOT count — same
+        // conservative fallback as the pre-fix unconditional exclusion. Must not throw, and must
+        // not affect unrelated tags.
+        Expense orphanChild = expense("Orphan parcel", Money.of("300.00", BRL), Set.of("orphan-tag"))
+                .linkToInstallment("inst-does-not-exist");
+        Expense normalExpense = expense("Lunch", Money.of("50.00", BRL), Set.of("normal-tag"));
+
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER))
+                .thenReturn(List.of(tag("orphan-tag", "Orphan", null), tag("normal-tag", "Normal", null)));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(orphanChild, normalExpense));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(installmentRepository.findAllByIds(Set.of("inst-does-not-exist"), OWNER)).thenReturn(Map.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        assertThat(output.entries()).hasSize(1);
+        assertThat(output.entries().get(0).tagId()).isEqualTo("normal-tag");
+        assertThat(output.entries().get(0).total()).isEqualTo(Money.of("50.00", BRL));
+        assertThat(output.entries()).extracting(TagAccumulationEntry::tagId).doesNotContain("orphan-tag");
+    }
+
+    @Test
+    void execute_childExpenseSubtag_sourceMonth_rollsUpToParentInheritedTotal() {
+        // Rollup coherence: if the newly-included child's tag is a subtag, the value must still
+        // flow into the parent's inheritedTotal via buildEntriesWithRollup — confirms Fase 3's
+        // post-processing keeps consuming perTag correctly with no change needed on its side.
+        Tag parent = tag("parent", "Pets", null);
+        Tag vetSubtag = tag("vet-sub", "Vet", "parent");
+        Installment vetInstallment = fromExpenseInstallment("inst-vet2", "CT VET 2",
+                Money.of("200.00", BRL), Set.of());
+        Expense vetChild = expense("CT VET 2 parcel", Money.of("200.00", BRL), Set.of("vet-sub"))
+                .linkToInstallment("inst-vet2");
+
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(parent, vetSubtag));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(vetChild));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(installmentRepository.findAllByIds(Set.of("inst-vet2"), OWNER))
+                .thenReturn(Map.of("inst-vet2", vetInstallment));
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        TagAccumulationEntry parentEntry = output.entries().stream()
+                .filter(e -> e.tagId().equals("parent")).findFirst().orElseThrow();
+        TagAccumulationEntry subtagEntry = output.entries().stream()
+                .filter(e -> e.tagId().equals("vet-sub")).findFirst().orElseThrow();
+        assertThat(subtagEntry.total()).isEqualTo(Money.of("200.00", BRL));
+        assertThat(parentEntry.directTotal()).isEqualTo(Money.zero(BRL));
+        assertThat(parentEntry.inheritedTotal()).isEqualTo(Money.of("200.00", BRL));
+        assertThat(parentEntry.total()).isEqualTo(Money.of("200.00", BRL));
+    }
+
+    @Test
+    void execute_crossOwnerInstallmentId_doesNotResolve_childFallsBackToExcluded() {
+        // findAllByIds is owner-scoped: an installmentId belonging to another owner never
+        // resolves for this owner's lookup, so the child falls back to "excluded" — documenting
+        // the isolation barrier, even though in practice expenses are already scoped by
+        // findAllByWalletId(walletId, ownerId) and cross-owner linkage should not occur.
+        Expense crossOwnerChild = expense("Cross-owner parcel", Money.of("400.00", BRL), Set.of("t1"))
+                .linkToInstallment("inst-other-owner");
+
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(tag("t1", "Tech", null)));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(crossOwnerChild));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        // findAllByIds is owner-scoped -> the other owner's installment is not in the map returned
+        // for THIS owner, simulating the cross-owner-id-doesn't-resolve case.
+        when(installmentRepository.findAllByIds(Set.of("inst-other-owner"), OWNER)).thenReturn(Map.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        assertThat(output.entries()).isEmpty();
     }
 
     // ─── regression: partially-shared expense contributes only owner ratio ──
@@ -586,5 +792,57 @@ class TagAccumulationUseCaseTest {
         org.mockito.Mockito.verify(expenseRepository).findAllByWalletId(WALLET_ID, OWNER);
         org.mockito.Mockito.verify(installmentRepository).findActiveAffecting(JUN_2025, OWNER);
         org.mockito.Mockito.verify(subscriptionRepository).findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER);
+    }
+
+    // ─── N+1 avoidance ─────────────────────────────────────────────────────────
+
+    @Test
+    void execute_multipleInstallmentChildExpenses_resolvesInstallmentsInSingleBatchCall() {
+        // Several Expense-children referencing distinct installments must resolve via exactly one
+        // findAllByIds call carrying all distinct ids — never a per-expense findById in the loop.
+        Installment vetInstallment = fromExpenseInstallment("inst-vet", "CT VET",
+                Money.of("175.00", BRL), Set.of());
+        Installment gymInstallment = fromExpenseInstallment("inst-gym", "Gym Equipment",
+                Money.of("300.00", BRL), Set.of());
+        Expense vetChild = expense("CT VET parcel", Money.of("175.00", BRL), Set.of("t1"))
+                .linkToInstallment("inst-vet");
+        Expense gymChild = expense("Gym parcel", Money.of("300.00", BRL), Set.of("t1"))
+                .linkToInstallment("inst-gym");
+        Expense plainExpense = expense("Lunch", Money.of("50.00", BRL), Set.of("t1"));
+
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(tag("t1", "Mixed", null)));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER))
+                .thenReturn(List.of(vetChild, gymChild, plainExpense));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(installmentRepository.findAllByIds(Set.of("inst-vet", "inst-gym"), OWNER))
+                .thenReturn(Map.of("inst-vet", vetInstallment, "inst-gym", gymInstallment));
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        assertThat(output.entries()).hasSize(1);
+        assertThat(output.entries().get(0).total()).isEqualTo(Money.of("525.00", BRL));
+
+        org.mockito.Mockito.verify(installmentRepository, org.mockito.Mockito.times(1))
+                .findAllByIds(Set.of("inst-vet", "inst-gym"), OWNER);
+        org.mockito.Mockito.verify(installmentRepository, org.mockito.Mockito.never()).findById(anyString());
+        org.mockito.Mockito.verify(installmentRepository, org.mockito.Mockito.never()).findById(anyString(), anyString());
+    }
+
+    @Test
+    void execute_noInstallmentChildExpenses_doesNotCallFindAllByIds() {
+        // When no expense references an installment, findAllByIds must not be called at all
+        // (short-circuit on the empty distinct-ids set) — avoids a pointless empty-collection query.
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(tag("t1", "Food", null)));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER))
+                .thenReturn(List.of(expense("Lunch", Money.of("50.00", BRL), Set.of("t1"))));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        useCase.execute(WALLET_ID, OWNER);
+
+        org.mockito.Mockito.verify(installmentRepository, org.mockito.Mockito.never()).findAllByIds(any(), anyString());
     }
 }

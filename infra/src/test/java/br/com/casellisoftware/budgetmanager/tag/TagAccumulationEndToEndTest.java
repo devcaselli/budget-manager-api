@@ -207,31 +207,34 @@ class TagAccumulationEndToEndTest {
     }
 
     @Test
-    void accumulation_fromExpenseInstallmentChild_doesNotDoubleCountOrLeakIntoExpenseSource() throws Exception {
-        // Regression for the java-arch 2026-07-23 review finding: POST /expenses with
+    void accumulation_fromExpenseInstallmentChild_sourceMonthCountsChild_monthAfterCountsInstallmentNotChild() throws Exception {
+        // Bugfix regression (diagnosed 2026-07-23, "CT VET" production case): POST /expenses with
         // installment=true materializes BOTH an Expense-child (hidden=false, installmentId set,
-        // cost = one parcel) AND an Installment covering the same purchase. Tagging the
-        // Expense-child (the natural UI gesture, since it's the taggable item the user sees in
-        // the Expenses list) must NOT surface as an EXPENSE-source contribution — that value
-        // belongs to the Installment source, which (being sourced FROM this same wallet/month)
-        // doesn't even affect this wallet until the month after purchase.
-        String tagId = createTag("Tech", null);
+        // cost = one parcel) AND an Installment covering the same purchase. The Installment itself
+        // doesn't affect the SOURCE wallet/month (from-expense installments bill starting the
+        // month after purchase) — so in that source month, the Expense-child's own tag now counts
+        // the value (the fix). One month later, the Installment starts billing and the
+        // Expense-child must stop counting — the original anti-double-count guarantee, proven
+        // end-to-end so it can never silently regress.
+        String childTagId = createTag("Vet", null);
+        String installmentTagId = createTag("Simone", null);
         String creditCardId = createCreditCard("Nubank");
-        String walletId = createWallet("2026-05", 10000.00);
+        String sourceWalletId = createWallet("2026-05", 10000.00);
+        String monthAfterWalletId = createWallet("2026-06", 10000.00);
 
         String expenseId = extractId(mockMvc.perform(post("/expenses")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "name": "Notebook",
-                                  "cost": 2000.00,
+                                  "name": "CT VET",
+                                  "cost": 350.00,
                                   "purchaseDate": "2026-05-10",
                                   "walletId": "%s",
                                   "creditCardId": "%s",
                                   "installment": true,
                                   "installmentNumber": 2
                                 }
-                                """.formatted(walletId, creditCardId)))
+                                """.formatted(sourceWalletId, creditCardId)))
                 .andExpect(status().isCreated())
                 .andReturn());
 
@@ -239,16 +242,45 @@ class TagAccumulationEndToEndTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"tagIds": ["%s"]}
-                                """.formatted(tagId)))
+                                """.formatted(childTagId)))
                 .andExpect(status().isOk());
 
-        // The Expense-child's own cost (one parcel, 1000.00) must NOT surface in accumulation —
-        // it belongs to the Installment source, and the Installment itself doesn't reach the May
-        // wallet (from-expense installments exclude their own source month; the parcel is billed
-        // starting the month after purchase).
-        mockMvc.perform(get("/tags/accumulation").param("walletId", walletId))
+        // Tag the Installment itself (the "Simone" tag) with a different tag than the child.
+        // GET /installments/wallet/{walletId} includes source-wallet-linked installments
+        // (sourceWalletId == walletId) even though the installment doesn't bill this wallet yet.
+        MvcResult installmentsResult = mockMvc.perform(get("/installments/wallet/{walletId}", sourceWalletId)
+                        .param("page", "0")
+                        .param("size", "10"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.entries.length()").value(0));
+                .andReturn();
+        String installmentId = objectMapper.readTree(installmentsResult.getResponse().getContentAsString())
+                .get("content").get(0).get("id").asText();
+        mockMvc.perform(patch("/installments/{id}", installmentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"tagIds": ["%s"]}
+                                """.formatted(installmentTagId)))
+                .andExpect(status().isOk());
+
+        // Source month (2026-05): the Installment doesn't affect this wallet yet (from-expense
+        // source month is exclusive) -> only the child's tag ("Vet") counts the parcel (175.00);
+        // the Installment's tag ("Simone") must NOT appear.
+        mockMvc.perform(get("/tags/accumulation").param("walletId", sourceWalletId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries.length()").value(1))
+                .andExpect(jsonPath("$.entries[0].tagId").value(childTagId))
+                .andExpect(jsonPath("$.entries[0].total").value(175.00))
+                .andExpect(jsonPath("$.entries[0].breakdown.EXPENSE").value(175.00));
+
+        // Month after source (2026-06): the Installment now bills -> only its tag ("Simone")
+        // counts the parcel; the child's tag ("Vet") must NOT appear (anti-double-count,
+        // end-to-end proof that the original filter's purpose still holds).
+        mockMvc.perform(get("/tags/accumulation").param("walletId", monthAfterWalletId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries.length()").value(1))
+                .andExpect(jsonPath("$.entries[0].tagId").value(installmentTagId))
+                .andExpect(jsonPath("$.entries[0].total").value(175.00))
+                .andExpect(jsonPath("$.entries[0].breakdown.INSTALLMENT").value(175.00));
     }
 
     @Test
