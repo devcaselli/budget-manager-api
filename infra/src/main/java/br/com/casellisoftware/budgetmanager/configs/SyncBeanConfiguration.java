@@ -13,7 +13,7 @@ import br.com.casellisoftware.budgetmanager.application.sync.usecase.SyncIngestF
 import br.com.casellisoftware.budgetmanager.application.sync.usecase.UpdateSyncPreferenceUseCase;
 import br.com.casellisoftware.budgetmanager.configs.properties.SyncIngestProperties;
 import br.com.casellisoftware.budgetmanager.domain.creditcard.CreditCardRepository;
-import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
+import br.com.casellisoftware.budgetmanager.domain.pendingexpensereview.PendingExpenseReviewRepository;
 import br.com.casellisoftware.budgetmanager.domain.sync.IngestPendingSource;
 import br.com.casellisoftware.budgetmanager.domain.sync.SyncPreferenceRepository;
 import br.com.casellisoftware.budgetmanager.domain.wallet.WalletRepository;
@@ -22,8 +22,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
-
-import java.time.Clock;
 
 @Configuration
 @EnableConfigurationProperties(SyncIngestProperties.class)
@@ -57,11 +55,8 @@ public class SyncBeanConfiguration {
 
     @Bean
     public SyncIngestBoundary syncIngestBoundary(IngestPendingSource ingestPendingSource,
-                                                 ExpenseRepository expenseRepository,
-                                                 ResolveCreditCardForIngestUseCase resolveCreditCard,
-                                                 ResolveIngestWalletUseCase resolveWallet,
-                                                 Clock clock) {
-        return new SyncIngestForOwnerUseCase(ingestPendingSource, expenseRepository, resolveCreditCard, resolveWallet, clock);
+                                                 PendingExpenseReviewRepository pendingExpenseReviewRepository) {
+        return new SyncIngestForOwnerUseCase(ingestPendingSource, pendingExpenseReviewRepository);
     }
 
     @Bean

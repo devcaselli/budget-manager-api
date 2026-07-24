@@ -248,4 +248,70 @@ class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
                 .extracting(Expense::getTagIds)
                 .isEqualTo(Set.of());
     }
+
+    // ---------- sourcePendingId partial unique index (Enhanced Ingest) ----------
+
+    @Test
+    void save_duplicateSourcePendingIdSameOwner_visibleExpenses_rejected() {
+        String ownerId = "owner-dup-1";
+        repository.save(Expense.create("wallet-1", CREDIT_CARD_ID, "lunch", Money.of("10.50"),
+                PURCHASE_DATE, null, false, null, ownerId, "pend-dup-1"));
+
+        assertThatThrownBy(() -> repository.save(Expense.create("wallet-1", CREDIT_CARD_ID, "lunch2",
+                Money.of("20.50"), PURCHASE_DATE, null, false, null, ownerId, "pend-dup-1")))
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+    }
+
+    @Test
+    void save_hiddenSourceAndVisibleChild_sameSourcePendingId_bothAllowed() {
+        // Mirrors InstallmentExpenseFactoryCollaborator: hidden source + visible child sharing
+        // one sourcePendingId — must NOT collide with the unique index (Task 6 regression: this
+        // used to throw E11000 before the index was scoped to hidden=false).
+        String ownerId = "owner-dup-2";
+        Expense hiddenSource = Expense.create("wallet-1", CREDIT_CARD_ID, "Notebook", Money.of("6000.00"),
+                PURCHASE_DATE, null, true, null, ownerId, "pend-dup-2");
+        Expense savedSource = repository.save(hiddenSource);
+
+        Expense visibleChild = Expense.create("wallet-1", CREDIT_CARD_ID, "Notebook", Money.of("1000.00"),
+                PURCHASE_DATE, null, false, "installment-1", ownerId, "pend-dup-2");
+        Expense savedChild = repository.save(visibleChild);
+
+        assertThat(savedSource.getId()).isNotEqualTo(savedChild.getId());
+        assertThat(repository.findBySourcePendingId("pend-dup-2", ownerId))
+                .isPresent()
+                .get()
+                .satisfies(found -> {
+                    assertThat(found.isHidden()).isFalse();
+                    assertThat(found.getId()).isEqualTo(savedChild.getId());
+                });
+    }
+
+    @Test
+    void save_secondVisibleExpense_afterHiddenSourceWithSameSourcePendingId_stillRejected() {
+        // The hidden=false exclusion must not accidentally widen the constraint: two VISIBLE
+        // expenses sharing a sourcePendingId is still the exact scenario the index exists to
+        // prevent (Pluggy dedup, simple-sync dedup).
+        String ownerId = "owner-dup-4";
+        repository.save(Expense.create("wallet-1", CREDIT_CARD_ID, "Source", Money.of("6000.00"),
+                PURCHASE_DATE, null, true, null, ownerId, "pend-dup-4"));
+        repository.save(Expense.create("wallet-1", CREDIT_CARD_ID, "Child", Money.of("1000.00"),
+                PURCHASE_DATE, null, false, "installment-1", ownerId, "pend-dup-4"));
+
+        assertThatThrownBy(() -> repository.save(Expense.create("wallet-1", CREDIT_CARD_ID, "Another visible",
+                Money.of("50.00"), PURCHASE_DATE, null, false, null, ownerId, "pend-dup-4")))
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+    }
+
+    @Test
+    void save_twoHiddenSourcesSameSourcePendingId_bothAllowed() {
+        // Defense-in-depth: the unique constraint only scopes hidden=false, so even two hidden
+        // docs sharing a sourcePendingId (should never happen in practice) don't collide.
+        String ownerId = "owner-dup-3";
+        repository.save(Expense.create("wallet-1", CREDIT_CARD_ID, "A", Money.of("100.00"),
+                PURCHASE_DATE, null, true, null, ownerId, "pend-dup-3"));
+        Expense second = repository.save(Expense.create("wallet-1", CREDIT_CARD_ID, "B", Money.of("200.00"),
+                PURCHASE_DATE, null, true, null, ownerId, "pend-dup-3"));
+
+        assertThat(second.getId()).isNotBlank();
+    }
 }

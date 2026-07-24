@@ -12,6 +12,7 @@ import br.com.casellisoftware.budgetmanager.application.expense.usecase.FindExpe
 import br.com.casellisoftware.budgetmanager.application.expense.usecase.FindAllMineExpensesUseCase;
 import br.com.casellisoftware.budgetmanager.application.expense.usecase.FindExpensesByWalletIdUseCase;
 import br.com.casellisoftware.budgetmanager.application.expense.usecase.FindMineExpensesUseCase;
+import br.com.casellisoftware.budgetmanager.application.expense.usecase.InstallmentExpenseFactoryCollaborator;
 import br.com.casellisoftware.budgetmanager.application.expense.usecase.InstallmentExpenseSaver;
 import br.com.casellisoftware.budgetmanager.application.expense.usecase.PatchExpenseUseCase;
 import br.com.casellisoftware.budgetmanager.application.expense.usecase.SaveExpenseUseCase;
@@ -33,13 +34,20 @@ import java.time.Clock;
 public class ExpenseBeanConfiguration {
 
     @Bean
+    public InstallmentExpenseFactoryCollaborator installmentExpenseFactoryCollaborator(
+            ExpenseRepository expenseRepository,
+            InstallmentRepository installmentRepository) {
+        return new InstallmentExpenseFactoryCollaborator(expenseRepository, installmentRepository);
+    }
+
+    @Bean
     public SaveExpenseBoundary saveExpenseBoundary(ExpenseRepository repository,
-                                                   InstallmentRepository installmentRepository,
+                                                   InstallmentExpenseFactoryCollaborator installmentExpenseFactoryCollaborator,
                                                    FindWalletDomainByIdBoundary findWalletDomainByIdBoundary,
                                                    FindCreditCardByIdBoundary findCreditCardByIdBoundary) {
         SaveExpenseUseCase useCase = new SaveExpenseUseCase(
                 repository,
-                new InstallmentExpenseSaver(repository, installmentRepository),
+                new InstallmentExpenseSaver(installmentExpenseFactoryCollaborator),
                 findWalletDomainByIdBoundary,
                 findCreditCardByIdBoundary
         );

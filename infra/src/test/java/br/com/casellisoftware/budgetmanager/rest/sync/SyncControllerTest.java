@@ -1,11 +1,13 @@
 package br.com.casellisoftware.budgetmanager.rest.sync;
 
+import br.com.casellisoftware.budgetmanager.application.pendingexpensereview.boundary.ListPendingReviewsBoundary;
 import br.com.casellisoftware.budgetmanager.application.sync.boundary.GetSyncPreferenceBoundary;
 import br.com.casellisoftware.budgetmanager.application.sync.boundary.SyncIngestBoundary;
 import br.com.casellisoftware.budgetmanager.application.sync.boundary.UpdateSyncPreferenceBoundary;
 import br.com.casellisoftware.budgetmanager.application.sync.dto.SyncPreferenceOutput;
 import br.com.casellisoftware.budgetmanager.application.sync.dto.SyncReport;
 import br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler;
+import br.com.casellisoftware.budgetmanager.rest.pendingexpensereview.mappers.PendingExpenseReviewRestMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -14,6 +16,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
+
+import java.util.List;
 
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -54,37 +58,47 @@ class SyncControllerTest {
     private SyncIngestBoundary syncIngestBoundary;
 
     @MockitoBean
+    private ListPendingReviewsBoundary listPendingReviewsBoundary;
+
+    @MockitoBean
     private GetSyncPreferenceBoundary getSyncPreferenceBoundary;
 
     @MockitoBean
     private UpdateSyncPreferenceBoundary updateSyncPreferenceBoundary;
 
+    @MockitoBean
+    private PendingExpenseReviewRestMapper pendingExpenseReviewRestMapper;
+
     // ---------- POST /sync/ingest ----------
 
     @Test
-    void syncIngest_happyPath_returns200WithReport() throws Exception {
+    void syncIngest_happyPath_returns200WithReportAndPendingList() throws Exception {
         when(syncIngestBoundary.execute(anyString()))
                 .thenReturn(new SyncReport(5, 2, 1, 0));
+        when(listPendingReviewsBoundary.execute(anyString())).thenReturn(List.of());
 
         mockMvc.perform(post(BASE_PATH + "/ingest"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.created").value(5))
-                .andExpect(jsonPath("$.skipped").value(2))
-                .andExpect(jsonPath("$.fallback").value(1))
-                .andExpect(jsonPath("$.errors").value(0));
+                .andExpect(jsonPath("$.report.created").value(5))
+                .andExpect(jsonPath("$.report.skipped").value(2))
+                .andExpect(jsonPath("$.report.fallback").value(1))
+                .andExpect(jsonPath("$.report.errors").value(0))
+                .andExpect(jsonPath("$.pendingReviews").isArray())
+                .andExpect(jsonPath("$.pendingReviews.length()").value(0));
     }
 
     @Test
     void syncIngest_emptyResult_returns200WithZeros() throws Exception {
         when(syncIngestBoundary.execute(anyString()))
                 .thenReturn(SyncReport.empty());
+        when(listPendingReviewsBoundary.execute(anyString())).thenReturn(List.of());
 
         mockMvc.perform(post(BASE_PATH + "/ingest"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.created").value(0))
-                .andExpect(jsonPath("$.skipped").value(0))
-                .andExpect(jsonPath("$.fallback").value(0))
-                .andExpect(jsonPath("$.errors").value(0));
+                .andExpect(jsonPath("$.report.created").value(0))
+                .andExpect(jsonPath("$.report.skipped").value(0))
+                .andExpect(jsonPath("$.report.fallback").value(0))
+                .andExpect(jsonPath("$.report.errors").value(0));
     }
 
     @Test

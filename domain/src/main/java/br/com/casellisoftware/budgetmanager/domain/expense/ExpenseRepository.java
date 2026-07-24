@@ -82,8 +82,16 @@ public interface ExpenseRepository {
     void deleteById(String id, String ownerId);
 
     /**
-     * Finds an expense by its ingest-side pending id, scoped to the owner.
-     * Used during sync to skip already-materialized pending items (deduplication).
+     * Finds a <b>visible</b> ({@code hidden == false}) expense by its ingest-side pending id,
+     * scoped to the owner. Used for dedup (currently by the Pluggy import flow — Enhanced
+     * Ingest sync/confirm dedups via {@code PendingExpenseReview} instead, see that slice).
+     *
+     * <p>Deliberately excludes hidden expenses: the hidden Expense-source leg of an
+     * installment may share a {@code sourcePendingId} with its visible Expense-child (both are
+     * stamped with the same id for traceability), so an unscoped lookup could match more than
+     * one row. Adapters must enforce this scoping at the query level — see
+     * {@code expense_owner_source_pending_unique_idx}'s {@code hidden: false} partial filter,
+     * which this method's uniqueness guarantee depends on.</p>
      */
     Optional<Expense> findBySourcePendingId(String sourcePendingId, String ownerId);
 }

@@ -20,6 +20,8 @@ import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudget
 import br.com.casellisoftware.budgetmanager.domain.payment.WalletMismatchException;
 import br.com.casellisoftware.budgetmanager.domain.payer.PayerLifecycleChangeNotAllowedException;
 import br.com.casellisoftware.budgetmanager.domain.payer.PayerNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.pendingexpensereview.PendingExpenseReviewNotEditableException;
+import br.com.casellisoftware.budgetmanager.domain.pendingexpensereview.PendingExpenseReviewNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.pluggy.PluggyConnectionNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.shared.CrossOwnerAccessException;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareAlreadyActiveForSourceException;
@@ -356,6 +358,29 @@ public class GlobalExceptionHandler {
         problem.setTitle("ReservedBudget not found");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
         return problemResponse(HttpStatus.NOT_FOUND, problem);
+    }
+
+    @ExceptionHandler(PendingExpenseReviewNotFoundException.class)
+    public ResponseEntity<ProblemDetail> handlePendingExpenseReviewNotFound(PendingExpenseReviewNotFoundException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.NOT_FOUND,
+                ex.getMessage()
+        );
+        problem.setTitle("Pending expense review not found");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        return problemResponse(HttpStatus.NOT_FOUND, problem);
+    }
+
+    @ExceptionHandler(PendingExpenseReviewNotEditableException.class)
+    public ResponseEntity<ProblemDetail> handlePendingExpenseReviewNotEditable(PendingExpenseReviewNotEditableException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.CONFLICT,
+                ex.getMessage()
+        );
+        problem.setTitle("Pending expense review not editable");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        problem.setProperty("status", ex.getCurrentStatus().name());
+        return problemResponse(HttpStatus.CONFLICT, problem);
     }
 
     @ExceptionHandler(TagNotFoundException.class)

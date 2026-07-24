@@ -28,10 +28,12 @@ import java.util.Set;
         @CompoundIndex(name = "expense_owner_credit_card_idx", def = "{'ownerId': 1, 'creditCardId': 1}"),
         @CompoundIndex(name = "expense_owner_installment_idx", def = "{'ownerId': 1, 'installmentId': 1}"),
         @CompoundIndex(name = "expense_owner_purchase_date_idx", def = "{'ownerId': 1, 'purchaseDate': 1}"),
-        // Partial unique index for deduplication: only enforced when sourcePendingId is present.
-        // NOTE: sparse=true on a compound index does not exclude null-field documents when the
-        // other indexed field (ownerId) is always present. Use a programmatic partial index
-        // (partialFilterExpression) instead — see MongoIndexConfiguration for the DDL.
+        // Partial unique index for deduplication: only enforced when sourcePendingId is present
+        // AND hidden=false (the hidden Expense-source leg of an installment may legitimately
+        // share a sourcePendingId with its visible Expense-child — see MongoConfiguration
+        // Javadoc). NOTE: sparse=true on a compound index does not exclude null-field documents
+        // when the other indexed field (ownerId) is always present. Use a programmatic partial
+        // index (partialFilterExpression) instead — see MongoConfiguration for the DDL.
         // This annotation entry is intentionally left as a non-unique non-sparse index so that
         // the auto-index-creation path does not create a conflicting unique constraint.
         @CompoundIndex(

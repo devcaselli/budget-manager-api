@@ -243,7 +243,10 @@ public class ExpenseRepositoryImpl implements ExpenseRepository {
 
     @Override
     public Optional<Expense> findBySourcePendingId(String sourcePendingId, String ownerId) {
-        return expenseMongoRepository.findBySourcePendingIdAndOwnerId(sourcePendingId, ownerId)
+        return expenseMongoRepository
+                .findBySourcePendingIdAndOwnerIdAndHiddenFalse(sourcePendingId, ownerId, PageRequest.of(0, 1))
+                .stream()
+                .findFirst()
                 .map(mapper::toDomain);
     }
 

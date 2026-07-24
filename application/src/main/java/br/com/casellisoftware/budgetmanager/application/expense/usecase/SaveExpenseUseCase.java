@@ -41,7 +41,7 @@ public class SaveExpenseUseCase implements SaveExpenseBoundary {
                               FindCreditCardByIdBoundary findCreditCardByIdBoundary) {
         this(
                 expenseRepository,
-                new InstallmentExpenseSaver(expenseRepository, installmentRepository),
+                new InstallmentExpenseSaver(new InstallmentExpenseFactoryCollaborator(expenseRepository, installmentRepository)),
                 findWalletDomainByIdBoundary,
                 findCreditCardByIdBoundary
         );

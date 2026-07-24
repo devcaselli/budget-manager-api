@@ -3,10 +3,16 @@ package br.com.casellisoftware.budgetmanager.application.sync.dto;
 /**
  * Result summary of a single-owner ingest-sync run.
  *
- * @param created   number of expenses successfully materialized
- * @param skipped   number of pending items skipped due to deduplication (already synced)
- * @param fallback  number of items where no label match was found — created under {@code card_sync}
- * @param errors    number of items that failed with an unexpected error
+ * <p>Since Enhanced Ingest (staging-only sync — see {@code SyncIngestForOwnerUseCase}), this
+ * report reflects staging upserts, not ledger writes:</p>
+ *
+ * @param created   number of new {@code PendingExpenseReview} staging items created
+ * @param skipped   number of pending items skipped: already-staged items refreshed in place,
+ *                  tombstoned ({@code DISCARDED}) items, and already-{@code CONFIRMED} items
+ * @param fallback  unused since staging-only sync — credit-card resolution (and thus
+ *                  {@code card_sync} fallback detection) now happens at confirmation time,
+ *                  not at sync time. Always {@code 0}; kept for DTO back-compat.
+ * @param errors    number of items that failed with an unexpected error during upsert
  */
 public record SyncReport(int created, int skipped, int fallback, int errors) {
 
