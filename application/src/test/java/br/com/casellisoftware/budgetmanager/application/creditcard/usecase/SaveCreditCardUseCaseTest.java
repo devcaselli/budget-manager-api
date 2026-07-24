@@ -10,6 +10,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -82,5 +84,30 @@ class SaveCreditCardUseCaseTest {
 
         assertThat(output.id()).isNotBlank();
         assertThat(output.name()).isEqualTo("Discover");
+    }
+
+    @Test
+    void shouldCreateCreditCardWithLabelsWhenProvided() {
+        CreditCardInput input = new CreditCardInput("Nubank", "owner-1", List.of("Uniclass", "NuConta"));
+
+        when(repository.save(any(CreditCard.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        useCase.execute(input);
+
+        verify(repository).save(argThat(card ->
+                card.getLabels().equals(List.of("Uniclass", "NuConta"))
+                        && card.getNormalizedLabels().equals(List.of("uniclass", "nuconta"))
+        ));
+    }
+
+    @Test
+    void shouldDefaultToEmptyLabelsWhenNotProvided() {
+        CreditCardInput input = new CreditCardInput("Visa Gold");
+
+        when(repository.save(any(CreditCard.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        useCase.execute(input);
+
+        verify(repository).save(argThat(card -> card.getLabels().isEmpty()));
     }
 }

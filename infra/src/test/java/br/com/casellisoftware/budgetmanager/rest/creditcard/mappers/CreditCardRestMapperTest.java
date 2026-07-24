@@ -19,11 +19,20 @@ class CreditCardRestMapperTest {
 
     @Test
     void creditCardRequestDtoToCreditCardInput_copiesAllFields() {
-        CreditCardRequestDto dto = new CreditCardRequestDto("Nubank");
+        CreditCardRequestDto dto = new CreditCardRequestDto("Nubank", null);
 
         CreditCardInput input = mapper.creditCardRequestDtoToCreditCardInput(dto);
 
         assertThat(input).isEqualTo(new CreditCardInput("Nubank"));
+    }
+
+    @Test
+    void creditCardRequestDtoToCreditCardInput_mapsLabels() {
+        CreditCardRequestDto dto = new CreditCardRequestDto("Nubank", List.of("Uniclass", "NuConta"));
+
+        CreditCardInput input = mapper.creditCardRequestDtoToCreditCardInput(dto);
+
+        assertThat(input.labels()).containsExactly("Uniclass", "NuConta");
     }
 
     @Test

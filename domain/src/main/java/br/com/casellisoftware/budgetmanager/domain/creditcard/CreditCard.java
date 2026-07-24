@@ -54,7 +54,11 @@ public final class CreditCard {
     }
 
     public static CreditCard create(String name, String ownerId) {
-        return new CreditCard(UUID.randomUUID().toString(), name, ownerId, List.of());
+        return create(name, ownerId, List.of());
+    }
+
+    public static CreditCard create(String name, String ownerId, List<String> labels) {
+        return new CreditCard(UUID.randomUUID().toString(), name, ownerId, labels);
     }
 
     /**

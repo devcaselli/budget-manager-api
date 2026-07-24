@@ -2,6 +2,8 @@ package br.com.casellisoftware.budgetmanager.domain.creditcard;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.*;
 
 class CreditCardTest {
@@ -93,5 +95,29 @@ class CreditCardTest {
         CreditCard creditCard = CreditCard.create("Visa");
 
         assertThat(creditCard).isNotEqualTo("Visa");
+    }
+
+    @Test
+    void shouldCreateCreditCardWithLabelsAndComputeNormalizedLabels() {
+        CreditCard creditCard = CreditCard.create("Nubank", "owner-1", List.of("Uniclass", "BRADÉSCARD "));
+
+        assertThat(creditCard.getLabels()).containsExactly("Uniclass", "BRADÉSCARD ");
+        assertThat(creditCard.getNormalizedLabels()).containsExactly("uniclass", "bradescard");
+    }
+
+    @Test
+    void shouldDefaultToEmptyLabelsWhenCreatedWithNullLabels() {
+        CreditCard creditCard = CreditCard.create("Nubank", "owner-1", null);
+
+        assertThat(creditCard.getLabels()).isEmpty();
+        assertThat(creditCard.getNormalizedLabels()).isEmpty();
+    }
+
+    @Test
+    void shouldDefaultToEmptyLabelsWhenCreatedWithoutLabelsArgument() {
+        CreditCard creditCard = CreditCard.create("Nubank", "owner-1");
+
+        assertThat(creditCard.getLabels()).isEmpty();
+        assertThat(creditCard.getNormalizedLabels()).isEmpty();
     }
 }

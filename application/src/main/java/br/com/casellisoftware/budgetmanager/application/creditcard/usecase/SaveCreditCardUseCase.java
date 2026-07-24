@@ -27,7 +27,7 @@ public class SaveCreditCardUseCase implements SaveCreditCardBoundary {
         Objects.requireNonNull(input, "input must not be null");
         log.info("Saving credit card name={}", input.name());
 
-        CreditCard creditCard = CreditCard.create(input.name(), input.ownerId());
+        CreditCard creditCard = CreditCard.create(input.name(), input.ownerId(), input.labels());
         CreditCard saved = creditCardRepository.save(creditCard);
 
         log.info("CreditCard saved id={}", saved.getId());

@@ -99,7 +99,7 @@ class CreditCardControllerTest {
 
     @Test
     void save_validPayload_returns201WithLocationAndBody() throws Exception {
-        var request = new CreditCardRequestDto("Nubank");
+        var request = new CreditCardRequestDto("Nubank", null);
         var input = new CreditCardInput("Nubank");
         var output = new CreditCardOutput("cc-42", "Nubank", java.util.List.of());
         var responseDto = new CreditCardResponseDto("cc-42", "Nubank", java.util.List.of());
@@ -159,7 +159,7 @@ class CreditCardControllerTest {
     @Test
     void save_nameTooLong_returns400WithFieldError() throws Exception {
         String tooLongName = "x".repeat(81);
-        String body = objectMapper.writeValueAsString(new CreditCardRequestDto(tooLongName));
+        String body = objectMapper.writeValueAsString(new CreditCardRequestDto(tooLongName, null));
 
         mockMvc.perform(post(CREDIT_CARDS_PATH)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -167,6 +167,67 @@ class CreditCardControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
                 .andExpect(jsonPath("$.errors[?(@.field == 'name')]").exists());
+
+        verify(saveCreditCardBoundary, never()).execute(any());
+    }
+
+    @Test
+    void save_withLabels_returns201WithLabelsPersisted() throws Exception {
+        var request = new CreditCardRequestDto("Nubank", List.of("Uniclass", "NuConta"));
+        var input = new CreditCardInput("Nubank", "legacy", List.of("Uniclass", "NuConta"));
+        var output = new CreditCardOutput("cc-42", "Nubank", List.of("Uniclass", "NuConta"));
+        var responseDto = new CreditCardResponseDto("cc-42", "Nubank", List.of("Uniclass", "NuConta"));
+
+        when(mapper.creditCardRequestDtoToCreditCardInput(any(CreditCardRequestDto.class))).thenReturn(input);
+        when(saveCreditCardBoundary.execute(input)).thenReturn(output);
+        when(mapper.creditCardOutputToCreditCardResponseDto(output)).thenReturn(responseDto);
+
+        mockMvc.perform(post(CREDIT_CARDS_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value("cc-42"))
+                .andExpect(jsonPath("$.labels", containsInAnyOrder("Uniclass", "NuConta")));
+
+        ArgumentCaptor<CreditCardInput> captor = ArgumentCaptor.forClass(CreditCardInput.class);
+        verify(saveCreditCardBoundary, times(1)).execute(captor.capture());
+        assertThat(captor.getValue()).isEqualTo(input);
+    }
+
+    @Test
+    void save_labelsOmitted_stillSucceeds() throws Exception {
+        String body = """
+                {
+                    "name": "Nubank"
+                }
+                """;
+        var input = new CreditCardInput("Nubank");
+        var output = new CreditCardOutput("cc-42", "Nubank", java.util.List.of());
+        var responseDto = new CreditCardResponseDto("cc-42", "Nubank", java.util.List.of());
+
+        when(mapper.creditCardRequestDtoToCreditCardInput(any(CreditCardRequestDto.class))).thenReturn(input);
+        when(saveCreditCardBoundary.execute(input)).thenReturn(output);
+        when(mapper.creditCardOutputToCreditCardResponseDto(output)).thenReturn(responseDto);
+
+        mockMvc.perform(post(CREDIT_CARDS_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value("cc-42"));
+
+        verify(saveCreditCardBoundary, times(1)).execute(any(CreditCardInput.class));
+    }
+
+    @Test
+    void save_tooManyLabels_returns400WithFieldError() throws Exception {
+        var request = new CreditCardRequestDto("Nubank", java.util.Collections.nCopies(21, "label"));
+
+        mockMvc.perform(post(CREDIT_CARDS_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.errors[?(@.field == 'labels')]").exists());
 
         verify(saveCreditCardBoundary, never()).execute(any());
     }
