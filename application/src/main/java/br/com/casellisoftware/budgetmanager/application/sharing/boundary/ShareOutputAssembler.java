@@ -1,10 +1,16 @@
 package br.com.casellisoftware.budgetmanager.application.sharing.boundary;
 
+import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
+import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
+import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
+import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.payer.Payer;
 import br.com.casellisoftware.budgetmanager.domain.payer.PayerRepository;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.sharing.Share;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota;
+import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
+import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
 
 import java.math.BigDecimal;
 import java.util.HashMap;
@@ -17,21 +23,33 @@ public final class ShareOutputAssembler {
     private ShareOutputAssembler() {
     }
 
-    public static ShareOutput from(Share share, PayerRepository payerRepository, String ownerId) {
-        Set<String> payerIds = share.getQuotas().stream()
-                .map(ShareQuota::payerId)
-                .collect(java.util.stream.Collectors.toSet());
-        Map<String, String> payerNameById = new HashMap<>();
-        if (!payerIds.isEmpty()) {
-            List<Payer> payers = payerRepository.findAllByIdsIn(payerIds, ownerId);
-            for (Payer payer : payers) {
-                payerNameById.put(payer.getId(), payer.getName());
-            }
-        }
-        return from(share, payerNameById);
+    /**
+     * Convenience overload for single-share call sites ({@code FindShareByIdUseCase},
+     * {@code FindActiveShareBySourceUseCase}, {@code SaveShareUseCase}). Resolves
+     * payer names and the source name with one pointed lookup each. List call sites
+     * must instead resolve batches themselves and use {@link #from(Share, Map, Map)}
+     * to avoid N+1 queries.
+     */
+    public static ShareOutput from(Share share,
+                                   PayerRepository payerRepository,
+                                   String ownerId,
+                                   ExpenseRepository expenseRepository,
+                                   InstallmentRepository installmentRepository,
+                                   SubscriptionRepository subscriptionRepository) {
+        Map<String, String> payerNameById = resolvePayerNames(share, payerRepository, ownerId);
+        String sourceName = resolveSourceName(share, ownerId, expenseRepository, installmentRepository, subscriptionRepository);
+        // Map.of rejects null values (source not found is a valid, expected case here),
+        // so build the single-entry map manually instead.
+        Map<String, String> sourceNameById = new HashMap<>();
+        sourceNameById.put(share.getSourceId(), sourceName);
+        return from(share, payerNameById, sourceNameById);
     }
 
     public static ShareOutput from(Share share, Map<String, String> payerNameById) {
+        return from(share, payerNameById, Map.of());
+    }
+
+    public static ShareOutput from(Share share, Map<String, String> payerNameById, Map<String, String> sourceNameById) {
         List<ShareQuotaOutput> quotaOutputs = share.getQuotas().stream()
                 .map(quota -> toQuotaOutput(share, quota, payerNameById))
                 .toList();
@@ -40,6 +58,7 @@ public final class ShareOutputAssembler {
                 share.getWalletId(),
                 share.getSourceType(),
                 share.getSourceId(),
+                sourceNameById.get(share.getSourceId()),
                 share.getTotalAmount().amount(),
                 share.getOwnerShare().amount(),
                 share.getOwnerRatio(),
@@ -51,6 +70,43 @@ public final class ShareOutputAssembler {
                 share.getRevertedAt(),
                 share.getStoppedFromMonth()
         );
+    }
+
+    private static Map<String, String> resolvePayerNames(Share share, PayerRepository payerRepository, String ownerId) {
+        Set<String> payerIds = share.getQuotas().stream()
+                .map(ShareQuota::payerId)
+                .collect(java.util.stream.Collectors.toSet());
+        if (payerIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> payerNameById = new HashMap<>();
+        for (Payer payer : payerRepository.findAllByIdsIn(payerIds, ownerId)) {
+            payerNameById.put(payer.getId(), payer.getName());
+        }
+        return payerNameById;
+    }
+
+    /**
+     * Single-source lookup by {@code sourceType}. Fallback to {@code null} when the
+     * source is not found (deleted, cross-owner) — never throws, matching the
+     * project's read-port convention.
+     */
+    private static String resolveSourceName(Share share,
+                                            String ownerId,
+                                            ExpenseRepository expenseRepository,
+                                            InstallmentRepository installmentRepository,
+                                            SubscriptionRepository subscriptionRepository) {
+        return switch (share.getSourceType()) {
+            case EXPENSE -> expenseRepository.findById(share.getSourceId(), ownerId)
+                    .map(Expense::getName)
+                    .orElse(null);
+            case INSTALLMENT -> installmentRepository.findById(share.getSourceId(), ownerId)
+                    .map(Installment::getDescription)
+                    .orElse(null);
+            case SUBSCRIPTION -> subscriptionRepository.findById(share.getSourceId(), ownerId)
+                    .map(Subscription::getDescription)
+                    .orElse(null);
+        };
     }
 
     private static ShareQuotaOutput toQuotaOutput(Share share,

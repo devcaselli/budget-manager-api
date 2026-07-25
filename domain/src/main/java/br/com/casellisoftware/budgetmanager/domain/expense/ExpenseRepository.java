@@ -3,7 +3,9 @@ package br.com.casellisoftware.budgetmanager.domain.expense;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -57,6 +59,18 @@ public interface ExpenseRepository {
     List<Expense> findByOwnerIdAndPurchaseDateGreaterThanOrEqual(String ownerId, LocalDate startDate);
 
     List<Expense> findAllByOwnerId(String ownerId);
+
+    /**
+     * Batch lookup of expenses by their ids, scoped to {@code ownerId}. Returns a map
+     * keyed by {@link Expense#getId()} so callers can resolve each id in O(1). Mirrors
+     * {@link br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository#findAllByIds}
+     * and {@link br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository#findAllByIds}.
+     *
+     * @param ids     the expense ids to fetch; empty collection returns empty map
+     * @param ownerId owner scope
+     * @return map of id → Expense; ids not found or not owned are absent
+     */
+    Map<String, Expense> findAllByIds(Collection<String> ids, String ownerId);
 
     default List<Expense> findByPayerId(String payerId, String ownerId) {
         // TODO payer-expense-link: replace when Expense.payerId is added by the parallel feature.

@@ -21,9 +21,12 @@ import org.springframework.stereotype.Repository;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Dumb adapter: maps entity ↔ document and delegates to Spring Data. No
@@ -146,6 +149,16 @@ public class ExpenseRepositoryImpl implements ExpenseRepository {
         return mongoTemplate.find(query, ExpenseDocument.class).stream()
                 .map(mapper::toDomain)
                 .toList();
+    }
+
+    @Override
+    public Map<String, Expense> findAllByIds(Collection<String> ids, String ownerId) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        return expenseMongoRepository.findAllByIdInAndOwnerId(ids, ownerId).stream()
+                .map(mapper::toDomain)
+                .collect(Collectors.toMap(Expense::getId, expense -> expense));
     }
 
     @Override

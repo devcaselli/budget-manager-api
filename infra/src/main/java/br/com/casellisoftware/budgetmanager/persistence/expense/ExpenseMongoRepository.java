@@ -5,6 +5,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.repository.MongoRepository;
 import org.springframework.data.mongodb.repository.Query;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -23,6 +24,8 @@ public interface ExpenseMongoRepository extends MongoRepository<ExpenseDocument,
     Optional<ExpenseDocument> findByIdAndOwnerId(String id, String ownerId);
 
     Optional<ExpenseDocument> findByInstallmentIdAndOwnerId(String installmentId, String ownerId);
+
+    List<ExpenseDocument> findAllByIdInAndOwnerId(Collection<String> ids, String ownerId);
 
     long deleteByIdAndOwnerId(String id, String ownerId);
 

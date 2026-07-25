@@ -13,6 +13,7 @@ public record ShareOutput(
         String walletId,
         ShareSourceType sourceType,
         String sourceId,
+        String sourceName,
         BigDecimal totalAmount,
         BigDecimal ownerShare,
         BigDecimal ownerRatio,

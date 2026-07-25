@@ -3,8 +3,10 @@ package br.com.casellisoftware.budgetmanager.application.sharing.usecase;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.FindWalletSharesBoundary;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareOutput;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareOutputAssembler;
+import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSourceNameResolver;
 import br.com.casellisoftware.budgetmanager.application.wallet.WalletSubscriptionSelector;
 import br.com.casellisoftware.budgetmanager.application.wallet.boundary.FindWalletDomainByIdBoundary;
+import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentAffectsWalletSpecification;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
@@ -34,7 +36,8 @@ import java.util.stream.Collectors;
  * onward (see {@link Share#isEffectiveFor(YearMonth)}).
  *
  * <p>O(1) DB round-trips: 1 wallet read, 1 subscription query, 1 installment
- * query, 2 batch share queries, 1 batch payer-name query — independent of the
+ * query, 2 batch share queries, 1 batch payer-name query, up to 3 batch
+ * source-name queries (1 per {@link ShareSourceType}) — independent of the
  * number of active sources.</p>
  */
 public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
@@ -44,17 +47,20 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
     private final InstallmentRepository installmentRepository;
     private final ShareRepository shareRepository;
     private final PayerRepository payerRepository;
+    private final ExpenseRepository expenseRepository;
 
     public FindWalletSharesUseCase(FindWalletDomainByIdBoundary findWalletDomainByIdBoundary,
                                    SubscriptionRepository subscriptionRepository,
                                    InstallmentRepository installmentRepository,
                                    ShareRepository shareRepository,
-                                   PayerRepository payerRepository) {
+                                   PayerRepository payerRepository,
+                                   ExpenseRepository expenseRepository) {
         this.findWalletDomainByIdBoundary = Objects.requireNonNull(findWalletDomainByIdBoundary, "findWalletDomainByIdBoundary must not be null");
         this.subscriptionRepository = Objects.requireNonNull(subscriptionRepository, "subscriptionRepository must not be null");
         this.installmentRepository = Objects.requireNonNull(installmentRepository, "installmentRepository must not be null");
         this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
         this.payerRepository = Objects.requireNonNull(payerRepository, "payerRepository must not be null");
+        this.expenseRepository = Objects.requireNonNull(expenseRepository, "expenseRepository must not be null");
     }
 
     @Override
@@ -88,8 +94,10 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
         }
 
         Map<String, String> payerNameById = resolvePayerNames(effectiveShares, ownerId);
+        Map<String, String> sourceNameById = ShareSourceNameResolver.resolve(
+                effectiveShares, ownerId, expenseRepository, installmentRepository, subscriptionRepository);
         return effectiveShares.stream()
-                .map(share -> ShareOutputAssembler.from(share, payerNameById))
+                .map(share -> ShareOutputAssembler.from(share, payerNameById, sourceNameById))
                 .toList();
     }
 

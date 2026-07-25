@@ -83,6 +83,7 @@ class ShareControllerTest {
                 "wallet-1",
                 ShareSourceType.EXPENSE,
                 "expense-1",
+                "Notebook",
                 new BigDecimal("100.00"),
                 new BigDecimal("40.00"),
                 new BigDecimal("0.40000000"),
@@ -99,6 +100,7 @@ class ShareControllerTest {
                 "wallet-1",
                 ShareSourceType.EXPENSE,
                 "expense-1",
+                "Notebook",
                 new BigDecimal("100.00"),
                 new BigDecimal("40.00"),
                 new BigDecimal("0.40000000"),
@@ -130,6 +132,7 @@ class ShareControllerTest {
                 "wallet-1",
                 ShareSourceType.EXPENSE,
                 "expense-1",
+                "Notebook",
                 new BigDecimal("100.00"),
                 new BigDecimal("40.00"),
                 new BigDecimal("0.40000000"),
@@ -146,6 +149,7 @@ class ShareControllerTest {
                 "wallet-1",
                 ShareSourceType.EXPENSE,
                 "expense-1",
+                "Notebook",
                 new BigDecimal("100.00"),
                 new BigDecimal("40.00"),
                 new BigDecimal("0.40000000"),
@@ -163,6 +167,7 @@ class ShareControllerTest {
 
         mockMvc.perform(get("/shares"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].id").value("share-1"));
+                .andExpect(jsonPath("$[0].id").value("share-1"))
+                .andExpect(jsonPath("$[0].sourceName").value("Notebook"));
     }
 }

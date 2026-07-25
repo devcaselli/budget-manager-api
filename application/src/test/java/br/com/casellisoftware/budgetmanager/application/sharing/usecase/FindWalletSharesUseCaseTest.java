@@ -2,6 +2,7 @@ package br.com.casellisoftware.budgetmanager.application.sharing.usecase;
 
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareOutput;
 import br.com.casellisoftware.budgetmanager.application.wallet.boundary.FindWalletDomainByIdBoundary;
+import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.payer.Payer;
@@ -31,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -54,13 +56,15 @@ class FindWalletSharesUseCaseTest {
     private ShareRepository shareRepository;
     @Mock
     private PayerRepository payerRepository;
+    @Mock
+    private ExpenseRepository expenseRepository;
 
     private FindWalletSharesUseCase useCase;
 
     @BeforeEach
     void setUp() {
         useCase = new FindWalletSharesUseCase(findWalletDomainByIdBoundary, subscriptionRepository,
-                installmentRepository, shareRepository, payerRepository);
+                installmentRepository, shareRepository, payerRepository, expenseRepository);
     }
 
     @Test
@@ -73,6 +77,7 @@ class FindWalletSharesUseCaseTest {
 
         assertThat(result).hasSize(1);
         assertThat(result.get(0).sourceId()).isEqualTo(SUB_ID);
+        assertThat(result.get(0).sourceName()).isEqualTo("Netflix");
         assertThat(result.get(0).quotas()).hasSize(1);
         assertThat(result.get(0).quotas().get(0).payerName()).isEqualTo("Mauro");
     }
@@ -110,6 +115,42 @@ class FindWalletSharesUseCaseTest {
                 .findActiveBySourceIds(ShareSourceType.SUBSCRIPTION, List.of(SUB_ID), OWNER);
     }
 
+    @Test
+    void execute_sourceNameResolution_usesSingleBatchQueryPerType_noNPlusOne() {
+        Wallet junWallet = wallet("wallet-jun", YearMonth.of(2026, 6));
+        stubSubscriptionAndShare(junWallet, subscriptionShare(null));
+
+        useCase.execute("wallet-jun", OWNER);
+
+        // Exactly 1 batch call for the source type present (SUBSCRIPTION); the
+        // other two source-type repos must not be touched since no shares of
+        // those types are in play.
+        verify(subscriptionRepository, times(1)).findAllByIds(java.util.Set.of(SUB_ID), OWNER);
+        verify(installmentRepository, org.mockito.Mockito.never()).findAllByIds(any(), any());
+        verify(expenseRepository, org.mockito.Mockito.never()).findAllByIds(any(), any());
+    }
+
+    @Test
+    void execute_sourceNotFound_sourceNameIsNull() {
+        Wallet junWallet = wallet("wallet-jun", YearMonth.of(2026, 6));
+        Share share = subscriptionShare(null);
+        when(findWalletDomainByIdBoundary.findById(junWallet.getId(), OWNER)).thenReturn(junWallet);
+        when(subscriptionRepository.findActiveFor(junWallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
+                .thenReturn(List.of(subscription()));
+        when(installmentRepository.findActiveAffecting(junWallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
+        when(shareRepository.findActiveBySourceIds(ShareSourceType.SUBSCRIPTION, List.of(SUB_ID), OWNER))
+                .thenReturn(Map.of(SUB_ID, share));
+        when(payerRepository.findAllByIdsIn(java.util.Set.of("payer-mauro"), OWNER))
+                .thenReturn(List.of(payer()));
+        // Subscription no longer resolvable (deleted/cross-owner) — batch returns empty map.
+        when(subscriptionRepository.findAllByIds(java.util.Set.of(SUB_ID), OWNER)).thenReturn(Map.of());
+
+        List<ShareOutput> result = useCase.execute("wallet-jun", OWNER);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).sourceName()).isNull();
+    }
+
     private void stubSubscriptionAndShare(Wallet wallet, Share share) {
         when(findWalletDomainByIdBoundary.findById(wallet.getId(), OWNER)).thenReturn(wallet);
         when(subscriptionRepository.findActiveFor(wallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
@@ -120,6 +161,8 @@ class FindWalletSharesUseCaseTest {
         if (share.isEffectiveFor(wallet.getEffectiveMonth())) {
             when(payerRepository.findAllByIdsIn(java.util.Set.of("payer-mauro"), OWNER))
                     .thenReturn(List.of(payer()));
+            when(subscriptionRepository.findAllByIds(java.util.Set.of(SUB_ID), OWNER))
+                    .thenReturn(Map.of(SUB_ID, subscription()));
         }
     }
 

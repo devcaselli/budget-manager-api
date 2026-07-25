@@ -37,6 +37,7 @@ public class ShareRestMapper {
                 output.walletId(),
                 output.sourceType(),
                 output.sourceId(),
+                output.sourceName(),
                 output.totalAmount(),
                 output.ownerShare(),
                 output.ownerRatio(),

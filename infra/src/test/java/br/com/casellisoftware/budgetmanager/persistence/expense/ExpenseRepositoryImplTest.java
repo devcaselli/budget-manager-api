@@ -15,6 +15,7 @@ import org.springframework.data.mongodb.core.MongoOperations;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -247,6 +248,38 @@ class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
                 .get()
                 .extracting(Expense::getTagIds)
                 .isEqualTo(Set.of());
+    }
+
+    // ---------- findAllByIds (Improvement Shares Task 1: batch sourceName resolution) ----------
+
+    @Test
+    void findAllByIds_returnsMapKeyedById_forExistingOwnedIds() {
+        String ownerId = "owner-batch-1";
+        Expense first = repository.save(newExpense("Notebook", "6000.00", "wallet-1", ownerId));
+        Expense second = repository.save(newExpense("Mouse", "150.00", "wallet-1", ownerId));
+
+        Map<String, Expense> result = repository.findAllByIds(Set.of(first.getId(), second.getId()), ownerId);
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(first.getId()).getName()).isEqualTo("Notebook");
+        assertThat(result.get(second.getId()).getName()).isEqualTo("Mouse");
+    }
+
+    @Test
+    void findAllByIds_missingOrCrossOwnerIds_areAbsentFromMap_doesNotThrow() {
+        String ownerId = "owner-batch-2";
+        Expense owned = repository.save(newExpense("Notebook", "6000.00", "wallet-1", ownerId));
+        Expense otherOwners = repository.save(newExpense("Someone else's", "10.00", "wallet-1", "owner-batch-other"));
+
+        Map<String, Expense> result = repository.findAllByIds(
+                Set.of(owned.getId(), otherOwners.getId(), "nonexistent-id"), ownerId);
+
+        assertThat(result).containsOnlyKeys(owned.getId());
+    }
+
+    @Test
+    void findAllByIds_emptyIds_returnsEmptyMap() {
+        assertThat(repository.findAllByIds(Set.of(), "owner-batch-3")).isEmpty();
     }
 
     // ---------- sourcePendingId partial unique index (Enhanced Ingest) ----------

@@ -149,7 +149,8 @@ public class SaveShareUseCase implements SaveShareBoundary {
         log.info("share created: shareId={} ownerId={} sourceType={} sourceId={} paymentIds={}",
                 persisted.getId(), input.ownerId(), input.sourceType(), input.sourceId(),
                 persisted.getPaymentIds());
-        return ShareOutputAssembler.from(persisted, payerRepository, input.ownerId());
+        return ShareOutputAssembler.from(persisted, payerRepository, input.ownerId(),
+                expenseRepository, installmentRepository, subscriptionRepository);
     }
 
     /**

@@ -117,6 +117,7 @@ class SaveShareUseCaseTest {
         ));
 
         assertThat(output.sourceType()).isEqualTo(ShareSourceType.EXPENSE);
+        assertThat(output.sourceName()).isEqualTo("Notebook");
         assertThat(output.ownerRatio()).isEqualByComparingTo("0.40000000");
         assertThat(output.paymentIds()).hasSize(1);
 

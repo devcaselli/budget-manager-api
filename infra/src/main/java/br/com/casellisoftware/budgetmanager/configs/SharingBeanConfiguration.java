@@ -69,20 +69,32 @@ public class SharingBeanConfiguration {
 
     @Bean
     public FindShareByIdBoundary findShareByIdBoundary(ShareRepository shareRepository,
-                                                       PayerRepository payerRepository) {
-        return new FindShareByIdUseCase(shareRepository, payerRepository);
+                                                       PayerRepository payerRepository,
+                                                       ExpenseRepository expenseRepository,
+                                                       InstallmentRepository installmentRepository,
+                                                       SubscriptionRepository subscriptionRepository) {
+        return new FindShareByIdUseCase(shareRepository, payerRepository,
+                expenseRepository, installmentRepository, subscriptionRepository);
     }
 
     @Bean
     public FindActiveShareBySourceBoundary findActiveShareBySourceBoundary(ShareRepository shareRepository,
-                                                                           PayerRepository payerRepository) {
-        return new FindActiveShareBySourceUseCase(shareRepository, payerRepository);
+                                                                           PayerRepository payerRepository,
+                                                                           ExpenseRepository expenseRepository,
+                                                                           InstallmentRepository installmentRepository,
+                                                                           SubscriptionRepository subscriptionRepository) {
+        return new FindActiveShareBySourceUseCase(shareRepository, payerRepository,
+                expenseRepository, installmentRepository, subscriptionRepository);
     }
 
     @Bean
     public FindAllSharesByOwnerBoundary findAllSharesByOwnerBoundary(ShareRepository shareRepository,
-                                                                     PayerRepository payerRepository) {
-        return new FindAllSharesByOwnerUseCase(shareRepository, payerRepository);
+                                                                     PayerRepository payerRepository,
+                                                                     ExpenseRepository expenseRepository,
+                                                                     InstallmentRepository installmentRepository,
+                                                                     SubscriptionRepository subscriptionRepository) {
+        return new FindAllSharesByOwnerUseCase(shareRepository, payerRepository,
+                expenseRepository, installmentRepository, subscriptionRepository);
     }
 
     @Bean
@@ -90,9 +102,10 @@ public class SharingBeanConfiguration {
                                                              SubscriptionRepository subscriptionRepository,
                                                              InstallmentRepository installmentRepository,
                                                              ShareRepository shareRepository,
-                                                             PayerRepository payerRepository) {
+                                                             PayerRepository payerRepository,
+                                                             ExpenseRepository expenseRepository) {
         return new FindWalletSharesUseCase(findWalletDomainByIdBoundary, subscriptionRepository,
-                installmentRepository, shareRepository, payerRepository);
+                installmentRepository, shareRepository, payerRepository, expenseRepository);
     }
 
     @Bean
