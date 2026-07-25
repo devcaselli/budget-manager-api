@@ -49,6 +49,14 @@ public final class ShareOutputAssembler {
         return from(share, payerNameById, Map.of());
     }
 
+    /**
+     * @param sourceNameById may map {@code share.getSourceId()} to a {@code null} value —
+     *                       that represents "source not found" (deleted, cross-owner), a
+     *                       valid and expected case, not a missing-entry bug. Callers must
+     *                       not build this map with {@link Map#of}, which throws on a null
+     *                       value; use a mutable map instead (see the convenience overload
+     *                       above).
+     */
     public static ShareOutput from(Share share, Map<String, String> payerNameById, Map<String, String> sourceNameById) {
         List<ShareQuotaOutput> quotaOutputs = share.getQuotas().stream()
                 .map(quota -> toQuotaOutput(share, quota, payerNameById))
