@@ -19,7 +19,9 @@ import org.springframework.data.mongodb.core.MongoOperations;
 import java.time.YearMonth;
 import java.util.Currency;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -191,5 +193,55 @@ class SubscriptionRepositoryImplTest extends AbstractMongoIntegrationTest {
                 .get()
                 .extracting(Subscription::getTagIds)
                 .isEqualTo(java.util.Set.of());
+    }
+
+    // ---------- findAllByIds (Improvement Shares Task 1: batch sourceName resolution) ----------
+
+    @Test
+    void findAllByIds_returnsMapKeyedById_forExistingOwnedIds() {
+        Subscription first = repository.save(Subscription.create("Netflix", BRL, Money.of("55.90"),
+                YearMonth.of(2026, 5), SubscriptionState.PRODUCTION, FlagEnum.NONE, "cc-test"));
+        Subscription second = repository.save(Subscription.create("Cloud", BRL, Money.of("20.00"),
+                YearMonth.of(2026, 5), SubscriptionState.PRODUCTION, FlagEnum.NONE, "cc-test"));
+
+        Map<String, Subscription> result = repository.findAllByIds(
+                Set.of(first.getId(), second.getId()), Subscription.LEGACY_OWNER_ID);
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(first.getId()).getDescription()).isEqualTo("Netflix");
+        assertThat(result.get(second.getId()).getDescription()).isEqualTo("Cloud");
+    }
+
+    @Test
+    void findAllByIds_missingOrCrossOwnerIds_areAbsentFromMap_doesNotThrow() {
+        Subscription owned = repository.save(Subscription.create("Netflix", BRL, Money.of("55.90"),
+                YearMonth.of(2026, 5), SubscriptionState.PRODUCTION, FlagEnum.NONE, "cc-test"));
+        Subscription otherOwner = repository.save(Subscription.create("Someone else's", BRL, Money.of("10.00"),
+                YearMonth.of(2026, 5), SubscriptionState.PRODUCTION, FlagEnum.NONE, "owner-batch-other", "cc-test"));
+
+        Map<String, Subscription> result = repository.findAllByIds(
+                Set.of(owned.getId(), otherOwner.getId(), "nonexistent-id"), Subscription.LEGACY_OWNER_ID);
+
+        assertThat(result).containsOnlyKeys(owned.getId());
+    }
+
+    @Test
+    void findAllByIds_emptyIds_returnsEmptyMap() {
+        assertThat(repository.findAllByIds(Set.of(), Subscription.LEGACY_OWNER_ID)).isEmpty();
+    }
+
+    @Test
+    void findAllByIds_duplicateIdsInInputCollection_returnsEachMatchOnce() {
+        // findAllByIds accepts any Collection<String>, not just Set — callers building a
+        // List must not get duplicate map entries or a blown-up result out of a
+        // duplicated id.
+        Subscription saved = repository.save(Subscription.create("Netflix", BRL, Money.of("55.90"),
+                YearMonth.of(2026, 5), SubscriptionState.PRODUCTION, FlagEnum.NONE, "cc-test"));
+
+        Map<String, Subscription> result = repository.findAllByIds(
+                List.of(saved.getId(), saved.getId(), saved.getId()), Subscription.LEGACY_OWNER_ID);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(saved.getId()).getDescription()).isEqualTo("Netflix");
     }
 }

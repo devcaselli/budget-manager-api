@@ -1,16 +1,13 @@
 package br.com.casellisoftware.budgetmanager.application.sharing.boundary;
 
 import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
-import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
-import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.payer.Payer;
 import br.com.casellisoftware.budgetmanager.domain.payer.PayerRepository;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.sharing.Share;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota;
 import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
-import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
 
 import java.math.BigDecimal;
 import java.util.HashMap;
@@ -33,11 +30,9 @@ public final class ShareOutputAssembler {
     public static ShareOutput from(Share share,
                                    PayerRepository payerRepository,
                                    String ownerId,
-                                   ExpenseRepository expenseRepository,
-                                   InstallmentRepository installmentRepository,
-                                   SubscriptionRepository subscriptionRepository) {
+                                   ShareSourceRepositories sourceRepositories) {
         Map<String, String> payerNameById = resolvePayerNames(share, payerRepository, ownerId);
-        String sourceName = resolveSourceName(share, ownerId, expenseRepository, installmentRepository, subscriptionRepository);
+        String sourceName = resolveSourceName(share, ownerId, sourceRepositories);
         // Map.of rejects null values (source not found is a valid, expected case here),
         // so build the single-entry map manually instead.
         Map<String, String> sourceNameById = new HashMap<>();
@@ -99,19 +94,15 @@ public final class ShareOutputAssembler {
      * source is not found (deleted, cross-owner) — never throws, matching the
      * project's read-port convention.
      */
-    private static String resolveSourceName(Share share,
-                                            String ownerId,
-                                            ExpenseRepository expenseRepository,
-                                            InstallmentRepository installmentRepository,
-                                            SubscriptionRepository subscriptionRepository) {
+    private static String resolveSourceName(Share share, String ownerId, ShareSourceRepositories sourceRepositories) {
         return switch (share.getSourceType()) {
-            case EXPENSE -> expenseRepository.findById(share.getSourceId(), ownerId)
+            case EXPENSE -> sourceRepositories.expenseRepository().findById(share.getSourceId(), ownerId)
                     .map(Expense::getName)
                     .orElse(null);
-            case INSTALLMENT -> installmentRepository.findById(share.getSourceId(), ownerId)
+            case INSTALLMENT -> sourceRepositories.installmentRepository().findById(share.getSourceId(), ownerId)
                     .map(Installment::getDescription)
                     .orElse(null);
-            case SUBSCRIPTION -> subscriptionRepository.findById(share.getSourceId(), ownerId)
+            case SUBSCRIPTION -> sourceRepositories.subscriptionRepository().findById(share.getSourceId(), ownerId)
                     .map(Subscription::getDescription)
                     .orElse(null);
         };

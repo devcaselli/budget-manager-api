@@ -7,6 +7,7 @@ import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareIn
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareOutput;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareOutputAssembler;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareQuotaInput;
+import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSourceRepositories;
 import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
@@ -150,7 +151,7 @@ public class SaveShareUseCase implements SaveShareBoundary {
                 persisted.getId(), input.ownerId(), input.sourceType(), input.sourceId(),
                 persisted.getPaymentIds());
         return ShareOutputAssembler.from(persisted, payerRepository, input.ownerId(),
-                expenseRepository, installmentRepository, subscriptionRepository);
+                new ShareSourceRepositories(expenseRepository, installmentRepository, subscriptionRepository));
     }
 
     /**

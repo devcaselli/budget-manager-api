@@ -4,6 +4,7 @@ import br.com.casellisoftware.budgetmanager.application.sharing.boundary.FindAll
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareOutput;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareOutputAssembler;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSourceNameResolver;
+import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSourceRepositories;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.payer.Payer;
@@ -31,9 +32,7 @@ public class FindAllSharesByOwnerUseCase implements FindAllSharesByOwnerBoundary
 
     private final ShareRepository shareRepository;
     private final PayerRepository payerRepository;
-    private final ExpenseRepository expenseRepository;
-    private final InstallmentRepository installmentRepository;
-    private final SubscriptionRepository subscriptionRepository;
+    private final ShareSourceRepositories sourceRepositories;
 
     public FindAllSharesByOwnerUseCase(ShareRepository shareRepository,
                                        PayerRepository payerRepository,
@@ -42,9 +41,8 @@ public class FindAllSharesByOwnerUseCase implements FindAllSharesByOwnerBoundary
                                        SubscriptionRepository subscriptionRepository) {
         this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
         this.payerRepository = Objects.requireNonNull(payerRepository, "payerRepository must not be null");
-        this.expenseRepository = Objects.requireNonNull(expenseRepository, "expenseRepository must not be null");
-        this.installmentRepository = Objects.requireNonNull(installmentRepository, "installmentRepository must not be null");
-        this.subscriptionRepository = Objects.requireNonNull(subscriptionRepository, "subscriptionRepository must not be null");
+        this.sourceRepositories = new ShareSourceRepositories(
+                expenseRepository, installmentRepository, subscriptionRepository);
     }
 
     @Override
@@ -56,7 +54,7 @@ public class FindAllSharesByOwnerUseCase implements FindAllSharesByOwnerBoundary
 
         Map<String, String> payerNameById = resolvePayerNames(shares, ownerId);
         Map<String, String> sourceNameById = ShareSourceNameResolver.resolve(
-                shares, ownerId, expenseRepository, installmentRepository, subscriptionRepository);
+                shares, ownerId, sourceRepositories);
 
         return shares.stream()
                 .map(share -> ShareOutputAssembler.from(share, payerNameById, sourceNameById))

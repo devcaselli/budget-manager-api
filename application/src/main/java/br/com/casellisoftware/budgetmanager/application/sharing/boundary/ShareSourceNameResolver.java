@@ -1,13 +1,10 @@
 package br.com.casellisoftware.budgetmanager.application.sharing.boundary;
 
 import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
-import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
-import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.Share;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType;
 import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
-import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
 
 import java.util.HashMap;
 import java.util.List;
@@ -31,9 +28,7 @@ public final class ShareSourceNameResolver {
 
     public static Map<String, String> resolve(List<Share> shares,
                                                String ownerId,
-                                               ExpenseRepository expenseRepository,
-                                               InstallmentRepository installmentRepository,
-                                               SubscriptionRepository subscriptionRepository) {
+                                               ShareSourceRepositories sourceRepositories) {
         if (shares.isEmpty()) {
             return Map.of();
         }
@@ -47,21 +42,21 @@ public final class ShareSourceNameResolver {
 
         Set<String> expenseIds = sourceIdsByType.get(ShareSourceType.EXPENSE);
         if (expenseIds != null && !expenseIds.isEmpty()) {
-            for (Expense expense : expenseRepository.findAllByIds(expenseIds, ownerId).values()) {
+            for (Expense expense : sourceRepositories.expenseRepository().findAllByIds(expenseIds, ownerId).values()) {
                 sourceNameById.put(expense.getId(), expense.getName());
             }
         }
 
         Set<String> installmentIds = sourceIdsByType.get(ShareSourceType.INSTALLMENT);
         if (installmentIds != null && !installmentIds.isEmpty()) {
-            for (Installment installment : installmentRepository.findAllByIds(installmentIds, ownerId).values()) {
+            for (Installment installment : sourceRepositories.installmentRepository().findAllByIds(installmentIds, ownerId).values()) {
                 sourceNameById.put(installment.getId(), installment.getDescription());
             }
         }
 
         Set<String> subscriptionIds = sourceIdsByType.get(ShareSourceType.SUBSCRIPTION);
         if (subscriptionIds != null && !subscriptionIds.isEmpty()) {
-            for (Subscription subscription : subscriptionRepository.findAllByIds(subscriptionIds, ownerId).values()) {
+            for (Subscription subscription : sourceRepositories.subscriptionRepository().findAllByIds(subscriptionIds, ownerId).values()) {
                 sourceNameById.put(subscription.getId(), subscription.getDescription());
             }
         }

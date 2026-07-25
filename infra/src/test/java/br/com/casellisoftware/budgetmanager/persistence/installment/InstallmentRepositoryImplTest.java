@@ -18,7 +18,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -282,5 +284,57 @@ class InstallmentRepositoryImplTest extends AbstractMongoIntegrationTest {
                 .get()
                 .extracting(Installment::getTagIds)
                 .isEqualTo(java.util.Set.of());
+    }
+
+    // ---------- findAllByIds (Improvement Shares Task 1: batch sourceName resolution) ----------
+
+    @Test
+    void findAllByIds_returnsMapKeyedById_forExistingOwnedIds() {
+        Installment first = repository.save(installment(
+                "Notebook", "cc1", "w1", YearMonth.of(2026, 5), 6, "6000.00", "1000.00"));
+        Installment second = repository.save(installment(
+                "Phone", "cc1", "w1", YearMonth.of(2026, 5), 6, "3000.00", "500.00"));
+
+        Map<String, Installment> result = repository.findAllByIds(
+                Set.of(first.getId(), second.getId()), Installment.LEGACY_OWNER_ID);
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(first.getId()).getDescription()).isEqualTo("Notebook");
+        assertThat(result.get(second.getId()).getDescription()).isEqualTo("Phone");
+    }
+
+    @Test
+    void findAllByIds_missingOrCrossOwnerIds_areAbsentFromMap_doesNotThrow() {
+        Installment owned = repository.save(installment(
+                "Notebook", "cc1", "w1", YearMonth.of(2026, 5), 6, "6000.00", "1000.00"));
+        Installment otherOwner = repository.save(Installment.create(
+                "Someone else's", Money.of(new BigDecimal("100.00")), Money.of(new BigDecimal("50.00")), 2,
+                LocalDate.of(2026, 5, 10), "cc1", null, "w1", YearMonth.of(2026, 5), FlagEnum.NONE,
+                java.time.Clock.systemDefaultZone(), "owner-batch-other"));
+
+        Map<String, Installment> result = repository.findAllByIds(
+                Set.of(owned.getId(), otherOwner.getId(), "nonexistent-id"), Installment.LEGACY_OWNER_ID);
+
+        assertThat(result).containsOnlyKeys(owned.getId());
+    }
+
+    @Test
+    void findAllByIds_emptyIds_returnsEmptyMap() {
+        assertThat(repository.findAllByIds(Set.of(), Installment.LEGACY_OWNER_ID)).isEmpty();
+    }
+
+    @Test
+    void findAllByIds_duplicateIdsInInputCollection_returnsEachMatchOnce() {
+        // findAllByIds accepts any Collection<String>, not just Set — callers building a
+        // List must not get duplicate map entries or a blown-up result out of a
+        // duplicated id.
+        Installment saved = repository.save(installment(
+                "Notebook", "cc1", "w1", YearMonth.of(2026, 5), 6, "6000.00", "1000.00"));
+
+        Map<String, Installment> result = repository.findAllByIds(
+                List.of(saved.getId(), saved.getId(), saved.getId()), Installment.LEGACY_OWNER_ID);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(saved.getId()).getDescription()).isEqualTo("Notebook");
     }
 }

@@ -4,6 +4,7 @@ import br.com.casellisoftware.budgetmanager.application.sharing.boundary.FindWal
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareOutput;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareOutputAssembler;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSourceNameResolver;
+import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSourceRepositories;
 import br.com.casellisoftware.budgetmanager.application.wallet.WalletSubscriptionSelector;
 import br.com.casellisoftware.budgetmanager.application.wallet.boundary.FindWalletDomainByIdBoundary;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
@@ -47,7 +48,7 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
     private final InstallmentRepository installmentRepository;
     private final ShareRepository shareRepository;
     private final PayerRepository payerRepository;
-    private final ExpenseRepository expenseRepository;
+    private final ShareSourceRepositories sourceRepositories;
 
     public FindWalletSharesUseCase(FindWalletDomainByIdBoundary findWalletDomainByIdBoundary,
                                    SubscriptionRepository subscriptionRepository,
@@ -60,7 +61,8 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
         this.installmentRepository = Objects.requireNonNull(installmentRepository, "installmentRepository must not be null");
         this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
         this.payerRepository = Objects.requireNonNull(payerRepository, "payerRepository must not be null");
-        this.expenseRepository = Objects.requireNonNull(expenseRepository, "expenseRepository must not be null");
+        this.sourceRepositories = new ShareSourceRepositories(
+                expenseRepository, installmentRepository, subscriptionRepository);
     }
 
     @Override
@@ -95,7 +97,7 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
 
         Map<String, String> payerNameById = resolvePayerNames(effectiveShares, ownerId);
         Map<String, String> sourceNameById = ShareSourceNameResolver.resolve(
-                effectiveShares, ownerId, expenseRepository, installmentRepository, subscriptionRepository);
+                effectiveShares, ownerId, sourceRepositories);
         return effectiveShares.stream()
                 .map(share -> ShareOutputAssembler.from(share, payerNameById, sourceNameById))
                 .toList();

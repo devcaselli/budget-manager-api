@@ -30,6 +30,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -49,14 +50,17 @@ class ShareOutputAssemblerTest {
     @Mock
     private SubscriptionRepository subscriptionRepository;
 
+    private ShareSourceRepositories sourceRepositories() {
+        return new ShareSourceRepositories(expenseRepository, installmentRepository, subscriptionRepository);
+    }
+
     @Test
     void from_singleShare_expenseSource_resolvesNameFromExpenseName() {
         Share share = expenseShare();
         when(expenseRepository.findById("expense-1", OWNER))
                 .thenReturn(Optional.of(expense("expense-1", "Notebook")));
 
-        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER,
-                expenseRepository, installmentRepository, subscriptionRepository);
+        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER, sourceRepositories());
 
         assertThat(output.sourceName()).isEqualTo("Notebook");
         verify(installmentRepository, never()).findById(any(), any());
@@ -69,8 +73,7 @@ class ShareOutputAssemblerTest {
         when(installmentRepository.findById("installment-1", OWNER))
                 .thenReturn(Optional.of(installment("installment-1", "Phone")));
 
-        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER,
-                expenseRepository, installmentRepository, subscriptionRepository);
+        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER, sourceRepositories());
 
         assertThat(output.sourceName()).isEqualTo("Phone");
     }
@@ -81,8 +84,7 @@ class ShareOutputAssemblerTest {
         when(subscriptionRepository.findById("sub-1", OWNER))
                 .thenReturn(Optional.of(subscription("sub-1", "Netflix")));
 
-        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER,
-                expenseRepository, installmentRepository, subscriptionRepository);
+        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER, sourceRepositories());
 
         assertThat(output.sourceName()).isEqualTo("Netflix");
     }
@@ -92,8 +94,7 @@ class ShareOutputAssemblerTest {
         Share share = expenseShare();
         when(expenseRepository.findById("expense-1", OWNER)).thenReturn(Optional.empty());
 
-        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER,
-                expenseRepository, installmentRepository, subscriptionRepository);
+        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER, sourceRepositories());
 
         assertThat(output.sourceName()).isNull();
     }
@@ -116,6 +117,27 @@ class ShareOutputAssemblerTest {
         ShareOutput output = ShareOutputAssembler.from(share, Map.of(), Map.of());
 
         assertThat(output.sourceName()).isNull();
+    }
+
+    @Test
+    void shareSourceRepositories_nullExpenseRepository_throws() {
+        assertThatThrownBy(() -> new ShareSourceRepositories(null, installmentRepository, subscriptionRepository))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("expenseRepository");
+    }
+
+    @Test
+    void shareSourceRepositories_nullInstallmentRepository_throws() {
+        assertThatThrownBy(() -> new ShareSourceRepositories(expenseRepository, null, subscriptionRepository))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("installmentRepository");
+    }
+
+    @Test
+    void shareSourceRepositories_nullSubscriptionRepository_throws() {
+        assertThatThrownBy(() -> new ShareSourceRepositories(expenseRepository, installmentRepository, null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("subscriptionRepository");
     }
 
     private static Share expenseShare() {

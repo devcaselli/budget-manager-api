@@ -44,10 +44,13 @@ class ShareSourceNameResolverTest {
     @Mock
     private SubscriptionRepository subscriptionRepository;
 
+    private ShareSourceRepositories sourceRepositories() {
+        return new ShareSourceRepositories(expenseRepository, installmentRepository, subscriptionRepository);
+    }
+
     @Test
     void resolve_emptyShareList_returnsEmptyMap_noRepoIO() {
-        Map<String, String> result = ShareSourceNameResolver.resolve(
-                List.of(), OWNER, expenseRepository, installmentRepository, subscriptionRepository);
+        Map<String, String> result = ShareSourceNameResolver.resolve(List.of(), OWNER, sourceRepositories());
 
         assertThat(result).isEmpty();
         verify(expenseRepository, never()).findAllByIds(any(), any());
@@ -73,8 +76,7 @@ class ShareSourceNameResolverTest {
         when(installmentRepository.findAllByIds(Set.of("installment-1"), OWNER))
                 .thenReturn(Map.of("installment-1", installment("installment-1", "Phone")));
 
-        Map<String, String> result = ShareSourceNameResolver.resolve(
-                shares, OWNER, expenseRepository, installmentRepository, subscriptionRepository);
+        Map<String, String> result = ShareSourceNameResolver.resolve(shares, OWNER, sourceRepositories());
 
         assertThat(result)
                 .containsEntry("expense-1", "Notebook")
@@ -101,8 +103,7 @@ class ShareSourceNameResolverTest {
         when(subscriptionRepository.findAllByIds(Set.of("sub-1"), OWNER))
                 .thenReturn(Map.of("sub-1", subscription("sub-1", "Netflix")));
 
-        Map<String, String> result = ShareSourceNameResolver.resolve(
-                shares, OWNER, expenseRepository, installmentRepository, subscriptionRepository);
+        Map<String, String> result = ShareSourceNameResolver.resolve(shares, OWNER, sourceRepositories());
 
         assertThat(result).hasSize(3);
         verify(expenseRepository, times(1)).findAllByIds(any(), any());
@@ -116,8 +117,7 @@ class ShareSourceNameResolverTest {
 
         when(expenseRepository.findAllByIds(Set.of("expense-1"), OWNER)).thenReturn(Map.of());
 
-        Map<String, String> result = ShareSourceNameResolver.resolve(
-                shares, OWNER, expenseRepository, installmentRepository, subscriptionRepository);
+        Map<String, String> result = ShareSourceNameResolver.resolve(shares, OWNER, sourceRepositories());
 
         assertThat(result).doesNotContainKey("expense-1");
     }

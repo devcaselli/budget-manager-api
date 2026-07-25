@@ -282,6 +282,21 @@ class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
         assertThat(repository.findAllByIds(Set.of(), "owner-batch-3")).isEmpty();
     }
 
+    @Test
+    void findAllByIds_duplicateIdsInInputCollection_returnsEachMatchOnce() {
+        // findAllByIds accepts any Collection<String>, not just Set — callers building a
+        // List (or a Set that happens to dedupe upstream) must not get duplicate map
+        // entries or a blown-up result out of a duplicated id.
+        String ownerId = "owner-batch-dup";
+        Expense saved = repository.save(newExpense("Notebook", "6000.00", "wallet-1", ownerId));
+
+        Map<String, Expense> result = repository.findAllByIds(
+                List.of(saved.getId(), saved.getId(), saved.getId()), ownerId);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(saved.getId()).getName()).isEqualTo("Notebook");
+    }
+
     // ---------- sourcePendingId partial unique index (Enhanced Ingest) ----------
 
     @Test
