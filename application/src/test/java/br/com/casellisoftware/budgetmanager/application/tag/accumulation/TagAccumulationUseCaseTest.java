@@ -436,6 +436,40 @@ class TagAccumulationUseCaseTest {
         assertThat(output.entries().get(0).total()).isEqualTo(Money.of("50.00", BRL));
     }
 
+    // ─── Task 5 (Improvement Shares) regression guard: full-share expenses ────
+    //
+    // Full-share visibility (item 5) deliberately does NOT touch tag accumulation
+    // -- this is cut from scope by Victor's own decision, inherited from the
+    // absorbed handoff. This guard proves the existing behavior still holds after
+    // Task 5's verification pass: a fully-assigned expense (owner ratio 0)
+    // contributes ZERO to tag accumulation, via the SAME owner-ratio mechanism
+    // that already zeroes out partial shares (SubscriptionWalletBalanceCalculator
+    // .effectiveValueFor with ownerRatio=0) -- not a special case for "hidden" or
+    // "full assignment". It must neither regress (start counting again) nor be
+    // "fixed" into counting a share amount that was never in scope here.
+    @Test
+    void execute_fullyAssignedExpense_contributesZero_tagAccumulationUnaffectedByFullShareVisibility() {
+        Expense fullyAssignedExpense = expense("Group Trip", Money.of("300.00", BRL), Set.of("t1")).hide();
+        Share fullShare = activeExpenseShare(fullyAssignedExpense.getId(), Money.of("300.00", BRL), Money.zero());
+
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(tag("t1", "Trips", null)));
+        // findAllByWalletId already excludes hidden=true unconditionally (unrelated to `unhidden`,
+        // which only governs the paginated GET /expenses/wallet/{id} listing) -- so a genuinely
+        // hidden full-share expense never even reaches accumulateExpenses in production. This test
+        // still stubs it as present to prove the owner-ratio path independently zeroes it too,
+        // as defense in depth in case that upstream exclusion ever changes.
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(fullyAssignedExpense));
+        when(shareRepository.findActiveBySourceIds(ShareSourceType.EXPENSE, List.of(fullyAssignedExpense.getId()), OWNER))
+                .thenReturn(Map.of(fullyAssignedExpense.getId(), fullShare));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        assertThat(output.entries()).isEmpty();
+    }
+
     @Test
     void execute_installmentWithTag_contributesEffectiveValue() {
         when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet()));

@@ -11,6 +11,7 @@ import br.com.casellisoftware.budgetmanager.persistence.payer.PayerDocument;
 import br.com.casellisoftware.budgetmanager.persistence.payment.PaymentDocument;
 import br.com.casellisoftware.budgetmanager.persistence.pendingexpensereview.PendingExpenseReviewDocument;
 import br.com.casellisoftware.budgetmanager.persistence.reservedbudget.ReservedBudgetDocument;
+import br.com.casellisoftware.budgetmanager.persistence.sharing.ShareDocument;
 import br.com.casellisoftware.budgetmanager.persistence.subscription.SubscriptionDocument;
 import br.com.casellisoftware.budgetmanager.persistence.subscriptioncharge.SubscriptionChargeDocument;
 import br.com.casellisoftware.budgetmanager.persistence.sync.SyncPreferenceDocument;
@@ -43,6 +44,7 @@ public abstract class AbstractMongoIntegrationTest {
             PaymentDocument.class,
             PendingExpenseReviewDocument.class,
             ReservedBudgetDocument.class,
+            ShareDocument.class,
             SubscriptionChargeDocument.class,
             TagDocument.class,
             SubscriptionDocument.class,
