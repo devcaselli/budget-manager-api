@@ -15,6 +15,7 @@ public record PayerOutput(
         Money amountDue,
         Money monthlyAmount,
         Money journeyAmount,
+        Money activeShareAmount,
         boolean deleted
 ) {
 }

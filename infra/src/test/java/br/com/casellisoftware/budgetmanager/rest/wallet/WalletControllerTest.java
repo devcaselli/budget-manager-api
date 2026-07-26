@@ -317,6 +317,7 @@ class WalletControllerTest {
                 Money.of("10.00"),
                 Money.of("10.00"),
                 Money.of("10.00"),
+                Money.of("10.00"),
                 false
         );
         PayerResponseDto payerResponse = new PayerResponseDto(
@@ -329,6 +330,7 @@ class WalletControllerTest {
                 new BigDecimal("10.00"),
                 new BigDecimal("10.00"),
                 new BigDecimal("10.00"),
+                new BigDecimal("10.00"),
                 "BRL",
                 false
         );
@@ -338,7 +340,8 @@ class WalletControllerTest {
         mockMvc.perform(get(WALLETS_PATH + "/wallet-42/payers"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value("payer-1"))
-                .andExpect(jsonPath("$[0].name").value("Joao"));
+                .andExpect(jsonPath("$[0].name").value("Joao"))
+                .andExpect(jsonPath("$[0].activeShareAmount").value(10.00));
     }
 
     @Test

@@ -54,9 +54,11 @@ class PayerRestMapperTest {
                 Money.of("12.34"),
                 Money.of("12.34"),
                 Money.of("12.34"),
+                Money.of("12.34"),
                 false));
 
         assertThat(dto.amountDue()).isEqualByComparingTo("12.34");
+        assertThat(dto.activeShareAmount()).isEqualByComparingTo("12.34");
         assertThat(dto.currency()).isEqualTo("BRL");
     }
 }

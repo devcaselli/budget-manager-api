@@ -47,6 +47,7 @@ public interface PayerRestMapper {
                 output.amountDue().amount(),
                 output.monthlyAmount().amount(),
                 output.journeyAmount().amount(),
+                output.activeShareAmount().amount(),
                 output.amountDue().currency().getCurrencyCode(),
                 output.deleted()
         );

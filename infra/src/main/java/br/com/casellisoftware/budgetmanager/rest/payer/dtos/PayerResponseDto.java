@@ -15,6 +15,7 @@ public record PayerResponseDto(
         BigDecimal amountDue,
         BigDecimal monthlyAmount,
         BigDecimal journeyAmount,
+        BigDecimal activeShareAmount,
         String currency,
         boolean deleted
 ) {

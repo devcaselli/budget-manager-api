@@ -210,7 +210,7 @@ class PayerControllerTest {
 
     private static PayerOutput output(String id, String name, boolean deleted) {
         return new PayerOutput(id, name, PayerType.STANDING, null, null, LocalDate.of(2026, 5, 10),
-                Money.of("10.00"), Money.of("10.00"), Money.of("10.00"), deleted);
+                Money.of("10.00"), Money.of("10.00"), Money.of("10.00"), Money.of("10.00"), deleted);
     }
 
     private static PayerResponseDto response(String id, String name, boolean deleted) {
@@ -221,6 +221,7 @@ class PayerControllerTest {
                 null,
                 null,
                 LocalDate.of(2026, 5, 10),
+                new BigDecimal("10.00"),
                 new BigDecimal("10.00"),
                 new BigDecimal("10.00"),
                 new BigDecimal("10.00"),
