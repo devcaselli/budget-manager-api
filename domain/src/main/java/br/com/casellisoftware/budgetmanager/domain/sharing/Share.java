@@ -59,12 +59,13 @@ public final class Share {
      * "tolerance available to hide an error" and "number of chances for genuine
      * user error" never widens per-quota.</p>
      *
-     * <p>Single source of truth — reused by {@code SaveShareUseCase.validateSourceTotal}'s
-     * sibling balance concern is NOT this method (that one compares a single
-     * requested total against a single source total, so it keeps using
-     * {@link #AMOUNT_TOLERANCE}); reused by this class's own balance check
-     * below and by {@code ShareRequestDto.isAmountConsistent} at the REST layer,
-     * so the rule is defined once and never duplicated.</p>
+     * <p>Single source of truth — reused by this class's own balance check below
+     * and by {@code ShareRequestDto.isAmountConsistent} at the REST layer, so the
+     * rule is defined once and never duplicated. Deliberately NOT reused by
+     * {@code SaveShareUseCase.validateSourceTotal}'s sibling balance concern: that
+     * one compares a single requested total against a single source total (not a
+     * sum of independently-rounded parts), so it has no rounding-accumulation
+     * risk to justify scaling and keeps using the fixed {@link #AMOUNT_TOLERANCE}.</p>
      *
      * @param quotaCount number of payer quotas on the share (excludes ownerShare)
      */
