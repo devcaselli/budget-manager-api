@@ -93,6 +93,17 @@ public interface ExpenseRepository {
     List<String> findIdsByCreditCardId(String creditCardId);
     List<String> findIdsByCreditCardId(String creditCardId, String ownerId);
 
+    /**
+     * All expense ids in a wallet, scoped to {@code ownerId} — <b>including hidden</b>
+     * (full-share) expenses. Used to resolve which EXPENSE-sourced shares are visible
+     * on a wallet's share screen ({@code FindWalletSharesUseCase}): a Share's status
+     * is independent of its source Expense's {@code hidden} flag (see Improvement
+     * Shares Task 5 — {@code hidden} only affects the Expense listing/tag accumulation,
+     * never Share resolvability), so this must not filter by {@code hidden} the way
+     * {@link #findAllByWalletId} does.
+     */
+    List<String> findIdsByWalletId(String walletId, String ownerId);
+
     void deleteById(String id, String ownerId);
 
     /**

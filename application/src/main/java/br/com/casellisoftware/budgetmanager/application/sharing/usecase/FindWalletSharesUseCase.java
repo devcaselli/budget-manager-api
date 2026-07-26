@@ -31,15 +31,27 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Lists the recurring shares visible on a wallet's share screen. A subscription
- * or installment recurs across monthly wallets, so a share created in an earlier
- * wallet must still surface in a later one — until it is stopped from that month
- * onward (see {@link Share#isEffectiveFor(YearMonth)}).
+ * Lists the ACTIVE shares visible on a wallet's share screen, across all three
+ * source types (EXPENSE, SUBSCRIPTION, INSTALLMENT). A subscription or installment
+ * recurs across monthly wallets, so a share created in an earlier wallet must still
+ * surface in a later one — until it is stopped from that month onward (see
+ * {@link Share#isEffectiveFor(YearMonth)}). EXPENSE shares are wallet-local (an
+ * {@code Expense.walletId} never changes) so they only ever surface for the one
+ * wallet they were created in — resolved via ids from the whole wallet, including
+ * hidden (full-share) expenses, since a Share's status never depends on its source
+ * Expense's visibility (Improvement Shares Task 5).
+ *
+ * <p><b>Task 6 fix (2026-07-26):</b> this use case originally excluded EXPENSE
+ * shares entirely ("wallet-local, not returned here" — true as a fact, not a
+ * valid reason to omit them). That silently hid every share created via the app's
+ * most-used sharing entry point ({@code InteractiveShareDialog}, EXPENSE-sourced)
+ * from the wallet share screen. See {@link FindWalletSharesBoundary#execute} for
+ * the full history.</p>
  *
  * <p>O(1) DB round-trips: 1 wallet read, 1 subscription query, 1 installment
- * query, 2 batch share queries, 1 batch payer-name query, up to 3 batch
- * source-name queries (1 per {@link ShareSourceType}) — independent of the
- * number of active sources.</p>
+ * query, 1 expense-id query, 3 batch share queries, 1 batch payer-name query, up
+ * to 3 batch source-name queries (1 per {@link ShareSourceType}) — independent of
+ * the number of active sources.</p>
  */
 public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
 
@@ -80,6 +92,9 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
                 .filter(installment -> InstallmentAffectsWalletSpecification.isSatisfiedBy(installment, wallet))
                 .map(Installment::getId)
                 .toList();
+        // Includes hidden (full-share) expenses — a Share's ACTIVE status never
+        // depends on its source Expense's visibility (Improvement Shares Task 5).
+        List<String> expenseIds = sourceRepositories.expenseRepository().findIdsByWalletId(walletId, ownerId);
 
         Map<String, Share> subShares = subscriptionIds.isEmpty()
                 ? Map.of()
@@ -87,10 +102,14 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
         Map<String, Share> instShares = installmentIds.isEmpty()
                 ? Map.of()
                 : shareRepository.findActiveBySourceIds(ShareSourceType.INSTALLMENT, installmentIds, ownerId);
+        Map<String, Share> expShares = expenseIds.isEmpty()
+                ? Map.of()
+                : shareRepository.findActiveBySourceIds(ShareSourceType.EXPENSE, expenseIds, ownerId);
 
-        List<Share> effectiveShares = new ArrayList<>(subShares.size() + instShares.size());
+        List<Share> effectiveShares = new ArrayList<>(subShares.size() + instShares.size() + expShares.size());
         addEffective(effectiveShares, subShares.values(), month);
         addEffective(effectiveShares, instShares.values(), month);
+        addEffective(effectiveShares, expShares.values(), month);
         if (effectiveShares.isEmpty()) {
             return List.of();
         }

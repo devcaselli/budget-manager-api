@@ -55,6 +55,18 @@ import static org.mockito.Mockito.when;
  * controllers use), rather than just asserting it by reading the code, and
  * guards against future regression (e.g. one call-site accidentally
  * switching to a partial assembler overload).</p>
+ *
+ * <p><b>Task 6 gap (found 2026-07-26, after frontend planning):</b> Task 2 proved
+ * field parity (same {@code ShareResponseDto} shape) — it did NOT prove content
+ * parity (same set of shares). {@link FindWalletSharesUseCase} silently excluded
+ * every EXPENSE-sourced share (see its class Javadoc for the full history), so
+ * the wallet-scoped endpoint had identical field shape to the owner-scoped one
+ * but was missing rows entirely for EXPENSE shares — a gap Task 2's field-level
+ * comparison structurally could not catch, since it only ever exercised a
+ * SUBSCRIPTION share. {@link #walletScopedAndOwnerScoped_expenseShare_alsoAppearsInBoth()}
+ * below is the test that would have caught this: it asserts on the number and
+ * identity of rows (content), not just the shape of one row already known to
+ * exist on both sides.</p>
  */
 @ExtendWith(MockitoExtension.class)
 class ShareEndpointParityTest {
@@ -99,6 +111,7 @@ class ShareEndpointParityTest {
         when(subscriptionRepository.findActiveFor(wallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of(subscription()));
         when(installmentRepository.findActiveAffecting(wallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
+        when(expenseRepository.findIdsByWalletId(WALLET_ID, OWNER)).thenReturn(List.of());
         when(shareRepository.findActiveBySourceIds(ShareSourceType.SUBSCRIPTION, List.of(SUB_ID), OWNER))
                 .thenReturn(Map.of(SUB_ID, share));
 
@@ -151,6 +164,7 @@ class ShareEndpointParityTest {
         when(subscriptionRepository.findActiveFor(wallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of(subscription()));
         when(installmentRepository.findActiveAffecting(wallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
+        when(expenseRepository.findIdsByWalletId(WALLET_ID, OWNER)).thenReturn(List.of());
         when(shareRepository.findActiveBySourceIds(ShareSourceType.SUBSCRIPTION, List.of(SUB_ID), OWNER))
                 .thenReturn(Map.of(SUB_ID, stopped));
         when(shareRepository.findAllByOwner(OWNER)).thenReturn(List.of(stopped));
@@ -162,6 +176,81 @@ class ShareEndpointParityTest {
 
         assertThat(walletScoped).isEmpty();
         assertThat(ownerScoped).hasSize(1);
+    }
+
+    @Test
+    void walletScopedAndOwnerScoped_expenseShare_alsoAppearsInBoth() {
+        // The test that would have caught Task 6's gap: content parity (number and
+        // identity of rows), not just field-shape parity of one already-shared row.
+        // A wallet with BOTH a subscription share and an expense share must return
+        // both from GET /wallets/{id}/shares -- before the Task 6 fix, the expense
+        // share would have been silently missing from the wallet-scoped list only.
+        Wallet wallet = wallet(WALLET_ID, YearMonth.of(2026, 6));
+        Share subShare = subscriptionShare();
+        Share expShare = expenseShare();
+
+        when(findWalletDomainByIdBoundary.findById(WALLET_ID, OWNER)).thenReturn(wallet);
+        when(subscriptionRepository.findActiveFor(wallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
+                .thenReturn(List.of(subscription()));
+        when(installmentRepository.findActiveAffecting(wallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
+        when(expenseRepository.findIdsByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(EXPENSE_ID));
+        when(shareRepository.findActiveBySourceIds(ShareSourceType.SUBSCRIPTION, List.of(SUB_ID), OWNER))
+                .thenReturn(Map.of(SUB_ID, subShare));
+        when(shareRepository.findActiveBySourceIds(ShareSourceType.EXPENSE, List.of(EXPENSE_ID), OWNER))
+                .thenReturn(Map.of(EXPENSE_ID, expShare));
+        when(shareRepository.findAllByOwner(OWNER)).thenReturn(List.of(subShare, expShare));
+        when(payerRepository.findAllByIdsIn(Set.of("payer-mauro"), OWNER)).thenReturn(List.of(payer()));
+        when(subscriptionRepository.findAllByIds(Set.of(SUB_ID), OWNER)).thenReturn(Map.of(SUB_ID, subscription()));
+        when(expenseRepository.findAllByIds(Set.of(EXPENSE_ID), OWNER)).thenReturn(Map.of(EXPENSE_ID, expense()));
+
+        List<ShareOutput> walletScoped = walletSharesUseCase.execute(WALLET_ID, OWNER);
+        List<ShareOutput> ownerScoped = allSharesByOwnerUseCase.execute(OWNER);
+
+        assertThat(walletScoped)
+                .as("wallet-scoped must list both the subscription AND the expense share")
+                .hasSize(2);
+        assertThat(walletScoped).extracting(ShareOutput::sourceId)
+                .containsExactlyInAnyOrder(SUB_ID, EXPENSE_ID);
+        assertThat(walletScoped).extracting(ShareOutput::sourceId)
+                .containsExactlyInAnyOrderElementsOf(
+                        ownerScoped.stream().map(ShareOutput::sourceId).toList());
+
+        ShareOutput walletExpenseOutput = walletScoped.stream()
+                .filter(o -> o.sourceId().equals(EXPENSE_ID)).findFirst().orElseThrow();
+        assertThat(walletExpenseOutput.sourceType()).isEqualTo(ShareSourceType.EXPENSE);
+        assertThat(walletExpenseOutput.sourceName()).isEqualTo("Group Dinner");
+    }
+
+    private static final String EXPENSE_ID = "expense-dinner";
+
+    private static Share expenseShare() {
+        return Share.create(
+                WALLET_ID,
+                ShareSourceType.EXPENSE,
+                EXPENSE_ID,
+                Money.of("80.00"),
+                Money.of("40.00"),
+                List.of(new Share.ShareQuotaAllocation("payer-mauro", Money.of("40.00"))),
+                OWNER,
+                CREATED_AT
+        );
+    }
+
+    private static br.com.casellisoftware.budgetmanager.domain.expense.Expense expense() {
+        return new br.com.casellisoftware.budgetmanager.domain.expense.Expense(
+                EXPENSE_ID,
+                WALLET_ID,
+                "cc-1",
+                "Group Dinner",
+                Money.of("80.00"),
+                Money.of("80.00"),
+                LocalDate.of(2026, 6, 10),
+                List.of(),
+                FlagEnum.NONE,
+                false,
+                null,
+                OWNER
+        );
     }
 
     private static Wallet wallet(String id, YearMonth month) {

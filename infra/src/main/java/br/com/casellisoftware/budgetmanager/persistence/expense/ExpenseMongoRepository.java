@@ -35,6 +35,9 @@ public interface ExpenseMongoRepository extends MongoRepository<ExpenseDocument,
     @Query(value = "{ 'creditCardId' : ?0, 'ownerId': ?1 }", fields = "{ '_id' : 1 }")
     List<ExpenseDocument> findIdsByCreditCardId(String creditCardId, String ownerId);
 
+    @Query(value = "{ 'walletId' : ?0, 'ownerId': ?1 }", fields = "{ '_id' : 1 }")
+    List<ExpenseDocument> findIdsByWalletId(String walletId, String ownerId);
+
     /**
      * Scoped to {@code hidden: false} to match the partial unique index
      * ({@code expense_owner_source_pending_unique_idx} — see {@code MongoConfiguration}): the

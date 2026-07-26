@@ -237,6 +237,14 @@ public class ExpenseRepositoryImpl implements ExpenseRepository {
     }
 
     @Override
+    public List<String> findIdsByWalletId(String walletId, String ownerId) {
+        return expenseMongoRepository.findIdsByWalletId(walletId, ownerId)
+                .stream()
+                .map(ExpenseDocument::getId)
+                .toList();
+    }
+
+    @Override
     public Optional<Expense> findByInstallmentId(String installmentId) {
         return expenseMongoRepository.findByInstallmentId(installmentId).map(mapper::toDomain);
     }
