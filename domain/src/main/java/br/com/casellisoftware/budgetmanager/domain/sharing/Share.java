@@ -18,8 +18,114 @@ import java.util.UUID;
 public final class Share {
 
     public static final int RATIO_SCALE = 8;
-    private static final BigDecimal RATIO_TOLERANCE = new BigDecimal("0.000001");
+
+    /**
+     * Fixed per-value cent-precision tolerance. Used where a single {@link Money}
+     * value is checked against a floor (see {@link #create}'s minimum-totalAmount
+     * check) — NOT for the ownerShare+quotas==totalAmount balance check, which
+     * scales with the number of independently-rounded values (see
+     * {@link #balanceTolerance(int)}).
+     */
     private static final BigDecimal AMOUNT_TOLERANCE = new BigDecimal("0.01");
+
+    /**
+     * Tolerance for the "ownerShare + Σquotas == totalAmount" balance check,
+     * scaled by the number of independently-rounded values involved.
+     *
+     * <p><b>Why it scales (worst-case rounding math):</b> each quota amount and
+     * the ownerShare amount are rounded to the cent independently (e.g. by a
+     * frontend converting a percentage split to R$ before submit — 100% split
+     * across N payers at 100/N% each). Each independently-rounded value can
+     * deviate from its exact mathematical share by at most half a cent
+     * ({@code 0.005}, from {@code RoundingMode.HALF_UP}/{@code HALF_EVEN}).
+     * With {@code quotaCount} quotas plus the ownerShare, there are
+     * {@code quotaCount + 1} independently-rounded values, so the total
+     * possible drift is bounded by {@code 0.005 * (quotaCount + 1)} — comfortably
+     * inside {@code 0.01 * (quotaCount + 1)}, which is what this method returns.
+     * Confirmed empirically: a 7-way equal split of a repeating-decimal
+     * percentage (14.2857...% each) on a 1000.00 total rounds each quota to
+     * 142.86, summing to 1000.02 — a 0.02 drift that the old fixed {@code 0.01}
+     * tolerance rejected as a false positive.</p>
+     *
+     * <p><b>Why it's safe (doesn't hide real typos):</b> the bound is tight —
+     * it tracks the mathematically maximum possible per-value rounding drift,
+     * not an arbitrary buffer. A genuine data-entry error (e.g. one quota off
+     * by a whole R$10.00) is orders of magnitude larger than
+     * {@code 0.005 * (quotaCount + 1)} for any realistic quota count and is
+     * still rejected — see the regression test guarding this in
+     * {@code SaveShareUseCaseTest}. There is no known quota count at which this
+     * bound becomes unsafe: the tolerance and the number of independently-rounded
+     * values it must cover grow in lockstep by construction, so the ratio between
+     * "tolerance available to hide an error" and "number of chances for genuine
+     * user error" never widens per-quota.</p>
+     *
+     * <p>Single source of truth — reused by {@code SaveShareUseCase.validateSourceTotal}'s
+     * sibling balance concern is NOT this method (that one compares a single
+     * requested total against a single source total, so it keeps using
+     * {@link #AMOUNT_TOLERANCE}); reused by this class's own balance check
+     * below and by {@code ShareRequestDto.isAmountConsistent} at the REST layer,
+     * so the rule is defined once and never duplicated.</p>
+     *
+     * @param quotaCount number of payer quotas on the share (excludes ownerShare)
+     */
+    public static BigDecimal balanceTolerance(int quotaCount) {
+        if (quotaCount < 0) {
+            throw new IllegalArgumentException("quotaCount must not be negative");
+        }
+        return AMOUNT_TOLERANCE.multiply(BigDecimal.valueOf(quotaCount + 1L));
+    }
+
+    /**
+     * Tolerance for the "ownerRatio + Σquotas.ratio == 1" balance check
+     * ({@link #validateRatioSum()}), scaled the same way as
+     * {@link #balanceTolerance(int)} but converted into ratio space.
+     *
+     * <p><b>Same root cause as {@link #balanceTolerance(int)}, different space:</b>
+     * each {@link ShareQuota#ratio()} is computed as {@code amount / totalAmount}.
+     * The same per-value rounding drift that {@link #balanceTolerance(int)} bounds
+     * in R$ (at most {@code 0.005} per independently-rounded amount) translates to
+     * a ratio-space drift of at most {@code 0.005 / totalAmount} per value — the
+     * absolute cent error divided by the total it's a fraction of. With
+     * {@code quotaCount + 1} independently-rounded values (quotas + ownerShare),
+     * the worst-case ratio-sum drift is bounded by
+     * {@code (quotaCount + 1) * 0.005 / totalAmount}. This method returns
+     * {@code (quotaCount + 1) * 0.01 / totalAmount} — the same 2x safety margin
+     * over the worst-case bound that {@link #balanceTolerance(int)} uses (its
+     * {@code 0.01} is exactly 2x its own {@code 0.005} worst-case bound), so the
+     * two tolerances stay proportionally coherent with each other.</p>
+     *
+     * <p><b>Depends on {@code totalAmount}</b> — smaller totals need a
+     * proportionally larger ratio tolerance for the same absolute cent error,
+     * because the same R$0.005 drift is a bigger fraction of a smaller total.
+     * Confirmed empirically: the 7-quota / 14.2857...% / R$1000.00 case that
+     * motivated this (worst-case R$0.02 amount drift) produces a ratio-sum
+     * deviation of {@code 0.00002000} — 20x over the old fixed
+     * {@code RATIO_TOLERANCE = 0.000001} — while this method returns
+     * {@code 8 * 0.01 / 1000.00 = 0.00008}, which covers it with room to spare.</p>
+     *
+     * <p><b>Why it's safe:</b> same reasoning as {@link #balanceTolerance(int)} —
+     * the bound tracks the mathematically maximum per-value rounding drift, not
+     * an arbitrary buffer, so it grows in lockstep with the number of values it
+     * must cover rather than opening up proportionally more room to hide a
+     * genuine data-entry error. A real typo (e.g. one quota off by a whole
+     * R$10.00 on a modest total) still produces a ratio deviation far beyond
+     * this tolerance for any realistic quota count — see the regression test
+     * guarding this in {@code SaveShareUseCaseTest}.</p>
+     *
+     * @param quotaCount number of payer quotas on the share (excludes ownerShare)
+     * @param totalAmount the share's total amount; must be positive
+     */
+    public static BigDecimal ratioTolerance(int quotaCount, BigDecimal totalAmount) {
+        if (quotaCount < 0) {
+            throw new IllegalArgumentException("quotaCount must not be negative");
+        }
+        Objects.requireNonNull(totalAmount, "totalAmount must not be null");
+        if (totalAmount.signum() <= 0) {
+            throw new IllegalArgumentException("totalAmount must be positive");
+        }
+        return AMOUNT_TOLERANCE.multiply(BigDecimal.valueOf(quotaCount + 1L))
+                .divide(totalAmount, RATIO_SCALE, RoundingMode.HALF_EVEN);
+    }
 
     private final String id;
     private final String ownerId;
@@ -103,7 +209,8 @@ public final class Share {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal total = totalAmount.amount();
         BigDecimal resolvedTotal = ownerShare.amount().add(quotaAmountSum);
-        if (resolvedTotal.subtract(total).abs().compareTo(AMOUNT_TOLERANCE) > 0) {
+        BigDecimal balanceTolerance = balanceTolerance(quotaAllocations.size());
+        if (resolvedTotal.subtract(total).abs().compareTo(balanceTolerance) > 0) {
             throw new ShareRatioMismatchException("ownerShare + quotas must equal totalAmount");
         }
 
@@ -375,7 +482,8 @@ public final class Share {
                 .map(ShareQuota::ratio)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal totalRatio = ownerRatio.add(quotaRatioSum);
-        if (totalRatio.subtract(BigDecimal.ONE).abs().compareTo(RATIO_TOLERANCE) > 0) {
+        BigDecimal tolerance = ratioTolerance(quotas.size(), totalAmount.amount());
+        if (totalRatio.subtract(BigDecimal.ONE).abs().compareTo(tolerance) > 0) {
             throw new ShareRatioMismatchException("ownerRatio + quotas.ratio must equal 1");
         }
     }

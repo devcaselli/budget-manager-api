@@ -3,8 +3,10 @@ package br.com.casellisoftware.budgetmanager.domain.sharing;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -153,6 +155,100 @@ class ShareTest {
         Share withPayment = stopped.appendPayments(null, java.util.Map.of("payer-1", "payment-1"));
 
         assertThat(withPayment.getStoppedFromMonth()).isEqualTo(YearMonth.of(2026, 6));
+    }
+
+    // ---------- Task 3 (Improvement Shares): scaled tolerance formulas ----------
+    // See SaveShareUseCaseTest for the full worked example / rationale comment
+    // (the percentage-mode rounding math that motivated these). These tests cover
+    // the formulas directly, independent of the SaveShareUseCase integration path.
+
+    @Test
+    void balanceTolerance_scalesLinearlyWithQuotaCountPlusOne() {
+        assertThat(Share.balanceTolerance(0)).isEqualByComparingTo("0.01");
+        assertThat(Share.balanceTolerance(1)).isEqualByComparingTo("0.02");
+        assertThat(Share.balanceTolerance(7)).isEqualByComparingTo("0.08");
+        assertThat(Share.balanceTolerance(99)).isEqualByComparingTo("1.00");
+    }
+
+    @Test
+    void balanceTolerance_rejectsNegativeQuotaCount() {
+        assertThatThrownBy(() -> Share.balanceTolerance(-1))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void ratioTolerance_scalesWithQuotaCountAndInverselyWithTotalAmount() {
+        // (n+1) * 0.01 / total
+        assertThat(Share.ratioTolerance(7, new BigDecimal("1000.00")))
+                .isEqualByComparingTo("0.00008000");
+        // Same quota count, smaller total -> proportionally larger ratio tolerance
+        // (same absolute rounding error is a bigger fraction of a smaller total).
+        assertThat(Share.ratioTolerance(7, new BigDecimal("100.00")))
+                .isEqualByComparingTo("0.00080000");
+        assertThat(Share.ratioTolerance(0, new BigDecimal("100.00")))
+                .isEqualByComparingTo("0.00010000");
+    }
+
+    @Test
+    void ratioTolerance_rejectsNegativeQuotaCount() {
+        assertThatThrownBy(() -> Share.ratioTolerance(-1, new BigDecimal("100.00")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void ratioTolerance_rejectsNonPositiveTotalAmount() {
+        assertThatThrownBy(() -> Share.ratioTolerance(1, BigDecimal.ZERO))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> Share.ratioTolerance(1, new BigDecimal("-10.00")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void create_sevenEqualPercentageQuotas_worstCaseRoundingDrift_bothTolerancesCover() {
+        // The exact case that motivated scaling both tolerances: 100% split 7 ways
+        // = 14.285714...%. Converting 1000.00 * 14.2857% and rounding each quota to
+        // the cent yields 142.86 x 7 = 1000.02 (0.02 amount drift, 0.00002000 ratio
+        // drift) — both now within the scaled tolerances, so Share.create succeeds
+        // where it would have thrown with the old fixed tolerances (0.01 amount,
+        // 0.000001 ratio).
+        List<Share.ShareQuotaAllocation> quotas = new ArrayList<>();
+        for (int i = 1; i <= 7; i++) {
+            quotas.add(new Share.ShareQuotaAllocation("payer-" + i, Money.of("142.86")));
+        }
+
+        Share share = Share.create(
+                "wallet-1",
+                ShareSourceType.SUBSCRIPTION,
+                "sub-1",
+                Money.of("1000.00"),
+                Money.of("0.00"),
+                quotas,
+                "owner-1",
+                NOW
+        );
+
+        assertThat(share.getQuotas()).hasSize(7);
+        assertThat(share.getStatus()).isEqualTo(ShareStatus.ACTIVE);
+    }
+
+    @Test
+    void create_genuineTypo_stillRejectedDespiteScaledTolerances() {
+        // R$10.00 error on a 2-quota, 100.00 total — 50.00 + 60.00 = 110.00.
+        // balanceTolerance(2) = 0.03; nowhere near the 10.00 mismatch.
+        assertThatThrownBy(() -> Share.create(
+                "wallet-1",
+                ShareSourceType.EXPENSE,
+                "expense-1",
+                Money.of("100.00"),
+                Money.of("0.00"),
+                List.of(
+                        new Share.ShareQuotaAllocation("payer-1", Money.of("50.00")),
+                        new Share.ShareQuotaAllocation("payer-2", Money.of("60.00"))
+                ),
+                "owner-1",
+                NOW
+        )).isInstanceOf(ShareRatioMismatchException.class)
+                .hasMessageContaining("ownerShare + quotas must equal totalAmount");
     }
 
     private static Share subscriptionShare() {
