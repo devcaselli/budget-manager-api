@@ -1,16 +1,20 @@
 package br.com.casellisoftware.budgetmanager.rest.installment;
 
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.DeleteInstallmentBoundary;
+import br.com.casellisoftware.budgetmanager.application.installment.boundary.ExportInstallmentsBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.FindInstallmentByIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.FindInstallmentsByWalletIdBoundary;
+import br.com.casellisoftware.budgetmanager.application.installment.boundary.InstallmentExportRow;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.InstallmentOutput;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.InstallmentWalletFilter;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.PatchInstallmentBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.SaveStandaloneInstallmentBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.SaveStandaloneInstallmentInput;
 import br.com.casellisoftware.budgetmanager.application.shared.AuthenticatedUser;
+import br.com.casellisoftware.budgetmanager.application.wallet.boundary.FindWalletDomainByIdBoundary;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentSortOrder;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
+import br.com.casellisoftware.budgetmanager.domain.wallet.Wallet;
 import br.com.casellisoftware.budgetmanager.rest.installment.dtos.InstallmentPatchRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.installment.dtos.InstallmentResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.installment.dtos.PagedInstallmentResponseDto;
@@ -18,6 +22,9 @@ import br.com.casellisoftware.budgetmanager.rest.installment.dtos.SaveStandalone
 import br.com.casellisoftware.budgetmanager.rest.installment.mappers.InstallmentRestMapper;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -45,6 +52,8 @@ public class InstallmentController {
     private final DeleteInstallmentBoundary deleteInstallmentBoundary;
     private final SaveStandaloneInstallmentBoundary saveStandaloneInstallmentBoundary;
     private final PatchInstallmentBoundary patchInstallmentBoundary;
+    private final ExportInstallmentsBoundary exportInstallmentsBoundary;
+    private final FindWalletDomainByIdBoundary findWalletDomainByIdBoundary;
     private final InstallmentRestMapper mapper;
 
     @PostMapping
@@ -117,6 +126,23 @@ public class InstallmentController {
                 .map(mapper::installmentOutputToInstallmentResponseDto)
                 .toList();
         return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/wallet/{walletId}/export")
+    public ResponseEntity<String> exportByWalletId(
+            @PathVariable String walletId,
+            @RequestParam(required = false) String creditCardId,
+            @RequestParam(required = false, defaultValue = "ENDING_SOON") InstallmentSortOrder sort,
+            AuthenticatedUser authenticatedUser) {
+        List<InstallmentExportRow> rows = exportInstallmentsBoundary
+                .execute(walletId, creditCardId, sort, authenticatedUser.ownerId());
+        Wallet wallet = findWalletDomainByIdBoundary.findById(walletId, authenticatedUser.ownerId());
+        String filename = "installments-" + wallet.getEffectiveMonth() + "-" + walletId + ".csv";
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("text/csv"))
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(filename).build().toString())
+                .body(InstallmentCsvExporter.export(rows));
     }
 
     @PatchMapping("/{id}")

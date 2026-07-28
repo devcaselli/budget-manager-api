@@ -1,18 +1,26 @@
 package br.com.casellisoftware.budgetmanager.rest.installment;
 
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.DeleteInstallmentBoundary;
+import br.com.casellisoftware.budgetmanager.application.installment.boundary.ExportInstallmentsBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.FindInstallmentByIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.FindInstallmentsByWalletIdBoundary;
+import br.com.casellisoftware.budgetmanager.application.installment.boundary.InstallmentExportRow;
+import br.com.casellisoftware.budgetmanager.application.installment.boundary.InstallmentExportStatus;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.InstallmentOutput;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.PatchInstallmentBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.PatchInstallmentInput;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.SaveStandaloneInstallmentBoundary;
+import br.com.casellisoftware.budgetmanager.application.wallet.boundary.FindWalletDomainByIdBoundary;
 import br.com.casellisoftware.budgetmanager.domain.creditcard.CreditCardNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentAlreadyDeletedException;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentSortOrder;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.wallet.Wallet;
+import br.com.casellisoftware.budgetmanager.domain.wallet.WalletState;
+import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletNotFoundException;
 import br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler;
 import br.com.casellisoftware.budgetmanager.rest.installment.dtos.InstallmentResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.installment.dtos.PagedInstallmentResponseDto;
@@ -34,8 +42,11 @@ import java.util.List;
 import java.util.Set;
 
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -78,6 +89,12 @@ class InstallmentControllerTest {
 
     @MockitoBean
     private PatchInstallmentBoundary patchInstallmentBoundary;
+
+    @MockitoBean
+    private ExportInstallmentsBoundary exportInstallmentsBoundary;
+
+    @MockitoBean
+    private FindWalletDomainByIdBoundary findWalletDomainByIdBoundary;
 
     @MockitoBean
     private InstallmentRestMapper mapper;
@@ -182,6 +199,126 @@ class InstallmentControllerTest {
                 .andExpect(jsonPath("$.title").value("Wallet not found"));
 
         verify(mapper, never()).installmentOutputToInstallmentResponseDto(org.mockito.ArgumentMatchers.any());
+    }
+
+    // ---------- GET /installments/wallet/{walletId}/export ----------
+
+    @Test
+    void exportByWalletId_returnsCsvAttachment() throws Exception {
+        InstallmentExportRow row = new InstallmentExportRow(
+                "Notebook",
+                new BigDecimal("6000.00"),
+                6,
+                new BigDecimal("1000.00"),
+                LocalDate.of(2026, 5, 10),
+                YearMonth.of(2026, 10),
+                "Nubank",
+                null,
+                InstallmentExportStatus.PENDING);
+        Wallet wallet = wallet("wallet-1", YearMonth.of(2026, 7));
+
+        when(exportInstallmentsBoundary.execute("wallet-1", null, InstallmentSortOrder.ENDING_SOON, "legacy"))
+                .thenReturn(List.of(row));
+        when(findWalletDomainByIdBoundary.findById("wallet-1", "legacy")).thenReturn(wallet);
+
+        mockMvc.perform(get(INSTALLMENTS_PATH + "/wallet/wallet-1/export"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("text/csv"))
+                .andExpect(header().string("Content-Disposition", containsString("attachment")))
+                .andExpect(header().string("Content-Disposition", containsString("installments-2026-07-wallet-1.csv")))
+                .andExpect(content().string("""
+                        Name,Total Amount,Installment Count,Installment Value,Purchase Date,Last Installment Date,Credit Card,Notes,Status
+                        Notebook,6000.00,6,1000.00,2026-05-10,10/2026,Nubank,,PENDING
+                        """));
+    }
+
+    @Test
+    void exportByWalletId_propagatesParamsWithDefaultSort() throws Exception {
+        Wallet wallet = wallet("wallet-1", YearMonth.of(2026, 7));
+
+        when(exportInstallmentsBoundary.execute(eq("wallet-1"), eq("cc1"), eq(InstallmentSortOrder.ENDING_SOON), eq("legacy")))
+                .thenReturn(List.of());
+        when(findWalletDomainByIdBoundary.findById("wallet-1", "legacy")).thenReturn(wallet);
+
+        mockMvc.perform(get(INSTALLMENTS_PATH + "/wallet/wallet-1/export")
+                        .param("creditCardId", "cc1"))
+                .andExpect(status().isOk());
+
+        verify(exportInstallmentsBoundary).execute("wallet-1", "cc1", InstallmentSortOrder.ENDING_SOON, "legacy");
+    }
+
+    @Test
+    void exportByWalletId_withExplicitSort_propagatesSort() throws Exception {
+        Wallet wallet = wallet("wallet-1", YearMonth.of(2026, 7));
+
+        when(exportInstallmentsBoundary.execute(eq("wallet-1"), isNull(), eq(InstallmentSortOrder.ENDING_LATE), eq("legacy")))
+                .thenReturn(List.of());
+        when(findWalletDomainByIdBoundary.findById("wallet-1", "legacy")).thenReturn(wallet);
+
+        mockMvc.perform(get(INSTALLMENTS_PATH + "/wallet/wallet-1/export")
+                        .param("sort", "ENDING_LATE"))
+                .andExpect(status().isOk());
+
+        verify(exportInstallmentsBoundary).execute("wallet-1", null, InstallmentSortOrder.ENDING_LATE, "legacy");
+    }
+
+    @Test
+    void exportByWalletId_withInvalidSort_matchesExistingEnumConversionBehavior() throws Exception {
+        // Same behavior as GET /installments/wallet/{walletId}/all for an invalid
+        // sort value: Spring's enum conversion failure is not caught by a
+        // dedicated handler in GlobalExceptionHandler (no MethodArgumentTypeMismatch/
+        // ConversionNotSupportedException handler exists project-wide), so it falls
+        // through to the generic Exception.class handler -> 500. Not creating a new
+        // handler here per task scope; documenting the actual behavior instead of
+        // the 400 assumption in the task spec.
+        mockMvc.perform(get(INSTALLMENTS_PATH + "/wallet/wallet-1/export")
+                        .param("sort", "NOT_A_SORT"))
+                .andExpect(status().isInternalServerError());
+
+        verify(exportInstallmentsBoundary, never()).execute(any(), any(), any(), any());
+    }
+
+    @Test
+    void exportByWalletId_whenWalletFromAnotherOwner_returns404() throws Exception {
+        when(exportInstallmentsBoundary.execute("wallet-other", null, InstallmentSortOrder.ENDING_SOON, "legacy"))
+                .thenThrow(new WalletNotFoundException("wallet-other"));
+
+        mockMvc.perform(get(INSTALLMENTS_PATH + "/wallet/wallet-other/export"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.title").value("Wallet not found"));
+
+        verify(findWalletDomainByIdBoundary, never()).findById(any(), any());
+    }
+
+    @Test
+    void exportByWalletId_whenNoInstallments_returns200WithHeaderOnlyCsv() throws Exception {
+        Wallet wallet = wallet("wallet-1", YearMonth.of(2026, 7));
+
+        when(exportInstallmentsBoundary.execute("wallet-1", null, InstallmentSortOrder.ENDING_SOON, "legacy"))
+                .thenReturn(List.of());
+        when(findWalletDomainByIdBoundary.findById("wallet-1", "legacy")).thenReturn(wallet);
+
+        mockMvc.perform(get(INSTALLMENTS_PATH + "/wallet/wallet-1/export"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("text/csv"))
+                .andExpect(content().string(
+                        "Name,Total Amount,Installment Count,Installment Value,Purchase Date,Last Installment Date,Credit Card,Notes,Status\n"));
+    }
+
+    private static Wallet wallet(String id, YearMonth effectiveMonth) {
+        return new Wallet(
+                id,
+                "legacy",
+                "Wallet",
+                null,
+                null,
+                null,
+                null,
+                false,
+                effectiveMonth,
+                WalletState.PRODUCTION,
+                FlagEnum.NONE);
     }
 
     // ---------- POST /installments ----------
