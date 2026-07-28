@@ -9,7 +9,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Import;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -123,5 +126,55 @@ class CreditCardRepositoryImplTest extends AbstractMongoIntegrationTest {
         Optional<CreditCard> reloaded = repository.findById(first.getId());
         assertThat(reloaded).isPresent();
         assertThat(reloaded.get().getName()).isEqualTo("Nubank Ultravioleta");
+    }
+
+    // ---------- findAllByIds (Amazing Reports Task 1: batch credit card resolution) ----------
+
+    @Test
+    void findAllByIds_returnsMapKeyedById_forExistingOwnedCards() {
+        CreditCard first = repository.save(CreditCard.create("Nubank", "owner-1"));
+        CreditCard second = repository.save(CreditCard.create("Itaú", "owner-1"));
+
+        Map<String, CreditCard> result = repository.findAllByIds(
+                Set.of(first.getId(), second.getId()), "owner-1");
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(first.getId()).getName()).isEqualTo("Nubank");
+        assertThat(result.get(second.getId()).getName()).isEqualTo("Itaú");
+    }
+
+    @Test
+    void findAllByIds_missingOrCrossOwnerIds_areAbsentFromMap_doesNotThrow() {
+        CreditCard owned = repository.save(CreditCard.create("Nubank", "owner-1"));
+        CreditCard otherOwner = repository.save(CreditCard.create("Bradesco", "owner-2"));
+
+        Map<String, CreditCard> result = repository.findAllByIds(
+                Set.of(owned.getId(), otherOwner.getId(), "nonexistent-id"), "owner-1");
+
+        assertThat(result).containsOnlyKeys(owned.getId());
+    }
+
+    @Test
+    void findAllByIds_nullIds_returnsEmptyMap() {
+        assertThat(repository.findAllByIds(null, "owner-1")).isEmpty();
+    }
+
+    @Test
+    void findAllByIds_emptyIds_returnsEmptyMap() {
+        assertThat(repository.findAllByIds(Set.of(), "owner-1")).isEmpty();
+    }
+
+    @Test
+    void findAllByIds_duplicateIdsInInputCollection_returnsEachMatchOnce() {
+        // findAllByIds accepts any Collection<String>, not just Set — callers building a
+        // List must not get duplicate map entries or a blown-up result out of a
+        // duplicated id.
+        CreditCard saved = repository.save(CreditCard.create("Nubank", "owner-1"));
+
+        Map<String, CreditCard> result = repository.findAllByIds(
+                List.of(saved.getId(), saved.getId(), saved.getId()), "owner-1");
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(saved.getId()).getName()).isEqualTo("Nubank");
     }
 }

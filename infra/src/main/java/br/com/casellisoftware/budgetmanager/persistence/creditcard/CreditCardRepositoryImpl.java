@@ -9,8 +9,11 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 @Repository
 @RequiredArgsConstructor
@@ -37,6 +40,16 @@ public class CreditCardRepositoryImpl implements CreditCardRepository {
     @Override
     public Optional<CreditCard> findById(String id, String ownerId) {
         return creditCardMongoRepository.findByIdAndOwnerId(id, ownerId).map(mapper::toDomain);
+    }
+
+    @Override
+    public Map<String, CreditCard> findAllByIds(Collection<String> ids, String ownerId) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        return creditCardMongoRepository.findAllByIdInAndOwnerId(ids, ownerId).stream()
+                .map(mapper::toDomain)
+                .collect(Collectors.toMap(CreditCard::getId, creditCard -> creditCard));
     }
 
     @Override
