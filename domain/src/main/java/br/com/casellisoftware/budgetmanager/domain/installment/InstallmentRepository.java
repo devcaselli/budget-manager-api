@@ -146,6 +146,34 @@ public interface InstallmentRepository {
                                                         int size,
                                                         String ownerId);
 
+    /**
+     * Finished (fully-paid) installments relative to a wallet's effective month
+     * (non-paginated).
+     *
+     * <p><b>Owner-scoped, not wallet-scoped.</b> This method does not receive a
+     * {@code walletId}: {@code effectiveMonth} originates from a wallet, but the
+     * filter applies to {@code lastInstallmentDate < effectiveMonth} across
+     * <em>all</em> of the owner's installments, not just the ones tied to that
+     * wallet. This mirrors the paginated {@link #findFinishedByWalletContext(YearMonth, String, InstallmentSortOrder, int, int, String)}
+     * exactly — it is not a bug to "fix" by adding wallet scoping; doing so would
+     * regress the existing paginated endpoint's behavior, which callers already
+     * depend on.</p>
+     *
+     * <p>Semantics: {@code ownerId = :ownerId AND deleted = false AND
+     * lastInstallmentDate < :effectiveMonth [AND creditCardId = :creditCardId]}
+     * ORDER BY lastInstallmentDate ASC|DESC
+     * </p>
+     *
+     * @param effectiveMonth  the wallet's effective month; installments finishing strictly before it
+     * @param creditCardId    optional credit-card filter; {@code null} means no filter
+     * @param sortOrder       sort direction on {@code lastInstallmentDate}
+     * @param ownerId         owner for multi-tenant isolation
+     */
+    List<Installment> findFinishedByWalletContext(YearMonth effectiveMonth,
+                                                  String creditCardId,
+                                                  InstallmentSortOrder sortOrder,
+                                                  String ownerId);
+
     PageResult<Installment> findAll(int page, int size);
     PageResult<Installment> findAll(int page, int size, String ownerId);
 }

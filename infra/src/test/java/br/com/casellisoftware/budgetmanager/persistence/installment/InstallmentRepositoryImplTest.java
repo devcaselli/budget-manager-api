@@ -224,6 +224,114 @@ class InstallmentRepositoryImplTest extends AbstractMongoIntegrationTest {
         assertThat(page0.content().get(0).getDescription()).isEqualTo("F2");
     }
 
+    // ---------- findFinishedByWalletContext unpaged (Amazing Reports Task 2) ----------
+
+    @Test
+    void findFinishedByWalletContextUnpaged_returnsAllFinishedInstallments_orderedBySortOrder() {
+        // finishes 2026-08 (< 2026-10) -> finished
+        Installment finished1 = repository.save(installment(
+                "F1", "cc1", "w1", YearMonth.of(2026, 3), 6, "6000.00", "1000.00"));
+        // finishes 2026-09 (< 2026-10) -> finished
+        Installment finished2 = repository.save(installment(
+                "F2", "cc1", "w2", YearMonth.of(2026, 4), 6, "6000.00", "1000.00"));
+        // finishes 2026-10 (== 2026-10) -> still active, not finished
+        Installment activeAtBoundary = repository.save(installment(
+                "Active", "cc1", "w3", YearMonth.of(2026, 5), 6, "6000.00", "1000.00"));
+        // deleted, even though finished -> excluded
+        Installment deleted = repository.save(installment(
+                "Deleted", "cc1", "w4", YearMonth.of(2026, 3), 6, "6000.00", "1000.00")
+                .delete(java.time.Clock.systemUTC()));
+
+        List<Installment> result = repository.findFinishedByWalletContext(
+                YearMonth.of(2026, 10), null,
+                br.com.casellisoftware.budgetmanager.domain.installment.InstallmentSortOrder.ENDING_LATE,
+                Installment.LEGACY_OWNER_ID);
+
+        // ENDING_LATE => latest lastInstallmentDate first => F2 (2026-09) before F1 (2026-08)
+        assertThat(result)
+                .extracting(Installment::getId)
+                .containsExactly(finished2.getId(), finished1.getId())
+                .doesNotContain(activeAtBoundary.getId(), deleted.getId());
+    }
+
+    @Test
+    void findFinishedByWalletContextUnpaged_filtersByCreditCardIdOptional() {
+        Installment matching = repository.save(installment(
+                "F1", "cc1", "w1", YearMonth.of(2026, 3), 6, "6000.00", "1000.00")); // finishes 2026-08
+        repository.save(installment(
+                "OtherCard", "cc2", "w2", YearMonth.of(2026, 3), 6, "6000.00", "1000.00")); // finishes 2026-08
+
+        List<Installment> result = repository.findFinishedByWalletContext(
+                YearMonth.of(2026, 10), "cc1",
+                br.com.casellisoftware.budgetmanager.domain.installment.InstallmentSortOrder.ENDING_LATE,
+                Installment.LEGACY_OWNER_ID);
+
+        assertThat(result)
+                .extracting(Installment::getId)
+                .containsExactly(matching.getId());
+    }
+
+    @Test
+    void findFinishedByWalletContextUnpaged_crossOwnerInstallments_areExcluded() {
+        Installment owned = repository.save(installment(
+                "Mine", "cc1", "w1", YearMonth.of(2026, 3), 6, "6000.00", "1000.00")); // finishes 2026-08
+        Installment otherOwner = repository.save(Installment.create(
+                "Someone else's", Money.of(new BigDecimal("100.00")), Money.of(new BigDecimal("50.00")), 2,
+                LocalDate.of(2026, 5, 10), "cc1", null, "w2", YearMonth.of(2026, 3), FlagEnum.NONE,
+                java.time.Clock.systemDefaultZone(), "owner-finished-unpaged-other"));
+
+        List<Installment> result = repository.findFinishedByWalletContext(
+                YearMonth.of(2026, 10), null,
+                br.com.casellisoftware.budgetmanager.domain.installment.InstallmentSortOrder.ENDING_LATE,
+                Installment.LEGACY_OWNER_ID);
+
+        assertThat(result)
+                .extracting(Installment::getId)
+                .containsExactly(owned.getId())
+                .doesNotContain(otherOwner.getId());
+    }
+
+    @Test
+    void findFinishedByWalletContextUnpaged_matchesConcatenationOfAllPagedPages() {
+        // Coherence test: for the same (effectiveMonth, creditCardId, sortOrder, ownerId),
+        // unpaged must return exactly the same sequence as concatenating every page of the
+        // paged variant. This is what prevents the two criteria from drifting apart.
+        Installment i1 = repository.save(installment(
+                "F1", "cc1", "w1", YearMonth.of(2026, 1), 6, "6000.00", "1000.00")); // finishes 2026-06
+        Installment i2 = repository.save(installment(
+                "F2", "cc1", "w2", YearMonth.of(2026, 2), 6, "6000.00", "1000.00")); // finishes 2026-07
+        Installment i3 = repository.save(installment(
+                "F3", "cc1", "w3", YearMonth.of(2026, 3), 6, "6000.00", "1000.00")); // finishes 2026-08
+        Installment i4 = repository.save(installment(
+                "F4", "cc1", "w4", YearMonth.of(2026, 4), 6, "6000.00", "1000.00")); // finishes 2026-09
+        Installment i5 = repository.save(installment(
+                "F5", "cc1", "w5", YearMonth.of(2026, 5), 5, "5000.00", "1000.00")); // finishes 2026-09 too (tie)
+
+        YearMonth effectiveMonth = YearMonth.of(2026, 10);
+        var sortOrder = br.com.casellisoftware.budgetmanager.domain.installment.InstallmentSortOrder.ENDING_LATE;
+
+        List<Installment> unpaged = repository.findFinishedByWalletContext(
+                effectiveMonth, null, sortOrder, Installment.LEGACY_OWNER_ID);
+
+        List<Installment> concatenatedPages = new java.util.ArrayList<>();
+        int pageSize = 2;
+        int page = 0;
+        PageResult<Installment> pageResult;
+        do {
+            pageResult = repository.findFinishedByWalletContext(
+                    effectiveMonth, null, sortOrder, page, pageSize, Installment.LEGACY_OWNER_ID);
+            concatenatedPages.addAll(pageResult.content());
+            page++;
+        } while (page < pageResult.totalPages());
+
+        assertThat(unpaged)
+                .extracting(Installment::getId)
+                .containsExactlyElementsOf(concatenatedPages.stream().map(Installment::getId).toList());
+        assertThat(unpaged)
+                .extracting(Installment::getId)
+                .containsExactlyInAnyOrder(i1.getId(), i2.getId(), i3.getId(), i4.getId(), i5.getId());
+    }
+
     @Test
     void findAll_returnsPagedResults() {
         repository.save(installment(

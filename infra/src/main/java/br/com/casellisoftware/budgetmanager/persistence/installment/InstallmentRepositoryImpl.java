@@ -311,6 +311,20 @@ public class InstallmentRepositoryImpl implements InstallmentRepository {
         return new PageResult<>(installments, page, size, total, totalPages);
     }
 
+    @Override
+    public List<Installment> findFinishedByWalletContext(YearMonth effectiveMonth,
+                                                          String creditCardId,
+                                                          InstallmentSortOrder sortOrder,
+                                                          String ownerId) {
+        Criteria baseCriteria = buildFinishedCriteria(effectiveMonth, creditCardId, ownerId);
+        Sort sort = buildWalletContextSort(sortOrder);
+
+        Query query = new Query(baseCriteria).with(sort);
+        return mongoTemplate.find(query, InstallmentDocument.class).stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
     private Criteria buildFinishedCriteria(YearMonth effectiveMonth,
                                            String creditCardId,
                                            String ownerId) {
