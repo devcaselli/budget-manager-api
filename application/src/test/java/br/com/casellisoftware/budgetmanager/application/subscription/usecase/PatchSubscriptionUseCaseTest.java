@@ -231,6 +231,20 @@ class PatchSubscriptionUseCaseTest {
     }
 
     @Test
+    void execute_patchCreditCardId_blankString_isTreatedAsUnresolvableAndThrows() {
+        Subscription existing = subscription();
+        PatchSubscriptionInput input = new PatchSubscriptionInput(
+                "subscription-1", null, null, "");
+        when(subscriptionRepository.findById("subscription-1", "legacy")).thenReturn(Optional.of(existing));
+        doThrow(new CreditCardNotFoundException(""))
+                .when(findCreditCardByIdBoundary).findById("", "legacy");
+
+        assertThatThrownBy(() -> useCase.execute(input))
+                .isInstanceOf(CreditCardNotFoundException.class);
+        verify(subscriptionRepository, never()).save(any());
+    }
+
+    @Test
     void execute_noCreditCardIdProvided_doesNotValidateOwnership() {
         Subscription existing = subscription();
         PatchSubscriptionInput input = new PatchSubscriptionInput("subscription-1", "music", null);

@@ -22,11 +22,11 @@ import java.util.Objects;
 public class PatchTagUseCase implements PatchTagBoundary {
 
     private final TagRepository tagRepository;
-    private final TagHierarchyPolicy hierarchyPolicy;
+    private final TagPolicy tagPolicy;
 
     public PatchTagUseCase(TagRepository tagRepository) {
         this.tagRepository = Objects.requireNonNull(tagRepository, "tagRepository must not be null");
-        this.hierarchyPolicy = new TagHierarchyPolicy(tagRepository);
+        this.tagPolicy = new TagPolicy(tagRepository);
     }
 
     @Override
@@ -36,13 +36,18 @@ public class PatchTagUseCase implements PatchTagBoundary {
                 .orElseThrow(() -> new TagNotFoundException(id));
 
         if (patch.parentId() != null && !patch.parentId().equals(existing.getParentId())) {
-            hierarchyPolicy.requireRootParent(patch.parentId(), ownerId);
+            tagPolicy.requireRootParent(patch.parentId(), ownerId);
             if (tagRepository.existsChildOf(id, ownerId)) {
                 throw new TagHierarchyViolationException(
                         "tag already has subtags and cannot become a subtag itself: " + id);
             }
         }
-        hierarchyPolicy.requireUniqueSiblingName(patch.name(), patch.parentId(), ownerId, id);
+
+        boolean nameChanged = !Objects.equals(patch.name(), existing.getName());
+        boolean parentChanged = !Objects.equals(patch.parentId(), existing.getParentId());
+        if (nameChanged || parentChanged) {
+            tagPolicy.requireUniqueSiblingName(patch.name(), patch.parentId(), ownerId, id);
+        }
 
         Tag patched = existing.rename(patch.name()).withParentId(patch.parentId());
         Tag saved = tagRepository.save(patched);

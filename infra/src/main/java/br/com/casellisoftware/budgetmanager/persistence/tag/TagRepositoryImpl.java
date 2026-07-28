@@ -84,6 +84,15 @@ public class TagRepositoryImpl implements TagRepository {
         mongoOperations.updateMulti(query, update, TagDocument.class);
     }
 
+    /**
+     * <b>TOCTOU (check-then-write):</b> this is a plain check, not an atomic guard — two
+     * concurrent requests can both observe {@code false} here and both proceed to {@code save}. Not
+     * mitigated today because there is no unique index backing it (case-insensitive matching needs
+     * a collation, which was deliberately not added — see the commit that introduced this method).
+     * Safe in practice only because the product is single-owner / no concurrent writers per owner.
+     * If this becomes multi-user, add a unique index with a case-insensitive collation on
+     * {@code (ownerId, parentId, name)} and drop (or keep as a fast pre-check for) this method.
+     */
     @Override
     public boolean existsSiblingWithName(String name, String parentId, String ownerId, String excludeId) {
         Criteria criteria = where("ownerId").is(ownerId)

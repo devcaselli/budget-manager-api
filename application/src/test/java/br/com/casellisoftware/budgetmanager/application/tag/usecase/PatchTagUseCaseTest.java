@@ -130,15 +130,29 @@ class PatchTagUseCaseTest {
     }
 
     @Test
-    void execute_renameToOwnCurrentName_doesNotConflictWithItself() {
+    void execute_renameToOwnCurrentName_skipsUniquenessCheckEntirely() {
         Tag existing = Tag.rebuild("tag-1", "owner-1", "Groceries", null, false, null);
         when(tagRepository.findById("tag-1", "owner-1")).thenReturn(Optional.of(existing));
-        when(tagRepository.existsSiblingWithName("Groceries", null, "owner-1", "tag-1")).thenReturn(false);
         when(tagRepository.save(any(Tag.class))).thenAnswer(inv -> inv.getArgument(0));
 
         TagOutput output = useCase.execute("tag-1", new PatchTagInput("Groceries", null), "owner-1");
 
         assertThat(output.name()).isEqualTo("Groceries");
+        verify(tagRepository, never()).existsSiblingWithName(any(), any(), any(), any());
+    }
+
+    @Test
+    void execute_moveToParentWithSameNameSibling_throwsAndDoesNotSave() {
+        Tag existing = Tag.rebuild("tag-1", "owner-1", "Supermarket", "parent-old", false, null);
+        Tag newParent = Tag.rebuild("parent-new", "owner-1", "Food", null, false, null);
+        when(tagRepository.findById("tag-1", "owner-1")).thenReturn(Optional.of(existing));
+        when(tagRepository.findById("parent-new", "owner-1")).thenReturn(Optional.of(newParent));
+        when(tagRepository.existsChildOf("tag-1", "owner-1")).thenReturn(false);
+        when(tagRepository.existsSiblingWithName("Supermarket", "parent-new", "owner-1", "tag-1")).thenReturn(true);
+
+        assertThatThrownBy(() -> useCase.execute("tag-1", new PatchTagInput("Supermarket", "parent-new"), "owner-1"))
+                .isInstanceOf(TagNameConflictException.class);
+        verify(tagRepository, never()).save(any());
     }
 
     @Test

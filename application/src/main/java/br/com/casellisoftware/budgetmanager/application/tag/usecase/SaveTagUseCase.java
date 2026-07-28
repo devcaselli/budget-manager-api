@@ -12,20 +12,20 @@ import java.util.Objects;
 public class SaveTagUseCase implements SaveTagBoundary {
 
     private final TagRepository tagRepository;
-    private final TagHierarchyPolicy hierarchyPolicy;
+    private final TagPolicy tagPolicy;
 
     public SaveTagUseCase(TagRepository tagRepository) {
         this.tagRepository = Objects.requireNonNull(tagRepository, "tagRepository must not be null");
-        this.hierarchyPolicy = new TagHierarchyPolicy(tagRepository);
+        this.tagPolicy = new TagPolicy(tagRepository);
     }
 
     @Override
     public TagOutput execute(TagInput input) {
         Objects.requireNonNull(input, "input must not be null");
         if (input.parentId() != null) {
-            hierarchyPolicy.requireRootParent(input.parentId(), input.ownerId());
+            tagPolicy.requireRootParent(input.parentId(), input.ownerId());
         }
-        hierarchyPolicy.requireUniqueSiblingName(input.name(), input.parentId(), input.ownerId(), null);
+        tagPolicy.requireUniqueSiblingName(input.name(), input.parentId(), input.ownerId(), null);
         Tag saved = tagRepository.save(Tag.create(input.name(), input.parentId(), input.ownerId()));
         return TagOutputAssembler.from(saved);
     }

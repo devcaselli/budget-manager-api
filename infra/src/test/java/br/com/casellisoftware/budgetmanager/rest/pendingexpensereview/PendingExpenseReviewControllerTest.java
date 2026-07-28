@@ -25,6 +25,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -231,14 +233,31 @@ class PendingExpenseReviewControllerTest {
 
     @Test
     void confirm_moreThan100Ids_returns400() throws Exception {
-        String tooManyIds = java.util.stream.IntStream.range(0, 101)
+        String tooManyIds = IntStream.range(0, 101)
                 .mapToObj(i -> "\"id-" + i + "\"")
-                .collect(java.util.stream.Collectors.joining(",", "[", "]"));
+                .collect(Collectors.joining(",", "[", "]"));
 
         mockMvc.perform(post(BASE_PATH + "/confirm")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"ids\": " + tooManyIds + "}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON));
+    }
+
+    @Test
+    void confirm_exactly100Ids_isAccepted() throws Exception {
+        ConfirmPendingReviewsOutput output = new ConfirmPendingReviewsOutput(List.of(), List.of());
+        when(confirmPendingReviewsBoundary.execute(anyString(), any())).thenReturn(output);
+        when(mapper.confirmOutputToResponseDto(output))
+                .thenReturn(new ConfirmPendingReviewsResponseDto(List.of(), List.of()));
+
+        String exactly100Ids = IntStream.range(0, 100)
+                .mapToObj(i -> "\"id-" + i + "\"")
+                .collect(Collectors.joining(",", "[", "]"));
+
+        mockMvc.perform(post(BASE_PATH + "/confirm")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\": " + exactly100Ids + "}"))
+                .andExpect(status().isOk());
     }
 }

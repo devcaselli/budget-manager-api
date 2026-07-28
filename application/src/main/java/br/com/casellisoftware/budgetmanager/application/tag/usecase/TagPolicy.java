@@ -14,11 +14,11 @@ import java.util.Objects;
  * (case-insensitive) among its siblings (same {@code parentId}, or other root tags when
  * {@code parentId} is null).
  */
-class TagHierarchyPolicy {
+class TagPolicy {
 
     private final TagRepository tagRepository;
 
-    TagHierarchyPolicy(TagRepository tagRepository) {
+    TagPolicy(TagRepository tagRepository) {
         this.tagRepository = Objects.requireNonNull(tagRepository, "tagRepository must not be null");
     }
 
