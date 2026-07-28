@@ -1,5 +1,6 @@
 package br.com.casellisoftware.budgetmanager.configs;
 
+import br.com.casellisoftware.budgetmanager.application.creditcard.boundary.FindCreditCardByIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.subscription.boundary.DeleteSubscriptionBoundary;
 import br.com.casellisoftware.budgetmanager.application.subscription.boundary.FindActiveSubscriptionsByMonthBoundary;
 import br.com.casellisoftware.budgetmanager.application.subscription.boundary.FindAllSubscriptionsBoundary;
@@ -44,8 +45,9 @@ public class SubscriptionBeanConfiguration {
     @Bean
     public PatchSubscriptionBoundary patchSubscriptionBoundary(SubscriptionRepository subscriptionRepository,
                                                                Clock clock,
-                                                               TagRepository tagRepository) {
-        PatchSubscriptionUseCase useCase = new PatchSubscriptionUseCase(subscriptionRepository, clock, tagRepository);
+                                                               TagRepository tagRepository,
+                                                               FindCreditCardByIdBoundary findCreditCardByIdBoundary) {
+        PatchSubscriptionUseCase useCase = new PatchSubscriptionUseCase(subscriptionRepository, clock, tagRepository, findCreditCardByIdBoundary);
         return new TransactionalPatchSubscriptionBoundary(useCase);
     }
 

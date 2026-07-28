@@ -1,7 +1,9 @@
 package br.com.casellisoftware.budgetmanager.application.subscription.usecase;
 
+import br.com.casellisoftware.budgetmanager.application.creditcard.boundary.FindCreditCardByIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.subscription.boundary.PatchSubscriptionInput;
 import br.com.casellisoftware.budgetmanager.application.subscription.boundary.SubscriptionOutput;
+import br.com.casellisoftware.budgetmanager.domain.creditcard.CreditCardNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
@@ -30,6 +32,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -48,11 +51,14 @@ class PatchSubscriptionUseCaseTest {
     @Mock
     private TagRepository tagRepository;
 
+    @Mock
+    private FindCreditCardByIdBoundary findCreditCardByIdBoundary;
+
     private PatchSubscriptionUseCase useCase;
 
     @BeforeEach
     void setUp() {
-        useCase = new PatchSubscriptionUseCase(subscriptionRepository, FIXED_CLOCK, tagRepository);
+        useCase = new PatchSubscriptionUseCase(subscriptionRepository, FIXED_CLOCK, tagRepository, findCreditCardByIdBoundary);
     }
 
     @Test
@@ -195,6 +201,45 @@ class PatchSubscriptionUseCaseTest {
         verify(subscriptionRepository).save(captor.capture());
         assertThat(captor.getValue().getDescription()).isEqualTo("music");
         assertThat(captor.getValue().getVersions()).hasSize(1);
+    }
+
+    @Test
+    void execute_patchCreditCardId_validatesOwnership() {
+        Subscription existing = subscription();
+        PatchSubscriptionInput input = new PatchSubscriptionInput(
+                "subscription-1", null, null, "cc-new");
+        when(subscriptionRepository.findById("subscription-1", "legacy")).thenReturn(Optional.of(existing));
+        when(subscriptionRepository.save(any(Subscription.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        useCase.execute(input);
+
+        verify(findCreditCardByIdBoundary).findById("cc-new", "legacy");
+    }
+
+    @Test
+    void execute_patchCreditCardId_whenCardNotFound_throwsAndDoesNotSave() {
+        Subscription existing = subscription();
+        PatchSubscriptionInput input = new PatchSubscriptionInput(
+                "subscription-1", null, null, "cc-bad");
+        when(subscriptionRepository.findById("subscription-1", "legacy")).thenReturn(Optional.of(existing));
+        doThrow(new CreditCardNotFoundException("cc-bad"))
+                .when(findCreditCardByIdBoundary).findById("cc-bad", "legacy");
+
+        assertThatThrownBy(() -> useCase.execute(input))
+                .isInstanceOf(CreditCardNotFoundException.class);
+        verify(subscriptionRepository, never()).save(any());
+    }
+
+    @Test
+    void execute_noCreditCardIdProvided_doesNotValidateOwnership() {
+        Subscription existing = subscription();
+        PatchSubscriptionInput input = new PatchSubscriptionInput("subscription-1", "music", null);
+        when(subscriptionRepository.findById("subscription-1", "legacy")).thenReturn(Optional.of(existing));
+        when(subscriptionRepository.save(any(Subscription.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        useCase.execute(input);
+
+        verify(findCreditCardByIdBoundary, never()).findById(any(), any());
     }
 
     @Test
