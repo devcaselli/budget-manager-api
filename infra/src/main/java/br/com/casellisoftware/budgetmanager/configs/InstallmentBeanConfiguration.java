@@ -4,11 +4,13 @@ import br.com.casellisoftware.budgetmanager.application.bullet.boundary.FindAllB
 import br.com.casellisoftware.budgetmanager.application.bullet.boundary.PatchBulletBoundary;
 import br.com.casellisoftware.budgetmanager.application.creditcard.boundary.FindCreditCardByIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.DeleteInstallmentBoundary;
+import br.com.casellisoftware.budgetmanager.application.installment.boundary.ExportInstallmentsBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.FindInstallmentByIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.FindInstallmentsByWalletIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.PatchInstallmentBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.SaveStandaloneInstallmentBoundary;
 import br.com.casellisoftware.budgetmanager.application.installment.usecase.DeleteInstallmentUseCase;
+import br.com.casellisoftware.budgetmanager.application.installment.usecase.ExportInstallmentsUseCase;
 import br.com.casellisoftware.budgetmanager.application.installment.usecase.FindInstallmentByIdUseCase;
 import br.com.casellisoftware.budgetmanager.application.installment.usecase.FindInstallmentsByWalletIdUseCase;
 import br.com.casellisoftware.budgetmanager.application.installment.usecase.PatchInstallmentUseCase;
@@ -17,6 +19,7 @@ import br.com.casellisoftware.budgetmanager.application.payment.boundary.DeleteA
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.FindAllPaymentByExpenseIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.wallet.boundary.FindWalletDomainByIdBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalDeleteInstallmentBoundary;
+import br.com.casellisoftware.budgetmanager.domain.creditcard.CreditCardRepository;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
@@ -77,5 +80,12 @@ public class InstallmentBeanConfiguration {
                                                               FindCreditCardByIdBoundary findCreditCardByIdBoundary,
                                                               TagRepository tagRepository) {
         return new PatchInstallmentUseCase(repo, findCreditCardByIdBoundary, tagRepository);
+    }
+
+    @Bean
+    public ExportInstallmentsBoundary exportInstallmentsBoundary(InstallmentRepository repo,
+                                                                  FindWalletDomainByIdBoundary findWalletDomainByIdBoundary,
+                                                                  CreditCardRepository creditCardRepository) {
+        return new ExportInstallmentsUseCase(repo, findWalletDomainByIdBoundary, creditCardRepository);
     }
 }
