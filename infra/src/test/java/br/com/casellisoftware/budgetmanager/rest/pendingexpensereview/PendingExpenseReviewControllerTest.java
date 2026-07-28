@@ -228,4 +228,17 @@ class PendingExpenseReviewControllerTest {
                         .content("{}"))
                 .andExpect(status().isBadRequest());
     }
+
+    @Test
+    void confirm_moreThan100Ids_returns400() throws Exception {
+        String tooManyIds = java.util.stream.IntStream.range(0, 101)
+                .mapToObj(i -> "\"id-" + i + "\"")
+                .collect(java.util.stream.Collectors.joining(",", "[", "]"));
+
+        mockMvc.perform(post(BASE_PATH + "/confirm")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\": " + tooManyIds + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON));
+    }
 }
