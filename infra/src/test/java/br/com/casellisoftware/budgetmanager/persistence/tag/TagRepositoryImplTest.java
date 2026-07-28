@@ -85,4 +85,58 @@ class TagRepositoryImplTest extends AbstractMongoIntegrationTest {
                 .extracting(Tag::getParentId)
                 .isEqualTo(parent.getId());
     }
+
+    @Test
+    void existsSiblingWithName_sameNameSameParent_returnsTrue() {
+        Tag parent = repository.save(Tag.create("Root", null, "owner-1"));
+        repository.save(Tag.create("Supermarket", parent.getId(), "owner-1"));
+
+        assertThat(repository.existsSiblingWithName("Supermarket", parent.getId(), "owner-1", null)).isTrue();
+    }
+
+    @Test
+    void existsSiblingWithName_isCaseInsensitive() {
+        Tag parent = repository.save(Tag.create("Root", null, "owner-1"));
+        repository.save(Tag.create("Supermarket", parent.getId(), "owner-1"));
+
+        assertThat(repository.existsSiblingWithName("SUPERMARKET", parent.getId(), "owner-1", null)).isTrue();
+    }
+
+    @Test
+    void existsSiblingWithName_rootTags_matchesOnNullParent() {
+        repository.save(Tag.create("Groceries", null, "owner-1"));
+
+        assertThat(repository.existsSiblingWithName("Groceries", null, "owner-1", null)).isTrue();
+    }
+
+    @Test
+    void existsSiblingWithName_differentParent_returnsFalse() {
+        Tag parentA = repository.save(Tag.create("Root A", null, "owner-1"));
+        Tag parentB = repository.save(Tag.create("Root B", null, "owner-1"));
+        repository.save(Tag.create("Supermarket", parentA.getId(), "owner-1"));
+
+        assertThat(repository.existsSiblingWithName("Supermarket", parentB.getId(), "owner-1", null)).isFalse();
+    }
+
+    @Test
+    void existsSiblingWithName_differentOwner_returnsFalse() {
+        repository.save(Tag.create("Groceries", null, "owner-1"));
+
+        assertThat(repository.existsSiblingWithName("Groceries", null, "owner-2", null)).isFalse();
+    }
+
+    @Test
+    void existsSiblingWithName_excludesGivenId() {
+        Tag existing = repository.save(Tag.create("Groceries", null, "owner-1"));
+
+        assertThat(repository.existsSiblingWithName("Groceries", null, "owner-1", existing.getId())).isFalse();
+    }
+
+    @Test
+    void existsSiblingWithName_ignoresDeletedTags() {
+        Tag deleted = repository.save(Tag.create("Groceries", null, "owner-1"));
+        repository.save(deleted.markDeleted(LocalDateTime.now()));
+
+        assertThat(repository.existsSiblingWithName("Groceries", null, "owner-1", null)).isFalse();
+    }
 }

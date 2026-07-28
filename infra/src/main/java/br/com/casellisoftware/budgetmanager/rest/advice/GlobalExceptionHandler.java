@@ -34,6 +34,7 @@ import br.com.casellisoftware.budgetmanager.domain.subscription.exception.Subscr
 import br.com.casellisoftware.budgetmanager.domain.subscription.exception.SubscriptionNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.subscriptioncharge.exception.SubscriptionChargeNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagHierarchyViolationException;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagNameConflictException;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.wallet.exception.IllegalWalletStateTransitionException;
 import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletAllocationExceededException;
@@ -403,6 +404,17 @@ public class GlobalExceptionHandler {
         problem.setTitle("Tag hierarchy violation");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
         return problemResponse(HttpStatus.UNPROCESSABLE_ENTITY, problem);
+    }
+
+    @ExceptionHandler(TagNameConflictException.class)
+    public ResponseEntity<ProblemDetail> handleTagNameConflict(TagNameConflictException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.CONFLICT,
+                ex.getMessage()
+        );
+        problem.setTitle("Tag name conflict");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        return problemResponse(HttpStatus.CONFLICT, problem);
     }
 
     @ExceptionHandler(BulletNotInWalletException.class)

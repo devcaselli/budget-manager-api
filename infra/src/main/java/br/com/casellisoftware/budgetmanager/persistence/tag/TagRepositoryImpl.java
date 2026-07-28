@@ -5,6 +5,7 @@ import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
 import br.com.casellisoftware.budgetmanager.persistence.tag.mappers.TagPersistenceMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.mongodb.core.MongoOperations;
+import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Repository;
@@ -14,6 +15,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static org.springframework.data.mongodb.core.query.Criteria.where;
@@ -80,5 +82,17 @@ public class TagRepositoryImpl implements TagRepository {
                 .and("deleted").is(false));
         Update update = Update.update("deleted", true).set("deletedAt", deletedAt);
         mongoOperations.updateMulti(query, update, TagDocument.class);
+    }
+
+    @Override
+    public boolean existsSiblingWithName(String name, String parentId, String ownerId, String excludeId) {
+        Criteria criteria = where("ownerId").is(ownerId)
+                .and("parentId").is(parentId)
+                .and("deleted").is(false)
+                .and("name").regex(Pattern.compile("^" + Pattern.quote(name) + "$", Pattern.CASE_INSENSITIVE));
+        if (excludeId != null) {
+            criteria = criteria.and("id").ne(excludeId);
+        }
+        return mongoOperations.exists(Query.query(criteria), TagDocument.class);
     }
 }

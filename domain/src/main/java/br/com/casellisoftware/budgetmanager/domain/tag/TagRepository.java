@@ -53,4 +53,14 @@ public interface TagRepository {
         return findAllByOwner(ownerId).stream()
                 .anyMatch(tag -> id.equals(tag.getParentId()));
     }
+
+    /**
+     * Whether a non-deleted tag other than {@code excludeId} already has {@code name}
+     * (case-insensitive) under {@code parentId} (or at root level, when {@code parentId} is
+     * null) for {@code ownerId}. Used to enforce sibling-name uniqueness on create/patch.
+     *
+     * @param excludeId the id to exclude from the check (the tag being patched); pass
+     *                   {@code null} on create, since there is no existing id yet
+     */
+    boolean existsSiblingWithName(String name, String parentId, String ownerId, String excludeId);
 }

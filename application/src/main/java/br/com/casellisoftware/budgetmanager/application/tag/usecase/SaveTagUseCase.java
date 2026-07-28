@@ -25,6 +25,7 @@ public class SaveTagUseCase implements SaveTagBoundary {
         if (input.parentId() != null) {
             hierarchyPolicy.requireRootParent(input.parentId(), input.ownerId());
         }
+        hierarchyPolicy.requireUniqueSiblingName(input.name(), input.parentId(), input.ownerId(), null);
         Tag saved = tagRepository.save(Tag.create(input.name(), input.parentId(), input.ownerId()));
         return TagOutputAssembler.from(saved);
     }

@@ -4,6 +4,7 @@ import br.com.casellisoftware.budgetmanager.application.tag.boundary.TagInput;
 import br.com.casellisoftware.budgetmanager.application.tag.boundary.TagOutput;
 import br.com.casellisoftware.budgetmanager.domain.tag.Tag;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagHierarchyViolationException;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagNameConflictException;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,6 +76,25 @@ class SaveTagUseCaseTest {
         assertThatThrownBy(() -> useCase.execute(new TagInput("Supermarket", "parent-1", "owner-1")))
                 .isInstanceOf(TagHierarchyViolationException.class);
         verify(tagRepository, never()).save(any());
+    }
+
+    @Test
+    void execute_siblingNameConflict_throwsAndDoesNotSave() {
+        when(tagRepository.existsSiblingWithName("Groceries", null, "owner-1", null)).thenReturn(true);
+
+        assertThatThrownBy(() -> useCase.execute(new TagInput("Groceries", null, "owner-1")))
+                .isInstanceOf(TagNameConflictException.class);
+        verify(tagRepository, never()).save(any());
+    }
+
+    @Test
+    void execute_noSiblingConflict_persists() {
+        when(tagRepository.existsSiblingWithName("Groceries", null, "owner-1", null)).thenReturn(false);
+        when(tagRepository.save(any(Tag.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        TagOutput output = useCase.execute(new TagInput("Groceries", null, "owner-1"));
+
+        assertThat(output.name()).isEqualTo("Groceries");
     }
 
     @Test

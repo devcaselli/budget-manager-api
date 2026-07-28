@@ -4,6 +4,7 @@ import br.com.casellisoftware.budgetmanager.application.tag.boundary.PatchTagInp
 import br.com.casellisoftware.budgetmanager.application.tag.boundary.TagOutput;
 import br.com.casellisoftware.budgetmanager.domain.tag.Tag;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagHierarchyViolationException;
+import br.com.casellisoftware.budgetmanager.domain.tag.TagNameConflictException;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -115,6 +116,29 @@ class PatchTagUseCaseTest {
 
         assertThat(output.name()).isEqualTo("Supermarket Renamed");
         verify(tagRepository, never()).findAllByOwner(any());
+    }
+
+    @Test
+    void execute_renameCollidesWithSibling_throwsAndDoesNotSave() {
+        Tag existing = Tag.rebuild("tag-1", "owner-1", "Groceries", null, false, null);
+        when(tagRepository.findById("tag-1", "owner-1")).thenReturn(Optional.of(existing));
+        when(tagRepository.existsSiblingWithName("Food", null, "owner-1", "tag-1")).thenReturn(true);
+
+        assertThatThrownBy(() -> useCase.execute("tag-1", new PatchTagInput("Food", null), "owner-1"))
+                .isInstanceOf(TagNameConflictException.class);
+        verify(tagRepository, never()).save(any());
+    }
+
+    @Test
+    void execute_renameToOwnCurrentName_doesNotConflictWithItself() {
+        Tag existing = Tag.rebuild("tag-1", "owner-1", "Groceries", null, false, null);
+        when(tagRepository.findById("tag-1", "owner-1")).thenReturn(Optional.of(existing));
+        when(tagRepository.existsSiblingWithName("Groceries", null, "owner-1", "tag-1")).thenReturn(false);
+        when(tagRepository.save(any(Tag.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        TagOutput output = useCase.execute("tag-1", new PatchTagInput("Groceries", null), "owner-1");
+
+        assertThat(output.name()).isEqualTo("Groceries");
     }
 
     @Test

@@ -42,6 +42,7 @@ public class PatchTagUseCase implements PatchTagBoundary {
                         "tag already has subtags and cannot become a subtag itself: " + id);
             }
         }
+        hierarchyPolicy.requireUniqueSiblingName(patch.name(), patch.parentId(), ownerId, id);
 
         Tag patched = existing.rename(patch.name()).withParentId(patch.parentId());
         Tag saved = tagRepository.save(patched);
