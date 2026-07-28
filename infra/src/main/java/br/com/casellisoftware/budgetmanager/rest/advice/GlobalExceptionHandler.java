@@ -414,6 +414,8 @@ public class GlobalExceptionHandler {
         );
         problem.setTitle("Tag name conflict");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
+        problem.setProperty("name", ex.getConflictingName());
+        problem.setProperty("parentId", ex.getParentId());
         return problemResponse(HttpStatus.CONFLICT, problem);
     }
 

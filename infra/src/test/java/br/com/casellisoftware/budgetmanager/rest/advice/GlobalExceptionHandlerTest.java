@@ -145,6 +145,20 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void tagNameConflict_returns409_withStructuredNameAndParentId() throws Exception {
+        mockMvc.perform(post("/dummy/tag-name-conflict"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Tag name conflict"))
+                .andExpect(jsonPath("$.detail",
+                        containsString("a tag named 'Groceries' already exists under parent parent-1")))
+                .andExpect(jsonPath("$.name").value("Groceries"))
+                .andExpect(jsonPath("$.parentId").value("parent-1"))
+                .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)));
+    }
+
+    @Test
     void creditCardInUse_returns409_withReferenceCounts() throws Exception {
         mockMvc.perform(post("/dummy/credit-card-in-use"))
                 .andExpect(status().isConflict())
@@ -312,6 +326,11 @@ class GlobalExceptionHandlerTest {
         @PostMapping("/installment-not-found")
         public String installmentNotFound() {
             throw new InstallmentNotFoundException("inst-missing");
+        }
+
+        @PostMapping("/tag-name-conflict")
+        public String tagNameConflict() {
+            throw new br.com.casellisoftware.budgetmanager.domain.tag.TagNameConflictException("Groceries", "parent-1");
         }
 
         @PostMapping("/credit-card-in-use")
