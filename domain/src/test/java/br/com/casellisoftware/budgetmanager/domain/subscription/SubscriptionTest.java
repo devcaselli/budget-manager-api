@@ -8,10 +8,12 @@ import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionStat
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.YearMonth;
 import java.util.Arrays;
 import java.util.Currency;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -510,6 +512,134 @@ class SubscriptionTest {
         assertThat(first).isNotEqualTo(other);
         assertThat(first).isNotEqualTo("subscription-1");
         assertThat(first.hashCode()).isEqualTo(second.hashCode());
+    }
+
+    @Test
+    void create_stampsCreatedAtAndLeavesUpdatedAtNull() {
+        Instant before = Instant.now();
+        Subscription subscription = subscription();
+        Instant after = Instant.now();
+
+        assertThat(subscription.getCreatedAt()).isNotNull();
+        assertThat(subscription.getCreatedAt()).isBetween(before, after);
+        assertThat(subscription.getUpdatedAt()).isNull();
+        assertThat(subscription.getDetails()).isNull();
+    }
+
+    @Test
+    void touch_setsUpdatedAtAndPreservesCreatedAt() {
+        Subscription subscription = subscription();
+        Instant createdAt = subscription.getCreatedAt();
+        Instant touchedAt = Instant.parse("2026-06-01T12:00:00Z");
+
+        Subscription touched = subscription.touch(touchedAt);
+
+        assertThat(touched.getUpdatedAt()).isEqualTo(touchedAt);
+        assertThat(touched.getCreatedAt()).isEqualTo(createdAt);
+    }
+
+    @Test
+    void touch_rejectsNullTimestamp() {
+        Subscription subscription = subscription();
+
+        assertThatThrownBy(() -> subscription.touch(null))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void withDetails_replacesDetails() {
+        Subscription subscription = subscription();
+
+        Subscription withDetails = subscription.withDetails("some details");
+
+        assertThat(withDetails.getDetails()).isEqualTo("some details");
+    }
+
+    @Test
+    void withDetails_sameValue_shortCircuits() {
+        Subscription subscription = subscription().withDetails("some details");
+
+        Subscription result = subscription.withDetails("some details");
+
+        assertThat(result).isSameAs(subscription);
+    }
+
+    @Test
+    void withDetails_rejectsDetailsExceedingMaxLength() {
+        Subscription subscription = subscription();
+        String tooLong = "x".repeat(Subscription.MAX_DETAILS_LENGTH + 1);
+
+        assertThatThrownBy(() -> subscription.withDetails(tooLong))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(String.valueOf(Subscription.MAX_DETAILS_LENGTH));
+    }
+
+    @Test
+    void withDetails_acceptsDetailsAtMaxLength() {
+        Subscription subscription = subscription();
+        String atLimit = "x".repeat(Subscription.MAX_DETAILS_LENGTH);
+
+        Subscription result = subscription.withDetails(atLimit);
+
+        assertThat(result.getDetails()).isEqualTo(atLimit);
+    }
+
+    @Test
+    void rebuild_reconstructsAllFieldsIncludingAuditFields() {
+        Instant createdAt = Instant.parse("2026-01-01T00:00:00Z");
+        Instant updatedAt = Instant.parse("2026-02-01T00:00:00Z");
+
+        Subscription rebuilt = Subscription.rebuild(
+                "subscription-1",
+                "streaming",
+                BRL,
+                YearMonth.of(2026, 5),
+                null,
+                SubscriptionState.PRODUCTION,
+                List.of(new SubscriptionVersion(YearMonth.of(2026, 5), Money.of("50.00"))),
+                FlagEnum.NONE,
+                "owner-1",
+                CC_ID,
+                Set.of("tag-1"),
+                "some details",
+                createdAt,
+                updatedAt
+        );
+
+        assertThat(rebuilt.getId()).isEqualTo("subscription-1");
+        assertThat(rebuilt.getDetails()).isEqualTo("some details");
+        assertThat(rebuilt.getCreatedAt()).isEqualTo(createdAt);
+        assertThat(rebuilt.getUpdatedAt()).isEqualTo(updatedAt);
+        assertThat(rebuilt.getTagIds()).containsExactly("tag-1");
+    }
+
+    @Test
+    void rename_withCreditCardId_withTagIds_addVersion_endAt_preserveDetailsAndAuditFields() {
+        Instant createdAt = Instant.parse("2026-01-01T00:00:00Z");
+        Subscription subscription = Subscription.rebuild(
+                "subscription-1",
+                "streaming",
+                BRL,
+                YearMonth.of(2026, 5),
+                null,
+                SubscriptionState.PRODUCTION,
+                List.of(new SubscriptionVersion(YearMonth.of(2026, 5), Money.of("50.00"))),
+                FlagEnum.NONE,
+                "owner-1",
+                CC_ID,
+                Set.of("tag-1"),
+                "some details",
+                createdAt,
+                null
+        );
+
+        assertThat(subscription.rename("music").getDetails()).isEqualTo("some details");
+        assertThat(subscription.rename("music").getCreatedAt()).isEqualTo(createdAt);
+        assertThat(subscription.withCreditCardId("cc-2").getDetails()).isEqualTo("some details");
+        assertThat(subscription.withTagIds(Set.of("tag-2")).getDetails()).isEqualTo("some details");
+        assertThat(subscription.addVersion(YearMonth.of(2026, 7), Money.of("60.00")).getDetails())
+                .isEqualTo("some details");
+        assertThat(subscription.endAt(YearMonth.of(2026, 9)).getDetails()).isEqualTo("some details");
     }
 
     private static Subscription subscription() {
