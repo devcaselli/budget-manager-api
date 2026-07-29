@@ -63,11 +63,8 @@ class SubscriptionPersistenceMapperTest {
 
         Subscription roundTripped = mapper.toDomain(mapper.toDocument(original));
 
-        // details/createdAt/updatedAt (omega-viewer A3) are not yet carried by SubscriptionDocument —
-        // that mapping is deferred to task A5, so they are expected to be lost on round-trip for now.
         assertThat(roundTripped)
                 .usingRecursiveComparison()
-                .ignoringFields("details", "createdAt", "updatedAt")
                 .isEqualTo(original);
     }
 

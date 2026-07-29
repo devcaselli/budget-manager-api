@@ -28,6 +28,8 @@ public interface InstallmentPersistenceMapper {
     @Mapping(target = "installmentAmount", source = "installment.installmentValue.amount")
     @Mapping(target = "currency", expression = "java(installment.getOriginalValue().currency().getCurrencyCode())")
     @Mapping(target = "deleted", source = "installment.deleted")
+    @Mapping(target = "createdAt", source = "installment.createdAt")
+    @Mapping(target = "updatedAt", source = "installment.updatedAt")
     InstallmentDocument toDocumentInternal(Installment installment);
 
     default InstallmentDocument toDocument(Installment installment, Long version) {
@@ -42,6 +44,8 @@ public interface InstallmentPersistenceMapper {
     @Mapping(target = "installmentAmount", source = "installment.installmentValue.amount")
     @Mapping(target = "currency", expression = "java(installment.getOriginalValue().currency().getCurrencyCode())")
     @Mapping(target = "deleted", source = "installment.deleted")
+    @Mapping(target = "createdAt", source = "installment.createdAt")
+    @Mapping(target = "updatedAt", source = "installment.updatedAt")
     InstallmentDocument toDocumentInternal(Installment installment, Long version);
 
     default Installment toDomain(InstallmentDocument document) {
@@ -75,7 +79,9 @@ public interface InstallmentPersistenceMapper {
                 document.getDeletedAt(),
                 document.getFlag() == null ? FlagEnum.NONE : document.getFlag(),
                 document.getOwnerId() == null ? Installment.LEGACY_OWNER_ID : document.getOwnerId(),
-                document.getTagIds() == null ? Set.of() : document.getTagIds()
+                document.getTagIds() == null ? Set.of() : document.getTagIds(),
+                document.getCreatedAt(),
+                document.getUpdatedAt()
         );
     }
 

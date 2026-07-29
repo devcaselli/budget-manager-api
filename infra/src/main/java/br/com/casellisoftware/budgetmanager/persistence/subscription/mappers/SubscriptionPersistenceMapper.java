@@ -43,7 +43,10 @@ public interface SubscriptionPersistenceMapper {
                 subscription.getEndMonth(),
                 versions,
                 subscription.getCreditCardId(),
-                subscription.getTagIds()
+                subscription.getTagIds(),
+                subscription.getDetails(),
+                subscription.getCreatedAt(),
+                subscription.getUpdatedAt()
         );
     }
 
@@ -69,7 +72,10 @@ public interface SubscriptionPersistenceMapper {
                 document.getFlag() == null ? FlagEnum.NONE : document.getFlag(),
                 document.getOwnerId() == null ? Subscription.LEGACY_OWNER_ID : document.getOwnerId(),
                 document.getCreditCardId(),
-                document.getTagIds() == null ? Set.of() : document.getTagIds()
+                document.getTagIds() == null ? Set.of() : document.getTagIds(),
+                document.getDetails(),
+                document.getCreatedAt(),
+                document.getUpdatedAt()
         );
     }
 

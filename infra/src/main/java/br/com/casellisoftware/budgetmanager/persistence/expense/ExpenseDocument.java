@@ -14,6 +14,7 @@ import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
@@ -71,6 +72,10 @@ public class ExpenseDocument {
 
     private Set<String> tagIds;
 
+    private String details;
+    private Instant createdAt;
+    private Instant updatedAt;
+
     public ExpenseDocument(String id,
                            Long version,
                            String name,
@@ -82,7 +87,7 @@ public class ExpenseDocument {
                            String creditCardId,
                            List<String> paymentIds,
                            FlagEnum flag) {
-        this(id, br.com.casellisoftware.budgetmanager.domain.expense.Expense.LEGACY_OWNER_ID, version, name, cost, remaining, currency, purchaseDate, walletId, creditCardId, null, paymentIds, flag, false, null, null);
+        this(id, br.com.casellisoftware.budgetmanager.domain.expense.Expense.LEGACY_OWNER_ID, version, name, cost, remaining, currency, purchaseDate, walletId, creditCardId, null, paymentIds, flag, false, null, null, null, null, null);
     }
 
     public ExpenseDocument(String id,
@@ -98,6 +103,6 @@ public class ExpenseDocument {
                            List<String> paymentIds,
                            FlagEnum flag,
                            boolean hidden) {
-        this(id, br.com.casellisoftware.budgetmanager.domain.expense.Expense.LEGACY_OWNER_ID, version, name, cost, remaining, currency, purchaseDate, walletId, creditCardId, installmentId, paymentIds, flag, hidden, null, null);
+        this(id, br.com.casellisoftware.budgetmanager.domain.expense.Expense.LEGACY_OWNER_ID, version, name, cost, remaining, currency, purchaseDate, walletId, creditCardId, installmentId, paymentIds, flag, hidden, null, null, null, null, null);
     }
 }
