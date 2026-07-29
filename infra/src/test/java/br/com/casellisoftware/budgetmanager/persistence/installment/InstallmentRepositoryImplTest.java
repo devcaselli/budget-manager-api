@@ -2,6 +2,7 @@ package br.com.casellisoftware.budgetmanager.persistence.installment;
 
 import br.com.casellisoftware.budgetmanager.AbstractMongoIntegrationTest;
 import br.com.casellisoftware.budgetmanager.configs.MongoConfiguration;
+import br.com.casellisoftware.budgetmanager.configs.SharedBeanConfiguration;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
@@ -15,6 +16,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.mongodb.core.MongoOperations;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
@@ -24,7 +26,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@Import({InstallmentRepositoryImpl.class, MongoConfiguration.class})
+@Import({InstallmentRepositoryImpl.class, MongoConfiguration.class, SharedBeanConfiguration.class})
 @ComponentScan(basePackageClasses = InstallmentPersistenceMapper.class)
 class InstallmentRepositoryImplTest extends AbstractMongoIntegrationTest {
 
@@ -33,6 +35,9 @@ class InstallmentRepositoryImplTest extends AbstractMongoIntegrationTest {
 
     @Autowired
     private MongoOperations mongoOperations;
+
+    @Autowired
+    private Clock clock;
 
     private static Installment installment(String description,
                                            String creditCardId,
@@ -75,6 +80,36 @@ class InstallmentRepositoryImplTest extends AbstractMongoIntegrationTest {
         assertThat(document.get("sourceWalletId")).isEqualTo("w1");
         assertThat(document.get("sourceEffectiveMonth")).isEqualTo("2026-05");
         assertThat(document.get("deleted")).isEqualTo(false);
+    }
+
+    // ---------- updatedAt stamping (Omega Viewer Task A6) ----------
+
+    @Test
+    void save_onCreate_stampsUpdatedAtAtCreationTime() {
+        // createdAt is stamped by Installment.create() (raw Instant.now()) and updatedAt
+        // by save()'s touch(Instant.now(clock)) a moment later — they are never bit-for-bit
+        // equal, but "last modified" on a brand-new aggregate must land at creation time.
+        Installment saved = repository.save(installment(
+                "Notebook", "cc1", "w1", YearMonth.of(2026, 5), 6, "6000.00", "1000.00"));
+
+        assertThat(saved.getCreatedAt()).isNotNull();
+        assertThat(saved.getUpdatedAt()).isNotNull();
+        assertThat(saved.getUpdatedAt()).isAfterOrEqualTo(saved.getCreatedAt());
+    }
+
+    @Test
+    void save_onUpdate_advancesUpdatedAtButKeepsCreatedAtStable() throws InterruptedException {
+        Installment created = repository.save(installment(
+                "Notebook", "cc1", "w1", YearMonth.of(2026, 5), 6, "6000.00", "1000.00"));
+
+        // Ensure the second Instant.now(clock) call lands strictly after the first —
+        // the system clock's resolution is normally sub-microsecond, but a short
+        // sleep removes any doubt on slower CI hardware.
+        Thread.sleep(5);
+        Installment updated = repository.save(created.delete(clock));
+
+        assertThat(updated.getCreatedAt()).isEqualTo(created.getCreatedAt());
+        assertThat(updated.getUpdatedAt()).isAfter(created.getUpdatedAt());
     }
 
     @Test

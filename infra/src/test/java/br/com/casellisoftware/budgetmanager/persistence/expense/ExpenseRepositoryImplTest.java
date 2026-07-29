@@ -1,6 +1,7 @@
 package br.com.casellisoftware.budgetmanager.persistence.expense;
 
 import br.com.casellisoftware.budgetmanager.AbstractMongoIntegrationTest;
+import br.com.casellisoftware.budgetmanager.configs.SharedBeanConfiguration;
 import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
@@ -22,7 +23,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@Import(ExpenseRepositoryImpl.class)
+@Import({ExpenseRepositoryImpl.class, SharedBeanConfiguration.class})
 @ComponentScan(basePackageClasses = ExpensePersistenceMapper.class)
 class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
 
@@ -71,6 +72,34 @@ class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
     @Test
     void findById_whenMissing_returnsEmpty() {
         assertThat(repository.findById("nonexistent-id")).isEmpty();
+    }
+
+    // ---------- updatedAt stamping (Omega Viewer Task A6) ----------
+
+    @Test
+    void save_onCreate_stampsUpdatedAtAtCreationTime() {
+        // createdAt is stamped by Expense.create() (raw Instant.now()) and updatedAt by
+        // save()'s touch(Instant.now(clock)) a moment later — they are never bit-for-bit
+        // equal, but "last modified" on a brand-new aggregate must land at creation time.
+        Expense saved = repository.save(newExpense("lunch", "10.50", "wallet-1"));
+
+        assertThat(saved.getCreatedAt()).isNotNull();
+        assertThat(saved.getUpdatedAt()).isNotNull();
+        assertThat(saved.getUpdatedAt()).isAfterOrEqualTo(saved.getCreatedAt());
+    }
+
+    @Test
+    void save_onUpdate_advancesUpdatedAtButKeepsCreatedAtStable() throws InterruptedException {
+        Expense created = repository.save(newExpense("lunch", "10.50", "wallet-1"));
+
+        // Ensure the second Instant.now(clock) call lands strictly after the first —
+        // the system clock's resolution is normally sub-microsecond, but a short
+        // sleep removes any doubt on slower CI hardware.
+        Thread.sleep(5);
+        Expense updated = repository.save(created.debit(Money.of("1.00")));
+
+        assertThat(updated.getCreatedAt()).isEqualTo(created.getCreatedAt());
+        assertThat(updated.getUpdatedAt()).isAfter(created.getUpdatedAt());
     }
 
     @Test

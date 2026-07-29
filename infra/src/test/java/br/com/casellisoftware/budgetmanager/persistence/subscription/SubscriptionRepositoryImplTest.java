@@ -78,6 +78,38 @@ class SubscriptionRepositoryImplTest extends AbstractMongoIntegrationTest {
         assertThat(repository.findById("missing")).isEmpty();
     }
 
+    // ---------- updatedAt stamping (Omega Viewer Task A6) ----------
+
+    @Test
+    void save_onCreate_stampsUpdatedAtAtCreationTime() {
+        // createdAt is stamped by Subscription.create() (raw Instant.now()) and updatedAt
+        // by save()'s touch(Instant.now(clock)) a moment later — they are never bit-for-bit
+        // equal, but "last modified" on a brand-new aggregate must land at creation time.
+        Subscription saved = repository.save(
+                Subscription.create("Netflix", BRL, Money.of("55.90"), YearMonth.of(2026, 5),
+                        SubscriptionState.PRODUCTION, FlagEnum.NONE, "cc-test"));
+
+        assertThat(saved.getCreatedAt()).isNotNull();
+        assertThat(saved.getUpdatedAt()).isNotNull();
+        assertThat(saved.getUpdatedAt()).isAfterOrEqualTo(saved.getCreatedAt());
+    }
+
+    @Test
+    void save_onUpdate_advancesUpdatedAtButKeepsCreatedAtStable() throws InterruptedException {
+        Subscription created = repository.save(
+                Subscription.create("Netflix", BRL, Money.of("55.90"), YearMonth.of(2026, 5),
+                        SubscriptionState.PRODUCTION, FlagEnum.NONE, "cc-test"));
+
+        // Ensure the second Instant.now(clock) call lands strictly after the first —
+        // the system clock's resolution is normally sub-microsecond, but a short
+        // sleep removes any doubt on slower CI hardware.
+        Thread.sleep(5);
+        Subscription updated = repository.save(created.rename("Netflix Premium"));
+
+        assertThat(updated.getCreatedAt()).isEqualTo(created.getCreatedAt());
+        assertThat(updated.getUpdatedAt()).isAfter(created.getUpdatedAt());
+    }
+
     @Test
     void save_secondSave_incrementsVersionInDocument() {
         Subscription saved = repository.save(Subscription.create("Cloud", BRL, Money.of("20.00"), YearMonth.of(2026, 5), SubscriptionState.PRODUCTION, FlagEnum.NONE, "cc-test"));

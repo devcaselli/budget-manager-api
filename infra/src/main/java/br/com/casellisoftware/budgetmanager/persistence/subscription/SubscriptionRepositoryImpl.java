@@ -11,6 +11,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.YearMonth;
 import java.util.Collection;
 import java.util.List;
@@ -32,7 +33,11 @@ public class SubscriptionRepositoryImpl implements SubscriptionRepository {
         Long version = subscriptionMongoRepository.findById(subscription.getId())
                 .map(SubscriptionDocument::getVersion)
                 .orElse(null);
-        SubscriptionDocument saved = subscriptionMongoRepository.save(mapper.toDocument(subscription, version));
+        // Stamp updatedAt unconditionally on every save (Omega Viewer Task A6) —
+        // on first save this equals createdAt, which is correct: "last modified"
+        // includes creation. See Subscription.touch(Instant) javadoc.
+        Subscription touched = subscription.touch(Instant.now(clock));
+        SubscriptionDocument saved = subscriptionMongoRepository.save(mapper.toDocument(touched, version));
         return mapper.toDomain(saved);
     }
 

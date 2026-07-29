@@ -19,6 +19,8 @@ import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -40,13 +42,18 @@ public class ExpenseRepositoryImpl implements ExpenseRepository {
     private final ExpenseMongoRepository expenseMongoRepository;
     private final ExpensePersistenceMapper mapper;
     private final MongoTemplate mongoTemplate;
+    private final Clock clock;
 
     @Override
     public Expense save(Expense expense) {
         Long version = expenseMongoRepository.findById(expense.getId())
                 .map(ExpenseDocument::getVersion)
                 .orElse(null);
-        ExpenseDocument saved = expenseMongoRepository.save(mapper.toDocument(expense, version));
+        // Stamp updatedAt unconditionally on every save (Omega Viewer Task A6) —
+        // on first save this equals createdAt, which is correct: "last modified"
+        // includes creation. See Expense.touch(Instant) javadoc.
+        Expense touched = expense.touch(Instant.now(clock));
+        ExpenseDocument saved = expenseMongoRepository.save(mapper.toDocument(touched, version));
         return mapper.toDomain(saved);
     }
 

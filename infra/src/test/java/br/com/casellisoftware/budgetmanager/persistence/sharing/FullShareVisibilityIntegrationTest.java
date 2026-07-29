@@ -1,6 +1,7 @@
 package br.com.casellisoftware.budgetmanager.persistence.sharing;
 
 import br.com.casellisoftware.budgetmanager.AbstractMongoIntegrationTest;
+import br.com.casellisoftware.budgetmanager.configs.SharedBeanConfiguration;
 import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
@@ -41,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * test proves the full chain end-to-end against a real database, which is
  * what the task's acceptance criteria calls for.</p>
  */
-@Import({ExpenseRepositoryImpl.class, ShareRepositoryImpl.class})
+@Import({ExpenseRepositoryImpl.class, ShareRepositoryImpl.class, SharedBeanConfiguration.class})
 @ComponentScan(basePackageClasses = {ExpensePersistenceMapper.class, SharePersistenceMapper.class})
 class FullShareVisibilityIntegrationTest extends AbstractMongoIntegrationTest {
 
