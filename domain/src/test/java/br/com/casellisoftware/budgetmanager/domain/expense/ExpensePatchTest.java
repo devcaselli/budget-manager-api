@@ -76,4 +76,21 @@ class ExpensePatchTest {
         assertThat(patch.tagIds()).contains(Set.of("tag-1", "tag-2"));
         assertThat(patch.appliedFieldNames()).containsExactly("tagIds");
     }
+
+    @Test
+    void withDetails_null_isNoOp() {
+        ExpensePatch patch = ExpensePatch.empty().withDetails(null);
+
+        assertThat(patch.isEmpty()).isTrue();
+        assertThat(patch.details()).isEmpty();
+    }
+
+    @Test
+    void withDetails_nonNull_isApplied() {
+        ExpensePatch patch = ExpensePatch.empty().withDetails("some notes");
+
+        assertThat(patch.isEmpty()).isFalse();
+        assertThat(patch.details()).contains("some notes");
+        assertThat(patch.appliedFieldNames()).containsExactly("details");
+    }
 }

@@ -219,6 +219,46 @@ class ExpenseTest {
     }
 
     @Test
+    void patch_updatesDetails() {
+        Expense expense = Expense.create("wallet-1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null, false, null,
+                "owner-1", null, "old details");
+
+        Expense patched = expense.patch(ExpensePatch.empty().withDetails("new details"));
+
+        assertThat(patched.getDetails()).isEqualTo("new details");
+    }
+
+    @Test
+    void patch_nullDetails_leavesExistingDetailsUntouched() {
+        Expense expense = Expense.create("wallet-1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null, false, null,
+                "owner-1", null, "keep me");
+
+        Expense patched = expense.patch(ExpensePatch.empty().withName("dinner"));
+
+        assertThat(patched.getDetails()).isEqualTo("keep me");
+    }
+
+    @Test
+    void patch_rejectsDetailsExceedingMaxLength() {
+        Expense expense = Expense.create("wallet-1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null);
+        String tooLong = "x".repeat(Expense.MAX_DETAILS_LENGTH + 1);
+
+        assertThatThrownBy(() -> expense.patch(ExpensePatch.empty().withDetails(tooLong)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(String.valueOf(Expense.MAX_DETAILS_LENGTH));
+    }
+
+    @Test
+    void patch_detailsUnchanged_returnsSameState() {
+        Expense expense = Expense.create("wallet-1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null, false, null,
+                "owner-1", null, "same");
+
+        Expense patched = expense.patch(ExpensePatch.empty().withDetails("same"));
+
+        assertThat(patched).isSameAs(expense);
+    }
+
+    @Test
     void constructor_allowsPartiallyPaidState() {
         Expense expense = new Expense("id-1", "w1", CREDIT_CARD_ID, "lunch", TEN, Money.of("3.00"), YESTERDAY, null, null);
 
