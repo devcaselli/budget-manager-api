@@ -3,6 +3,7 @@ package br.com.casellisoftware.budgetmanager.support;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
@@ -31,8 +32,22 @@ public final class MutableClock extends Clock {
         return new MutableClock(start, ZoneId.systemDefault());
     }
 
+    public static MutableClock startingAt(Instant start, ZoneId zone) {
+        return new MutableClock(start, zone);
+    }
+
     public void advance(Duration duration) {
         current.updateAndGet(instant -> instant.plus(duration));
+    }
+
+    /**
+     * Jumps the clock to the first day of {@code month}, at midnight in this clock's zone.
+     * Used by tests asserting month-boundary business rules (e.g. subscription
+     * applicability) rather than exact {@code updatedAt} timestamps.
+     */
+    public void setCurrentMonth(YearMonth month) {
+        Objects.requireNonNull(month, "month must not be null");
+        current.set(month.atDay(1).atStartOfDay(zone).toInstant());
     }
 
     @Override

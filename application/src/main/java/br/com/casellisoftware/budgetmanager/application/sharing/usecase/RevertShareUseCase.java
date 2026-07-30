@@ -115,7 +115,10 @@ public class RevertShareUseCase implements RevertShareBoundary {
                 installment.getFlag(),
                 false,
                 installment.getId(),
-                ownerId
+                ownerId,
+                null,
+                null,
+                clock
         );
         expenseRepository.save(replacement);
     }

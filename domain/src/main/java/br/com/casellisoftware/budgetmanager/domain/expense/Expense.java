@@ -354,6 +354,9 @@ public final class Expense implements FlagAware {
         if (!cost.isPositive()) {
             throw new IllegalArgumentException("cost must be positive");
         }
+        // Uses the injected clock (not wall-clock time) for consistency with this aggregate's
+        // Clock-seam — same source of "now" as the createdAt stamp below, not an accidental
+        // side effect of the Clock refactor.
         if (purchaseDate.isAfter(LocalDate.now(clock))) {
             throw new IllegalArgumentException("purchaseDate must not be in the future");
         }

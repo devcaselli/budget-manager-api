@@ -18,15 +18,15 @@
 //
 // Idempotent: only documents missing a given field are touched.
 
-db.expense.updateMany(
+db.expenseDocument.updateMany(
   { details: { $exists: false } },
   { $set: { details: null } }
 );
-db.expense.updateMany(
+db.expenseDocument.updateMany(
   { createdAt: { $exists: false } },
   { $set: { createdAt: null } }
 );
-db.expense.updateMany(
+db.expenseDocument.updateMany(
   { updatedAt: { $exists: false } },
   { $set: { updatedAt: null } }
 );
@@ -44,11 +44,11 @@ db.subscription.updateMany(
   { $set: { updatedAt: null } }
 );
 
-db.installment.updateMany(
+db.installmentDocument.updateMany(
   { createdAt: { $exists: false } },
   { $set: { createdAt: null } }
 );
-db.installment.updateMany(
+db.installmentDocument.updateMany(
   { updatedAt: { $exists: false } },
   { $set: { updatedAt: null } }
 );

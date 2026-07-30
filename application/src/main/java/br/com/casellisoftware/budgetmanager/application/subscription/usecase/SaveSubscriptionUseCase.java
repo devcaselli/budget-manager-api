@@ -48,7 +48,7 @@ public class SaveSubscriptionUseCase implements SaveSubscriptionBoundary {
         }
 
         log.info("Saving subscription for effectiveMonth={} state={} creditCardId={}", effectiveMonth, state, creditCardId);
-        Subscription subscription = Subscription.create(input.description(), currency, amount, effectiveMonth, state, input.flag(), input.ownerId(), creditCardId);
+        Subscription subscription = Subscription.create(input.description(), currency, amount, effectiveMonth, state, input.flag(), input.ownerId(), creditCardId, null, clock);
         Subscription saved = subscriptionRepository.save(subscription);
         log.info("Subscription saved id={}", saved.getId());
 

@@ -20,6 +20,7 @@ import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletAlloca
 import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletCurrencyMismatchException;
 import br.com.casellisoftware.budgetmanager.persistence.subscriptioncharge.SubscriptionChargeDocument;
 import br.com.casellisoftware.budgetmanager.persistence.wallet.WalletDocument;
+import br.com.casellisoftware.budgetmanager.support.MutableClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,12 +36,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
-import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -220,36 +217,9 @@ class SubscriptionBusinessRulesEndToEndTest {
         @Bean
         @Primary
         MutableClock mutableClock() {
-            return new MutableClock();
-        }
-    }
-
-    static final class MutableClock extends Clock {
-
-        private static final ZoneId ZONE = ZoneOffset.UTC;
-
-        private Instant instant = YearMonth.of(2026, 5)
-                .atDay(1)
-                .atStartOfDay(ZONE)
-                .toInstant();
-
-        void setCurrentMonth(YearMonth month) {
-            this.instant = month.atDay(1).atStartOfDay(ZONE).toInstant();
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZONE;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return Clock.fixed(instant, zone);
-        }
-
-        @Override
-        public Instant instant() {
-            return instant;
+            return MutableClock.startingAt(
+                    YearMonth.of(2026, 5).atDay(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant(),
+                    java.time.ZoneOffset.UTC);
         }
     }
 }

@@ -36,20 +36,23 @@ public class ExpenseBeanConfiguration {
     @Bean
     public InstallmentExpenseFactoryCollaborator installmentExpenseFactoryCollaborator(
             ExpenseRepository expenseRepository,
-            InstallmentRepository installmentRepository) {
-        return new InstallmentExpenseFactoryCollaborator(expenseRepository, installmentRepository);
+            InstallmentRepository installmentRepository,
+            Clock clock) {
+        return new InstallmentExpenseFactoryCollaborator(expenseRepository, installmentRepository, clock);
     }
 
     @Bean
     public SaveExpenseBoundary saveExpenseBoundary(ExpenseRepository repository,
                                                    InstallmentExpenseFactoryCollaborator installmentExpenseFactoryCollaborator,
                                                    FindWalletDomainByIdBoundary findWalletDomainByIdBoundary,
-                                                   FindCreditCardByIdBoundary findCreditCardByIdBoundary) {
+                                                   FindCreditCardByIdBoundary findCreditCardByIdBoundary,
+                                                   Clock clock) {
         SaveExpenseUseCase useCase = new SaveExpenseUseCase(
                 repository,
                 new InstallmentExpenseSaver(installmentExpenseFactoryCollaborator),
                 findWalletDomainByIdBoundary,
-                findCreditCardByIdBoundary
+                findCreditCardByIdBoundary,
+                clock
         );
         return new TransactionalSaveExpenseBoundary(useCase);
     }
