@@ -1,19 +1,24 @@
 package br.com.casellisoftware.budgetmanager.persistence.expense;
 
 import br.com.casellisoftware.budgetmanager.AbstractMongoIntegrationTest;
-import br.com.casellisoftware.budgetmanager.configs.SharedBeanConfiguration;
 import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.persistence.expense.mappers.ExpensePersistenceMapper;
+import br.com.casellisoftware.budgetmanager.support.MutableClock;
 import org.bson.Document;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.mongodb.core.MongoOperations;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -23,15 +28,29 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@Import({ExpenseRepositoryImpl.class, SharedBeanConfiguration.class})
+@Import({ExpenseRepositoryImpl.class, ExpenseRepositoryImplTest.ClockTestConfiguration.class})
 @ComponentScan(basePackageClasses = ExpensePersistenceMapper.class)
 class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
+
+    @TestConfiguration
+    static class ClockTestConfiguration {
+        @Bean
+        Clock clock() {
+            // Must start strictly after "real now": createdAt is still stamped by
+            // Expense.create()'s real-system-time deprecated overload, and
+            // save_onCreate_stampsUpdatedAtAtCreationTime asserts updatedAt >= createdAt.
+            return MutableClock.startingAt(Instant.now().plus(Duration.ofDays(365)));
+        }
+    }
 
     @Autowired
     private ExpenseRepositoryImpl repository;
 
     @Autowired
     private MongoOperations mongoOperations;
+
+    @Autowired
+    private Clock clock;
 
     private static final LocalDate PURCHASE_DATE = LocalDate.now().minusDays(1);
     private static final String CREDIT_CARD_ID = "cc-1";
@@ -78,9 +97,10 @@ class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
 
     @Test
     void save_onCreate_stampsUpdatedAtAtCreationTime() {
-        // createdAt is stamped by Expense.create() (raw Instant.now()) and updatedAt by
-        // save()'s touch(Instant.now(clock)) a moment later — they are never bit-for-bit
-        // equal, but "last modified" on a brand-new aggregate must land at creation time.
+        // createdAt is stamped by Expense.create() (real system time) and updatedAt by
+        // save()'s touch(Instant.now(clock)) using the test's fixed-start MutableClock —
+        // they are never bit-for-bit equal, but "last modified" on a brand-new aggregate
+        // must land at-or-after creation time.
         Expense saved = repository.save(newExpense("lunch", "10.50", "wallet-1"));
 
         assertThat(saved.getCreatedAt()).isNotNull();
@@ -89,16 +109,17 @@ class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
     }
 
     @Test
-    void save_onUpdate_advancesUpdatedAtButKeepsCreatedAtStable() throws InterruptedException {
+    void save_onUpdate_advancesUpdatedAtToExactClockValue() {
         Expense created = repository.save(newExpense("lunch", "10.50", "wallet-1"));
 
-        // Ensure the second Instant.now(clock) call lands strictly after the first —
-        // the system clock's resolution is normally sub-microsecond, but a short
-        // sleep removes any doubt on slower CI hardware.
-        Thread.sleep(5);
+        // Deterministic instead of Thread.sleep(...): advance the injected MutableClock by
+        // an exact amount, then assert the new updatedAt equals that exact instant.
+        ((MutableClock) clock).advance(Duration.ofSeconds(5));
+        Instant expectedUpdatedAt = clock.instant();
         Expense updated = repository.save(created.debit(Money.of("1.00")));
 
         assertThat(updated.getCreatedAt()).isEqualTo(created.getCreatedAt());
+        assertThat(updated.getUpdatedAt()).isEqualTo(expectedUpdatedAt);
         assertThat(updated.getUpdatedAt()).isAfter(created.getUpdatedAt());
     }
 
@@ -277,6 +298,42 @@ class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
                 .get()
                 .extracting(Expense::getTagIds)
                 .isEqualTo(Set.of());
+    }
+
+    // ---------- details persistence round-trip (Theme-1 review finding) ----------
+
+    @Test
+    void save_thenFindById_roundTripsDetails() {
+        Expense withDetails = Expense.create("wallet-1", CREDIT_CARD_ID, "lunch", Money.of("10.50"),
+                PURCHASE_DATE, null, false, null, Expense.LEGACY_OWNER_ID, null, "some details note");
+
+        Expense saved = repository.save(withDetails);
+
+        assertThat(repository.findById(saved.getId()))
+                .isPresent()
+                .get()
+                .extracting(Expense::getDetails)
+                .isEqualTo("some details note");
+    }
+
+    @Test
+    void findById_legacyDocumentWithoutCreatedAtOrUpdatedAt_rehydratesAsNull() {
+        // Locks in the assumption the backfill migration depends on: a legacy document with
+        // genuinely absent createdAt/updatedAt fields must deserialize to null, not throw and
+        // not silently default to some other value.
+        Expense saved = repository.save(newExpense("coffee", "5.00", "wallet-1"));
+
+        mongoOperations.getCollection("expenseDocument")
+                .updateOne(new Document("_id", saved.getId()),
+                        new Document("$unset", new Document("createdAt", "").append("updatedAt", "")));
+
+        assertThat(repository.findById(saved.getId()))
+                .isPresent()
+                .get()
+                .satisfies(found -> {
+                    assertThat(found.getCreatedAt()).isNull();
+                    assertThat(found.getUpdatedAt()).isNull();
+                });
     }
 
     // ---------- findAllByIds (Improvement Shares Task 1: batch sourceName resolution) ----------

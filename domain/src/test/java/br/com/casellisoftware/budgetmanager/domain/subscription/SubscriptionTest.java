@@ -8,8 +8,10 @@ import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionStat
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Currency;
 import java.util.List;
@@ -524,6 +526,30 @@ class SubscriptionTest {
         assertThat(subscription.getCreatedAt()).isBetween(before, after);
         assertThat(subscription.getUpdatedAt()).isNull();
         assertThat(subscription.getDetails()).isNull();
+    }
+
+    @Test
+    void create_withClock_stampsCreatedAtToExactClockInstant() {
+        // Theme-1 review, MAJOR finding #3: create() must stamp createdAt from the injected
+        // Clock, not raw Instant.now(). Exact equality against a fixed clock, no Thread.sleep.
+        Instant fixedInstant = Instant.parse("2026-06-15T10:00:00Z");
+        Clock fixedClock = Clock.fixed(fixedInstant, ZoneOffset.UTC);
+
+        Subscription subscription = Subscription.create(
+                "streaming", BRL, Money.of("50.00"), YearMonth.of(2026, 5), SubscriptionState.PRODUCTION,
+                FlagEnum.NONE, Subscription.LEGACY_OWNER_ID, CC_ID, "some details", fixedClock);
+
+        assertThat(subscription.getCreatedAt()).isEqualTo(fixedInstant);
+        assertThat(subscription.getUpdatedAt()).isNull();
+        assertThat(subscription.getDetails()).isEqualTo("some details");
+    }
+
+    @Test
+    void create_withClock_rejectsNullClock() {
+        assertThatThrownBy(() -> Subscription.create(
+                "streaming", BRL, Money.of("50.00"), YearMonth.of(2026, 5), SubscriptionState.PRODUCTION,
+                FlagEnum.NONE, Subscription.LEGACY_OWNER_ID, CC_ID, "some details", null))
+                .isInstanceOf(NullPointerException.class);
     }
 
     @Test

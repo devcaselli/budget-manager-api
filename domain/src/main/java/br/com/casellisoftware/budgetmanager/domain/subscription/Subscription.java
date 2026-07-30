@@ -2,10 +2,12 @@ package br.com.casellisoftware.budgetmanager.domain.subscription;
 
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagAware;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
+import br.com.casellisoftware.budgetmanager.domain.shared.DomainText;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.subscription.exception.EndMonthBeforeStartMonthException;
 import br.com.casellisoftware.budgetmanager.domain.subscription.exception.SubscriptionAlreadyEndedException;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.YearMonth;
 import java.util.ArrayList;
@@ -164,7 +166,15 @@ public final class Subscription implements FlagAware {
         return create(description, currency, initialAmount, effectiveMonth, state, flag, ownerId, creditCardId, null);
     }
 
-    /** Creates a brand-new {@code Subscription} with an optional {@code details} note. Stamps {@code createdAt} to {@code now}. */
+    /**
+     * Creates a brand-new {@code Subscription} with an optional {@code details} note. Stamps
+     * {@code createdAt} to {@code now}.
+     *
+     * @deprecated use {@link #create(String, Currency, Money, YearMonth, SubscriptionState,
+     * FlagEnum, String, String, String, Clock)} to stamp {@code createdAt} from an injectable
+     * {@link Clock} instead of the unmockable system clock.
+     */
+    @Deprecated
     public static Subscription create(String description,
                                       Currency currency,
                                       Money initialAmount,
@@ -174,7 +184,26 @@ public final class Subscription implements FlagAware {
                                       String ownerId,
                                       String creditCardId,
                                       String details) {
+        return create(description, currency, initialAmount, effectiveMonth, state, flag, ownerId,
+                creditCardId, details, Clock.systemDefaultZone());
+    }
+
+    /**
+     * Creates a brand-new {@code Subscription} with an optional {@code details} note, stamping
+     * {@code createdAt} from {@code clock}.
+     */
+    public static Subscription create(String description,
+                                      Currency currency,
+                                      Money initialAmount,
+                                      YearMonth effectiveMonth,
+                                      SubscriptionState state,
+                                      FlagEnum flag,
+                                      String ownerId,
+                                      String creditCardId,
+                                      String details,
+                                      Clock clock) {
         Objects.requireNonNull(currency, "currency must not be null");
+        Objects.requireNonNull(clock, "clock must not be null");
         YearMonth startMonth = Objects.requireNonNull(effectiveMonth, "effectiveMonth must not be null");
         String requiredCreditCardId = requireNonBlank(creditCardId, "creditCardId");
         SubscriptionVersion initialVersion = new SubscriptionVersion(startMonth, initialAmount);
@@ -191,7 +220,7 @@ public final class Subscription implements FlagAware {
                 requiredCreditCardId,
                 null,
                 details,
-                Instant.now(),
+                Instant.now(clock),
                 null
         );
     }
@@ -496,11 +525,7 @@ public final class Subscription implements FlagAware {
     }
 
     private static String validateDetails(String details) {
-        if (details != null && details.length() > MAX_DETAILS_LENGTH) {
-            throw new IllegalArgumentException(
-                    "details must not exceed " + MAX_DETAILS_LENGTH + " characters");
-        }
-        return details;
+        return DomainText.validateMaxLength(details, MAX_DETAILS_LENGTH, "details");
     }
 
     private static List<SubscriptionVersion> normalizeVersions(List<SubscriptionVersion> versions) {

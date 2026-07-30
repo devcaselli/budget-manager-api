@@ -3,8 +3,10 @@ package br.com.casellisoftware.budgetmanager.domain.expense;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagAware;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.payment.Payment;
+import br.com.casellisoftware.budgetmanager.domain.shared.DomainText;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -22,6 +24,13 @@ import java.util.UUID;
  * are deprecated but retained for existing call sites — see {@link #Expense(String,
  * String, String, String, Money, Money, LocalDate, List, FlagEnum, boolean, String,
  * String, String, Set)}).</p>
+ *
+ * <p><b>Deprecated constructor visibility (Theme-1 review):</b> reducing the eight
+ * {@code @Deprecated} telescoping constructors to {@code private} is deferred — as of this
+ * writing {@code SaveShareUseCase} still constructs an {@code Expense} directly via the
+ * 13-arg overload in production code (not just tests). Flipping visibility now would break
+ * compilation. Migrate that call site to {@link #rebuild} first, then reduce these to
+ * {@code private} in a follow-up.</p>
  *
  * <p>{@code remaining} represents the portion of {@code cost} that has not yet been
  * settled. A newly created expense starts with {@code remaining == cost}; as the
@@ -303,7 +312,12 @@ public final class Expense implements FlagAware {
     /**
      * Creates a brand-new {@code Expense} with an optional {@code details} note.
      * Stamps {@code createdAt} to {@code now}; {@code updatedAt} starts {@code null}.
+     *
+     * @deprecated use {@link #create(String, String, String, Money, LocalDate, FlagEnum, boolean,
+     * String, String, String, String, Clock)} to stamp {@code createdAt} from an injectable
+     * {@link Clock} instead of the unmockable system clock.
      */
+    @Deprecated
     public static Expense create(String walletId,
                                  String creditCardId,
                                  String name,
@@ -315,11 +329,32 @@ public final class Expense implements FlagAware {
                                  String ownerId,
                                  String sourcePendingId,
                                  String details) {
+        return create(walletId, creditCardId, name, cost, purchaseDate, flag, hidden, installmentId,
+                ownerId, sourcePendingId, details, Clock.systemDefaultZone());
+    }
+
+    /**
+     * Creates a brand-new {@code Expense} with an optional {@code details} note, stamping
+     * {@code createdAt} from {@code clock}. {@code updatedAt} starts {@code null}.
+     */
+    public static Expense create(String walletId,
+                                 String creditCardId,
+                                 String name,
+                                 Money cost,
+                                 LocalDate purchaseDate,
+                                 FlagEnum flag,
+                                 boolean hidden,
+                                 String installmentId,
+                                 String ownerId,
+                                 String sourcePendingId,
+                                 String details,
+                                 Clock clock) {
+        Objects.requireNonNull(clock, "clock must not be null");
         validateName(name);
         if (!cost.isPositive()) {
             throw new IllegalArgumentException("cost must be positive");
         }
-        if (purchaseDate.isAfter(LocalDate.now())) {
+        if (purchaseDate.isAfter(LocalDate.now(clock))) {
             throw new IllegalArgumentException("purchaseDate must not be in the future");
         }
         return new Expense(
@@ -338,7 +373,7 @@ public final class Expense implements FlagAware {
                 sourcePendingId,
                 Set.of(),
                 details,
-                Instant.now(),
+                Instant.now(clock),
                 null
         );
     }
@@ -379,11 +414,7 @@ public final class Expense implements FlagAware {
     }
 
     private static String validateDetails(String details) {
-        if (details != null && details.length() > MAX_DETAILS_LENGTH) {
-            throw new IllegalArgumentException(
-                    "details must not exceed " + MAX_DETAILS_LENGTH + " characters");
-        }
-        return details;
+        return DomainText.validateMaxLength(details, MAX_DETAILS_LENGTH, "details");
     }
 
     private static String normalizeInstallmentId(String installmentId) {
@@ -441,6 +472,14 @@ public final class Expense implements FlagAware {
     /**
      * Applies an explicit partial update. Financial state derived from payments
      * ({@code remaining} and {@code paymentIds}) is intentionally not patchable.
+     *
+     * <p><b>{@code updatedAt} contract:</b> {@code patch()} deliberately does NOT touch
+     * {@code updatedAt} — it carries the current value forward unchanged. Stamping
+     * {@code updatedAt} is exclusively the repository's responsibility, done unconditionally
+     * on every {@code save()} call via {@link #touch(Instant)}. A patched-but-not-yet-saved
+     * instance will report its OLD {@code updatedAt} if inspected — this is correct and
+     * expected, not a bug: there is a single stamping point (persistence), and the domain
+     * does not attempt to predict it.</p>
      */
     public Expense patch(ExpensePatch patch) {
         Objects.requireNonNull(patch, "patch must not be null");

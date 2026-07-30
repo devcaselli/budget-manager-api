@@ -34,8 +34,9 @@ public class SubscriptionRepositoryImpl implements SubscriptionRepository {
                 .map(SubscriptionDocument::getVersion)
                 .orElse(null);
         // Stamp updatedAt unconditionally on every save (Omega Viewer Task A6) —
-        // on first save this equals createdAt, which is correct: "last modified"
-        // includes creation. See Subscription.touch(Instant) javadoc.
+        // on first save this is effectively creation time (a few µs after createdAt),
+        // which is correct: "last modified" includes creation. See
+        // Subscription.touch(Instant) javadoc.
         Subscription touched = subscription.touch(Instant.now(clock));
         SubscriptionDocument saved = subscriptionMongoRepository.save(mapper.toDocument(touched, version));
         return mapper.toDomain(saved);

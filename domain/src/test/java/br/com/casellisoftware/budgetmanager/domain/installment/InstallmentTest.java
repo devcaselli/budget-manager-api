@@ -160,6 +160,30 @@ class InstallmentTest {
     }
 
     @Test
+    void create_withClock_stampsCreatedAtToExactClockInstant() {
+        // Theme-1 review, MAJOR finding #3: create() must stamp createdAt from the passed-in
+        // Clock, not raw Instant.now() (the bug: the Clock parameter already existed but was
+        // ignored for the createdAt stamp). Exact equality against a fixed clock, no sleep.
+        Installment installment = Installment.create(
+                "Notebook",
+                Money.of(new BigDecimal("6000.00")),
+                Money.of(new BigDecimal("1000.00")),
+                6,
+                LocalDate.of(2026, 5, 10),
+                "cc1",
+                "src-expense-1",
+                "w1",
+                YearMonth.of(2026, 5),
+                FlagEnum.NONE,
+                FIXED_CLOCK,
+                Installment.LEGACY_OWNER_ID
+        );
+
+        assertThat(installment.getCreatedAt()).isEqualTo(FIXED_CLOCK.instant());
+        assertThat(installment.getUpdatedAt()).isNull();
+    }
+
+    @Test
     void touch_setsUpdatedAtAndPreservesCreatedAt() {
         Installment installment = sampleInstallment();
         Instant createdAt = installment.getCreatedAt();

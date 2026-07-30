@@ -50,8 +50,10 @@ public class ExpenseRepositoryImpl implements ExpenseRepository {
                 .map(ExpenseDocument::getVersion)
                 .orElse(null);
         // Stamp updatedAt unconditionally on every save (Omega Viewer Task A6) —
-        // on first save this equals createdAt, which is correct: "last modified"
-        // includes creation. See Expense.touch(Instant) javadoc.
+        // on first save this is effectively creation time (a few µs after createdAt),
+        // which is correct: "last modified" includes creation. See Expense.touch(Instant)
+        // javadoc, and Expense.patch(ExpensePatch) javadoc for the updatedAt ownership
+        // contract (this save() call is the ONLY place updatedAt is ever stamped).
         Expense touched = expense.touch(Instant.now(clock));
         ExpenseDocument saved = expenseMongoRepository.save(mapper.toDocument(touched, version));
         return mapper.toDomain(saved);

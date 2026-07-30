@@ -39,8 +39,9 @@ public class InstallmentRepositoryImpl implements InstallmentRepository {
                 .map(InstallmentDocument::getVersion)
                 .orElse(null);
         // Stamp updatedAt unconditionally on every save (Omega Viewer Task A6) —
-        // on first save this equals createdAt, which is correct: "last modified"
-        // includes creation. See Installment.touch(Instant) javadoc.
+        // on first save this is effectively creation time (a few µs after createdAt),
+        // which is correct: "last modified" includes creation. See
+        // Installment.touch(Instant) javadoc.
         Installment touched = installment.touch(Instant.now(clock));
         InstallmentDocument saved = installmentMongoRepository.save(
                 mapper.toDocument(touched, version));

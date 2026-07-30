@@ -56,7 +56,8 @@ public interface ExpenseRestMapper {
                 request.purchaseDate(),
                 request.flag(),
                 null,  // ownerId set by controller via withOwnerId()
-                request.tagIds()
+                request.tagIds(),
+                request.details()
         );
     }
 

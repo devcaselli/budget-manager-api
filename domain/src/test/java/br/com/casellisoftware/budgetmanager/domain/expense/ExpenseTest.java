@@ -4,8 +4,10 @@ import br.com.casellisoftware.budgetmanager.domain.payment.Payment;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -459,6 +461,30 @@ class ExpenseTest {
     }
 
     @Test
+    void create_withClock_stampsCreatedAtToExactClockInstant() {
+        // Theme-1 review, MAJOR finding #3: create() must stamp createdAt from the injected
+        // Clock (like the rest of the project's Clock-seam precedent), not raw Instant.now().
+        // Exact equality against a fixed clock, no Thread.sleep needed.
+        Instant fixedInstant = Instant.parse("2026-06-15T10:00:00Z");
+        Clock fixedClock = Clock.fixed(fixedInstant, ZoneOffset.UTC);
+        LocalDate purchaseDateBeforeFixedClock = LocalDate.of(2026, 6, 1);
+
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, purchaseDateBeforeFixedClock, null,
+                false, null, "owner-1", null, "some details", fixedClock);
+
+        assertThat(expense.getCreatedAt()).isEqualTo(fixedInstant);
+        assertThat(expense.getUpdatedAt()).isNull();
+        assertThat(expense.getDetails()).isEqualTo("some details");
+    }
+
+    @Test
+    void create_withClock_rejectsNullClock() {
+        assertThatThrownBy(() -> Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null, false, null,
+                "owner-1", null, "some details", null))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
     void touch_setsUpdatedAtAndPreservesCreatedAt() {
         Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null);
         Instant createdAt = expense.getCreatedAt();
@@ -476,6 +502,25 @@ class ExpenseTest {
 
         assertThatThrownBy(() -> expense.touch(null))
                 .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void patch_doesNotTouchUpdatedAt_stampingIsSaveOnlyResponsibility() {
+        // Documents the updatedAt ownership contract (Theme-1 review, MAJOR finding #2):
+        // patch() carries updatedAt forward unchanged, even when it patches other fields.
+        // The single stamping point is the repository's save() -> touch(Instant.now(clock)).
+        // A patched-but-not-yet-saved instance reporting its OLD updatedAt is correct, not a bug.
+        Instant originalUpdatedAt = Instant.parse("2026-01-01T00:00:00Z");
+        Expense expense = Expense.rebuild(
+                "expense-1", "wallet-1", CREDIT_CARD_ID, "lunch", TEN, TEN, YESTERDAY,
+                List.of(), null, false, null, "owner-1", null, Set.of(), null,
+                Instant.parse("2025-12-01T00:00:00Z"), originalUpdatedAt);
+
+        Expense patched = expense.patch(ExpensePatch.empty().withName("dinner").withDetails("new details"));
+
+        assertThat(patched.getName()).isEqualTo("dinner");
+        assertThat(patched.getDetails()).isEqualTo("new details");
+        assertThat(patched.getUpdatedAt()).isEqualTo(originalUpdatedAt);
     }
 
     @Test

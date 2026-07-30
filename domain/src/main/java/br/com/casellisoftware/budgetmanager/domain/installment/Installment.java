@@ -248,7 +248,7 @@ public record Installment(
                 null,
                 flag,
                 tagIds,
-                Instant.now(),
+                Instant.now(clock),
                 null
         );
     }

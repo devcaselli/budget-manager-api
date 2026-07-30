@@ -50,6 +50,7 @@ build/
 !**/README.md
 !**/README.markdown
 *.js
+!infra/src/main/resources/db/migration/*.js
 *.jsx
 *.mjs
 *.cjs
