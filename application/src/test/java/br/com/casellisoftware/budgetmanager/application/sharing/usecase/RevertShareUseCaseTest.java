@@ -282,4 +282,224 @@ class RevertShareUseCaseTest {
         assertThat(paymentCaptor.getValue().isReversal()).isTrue();
         assertThat(paymentCaptor.getValue().getAmount()).isEqualTo(Money.of("40.00"));
     }
+
+    // ---------- Task 6: revert completeness across both time halves (C6) ----------
+
+    @Test
+    void execute_installmentShare_revertUndoesBothSourceMonthAndFutureMonths() {
+        // C6, both halves. Half 1 (source month): restoreInstallmentExpense (now
+        // InstallmentExpenseRestorer.restore) runs and returns the child to the full
+        // installmentValue, hidden=false — asserted below via the save capture.
+        // Half 2 (month+1 onward): the reverted share's isEffectiveFor must be
+        // false so InstallmentWalletBalanceCalculator.effectiveValueFor returns the
+        // full installmentValue for a wallet at sourceEffectiveMonth+1 — the earlier
+        // passada only argued this, this asserts it directly against the domain method.
+        Share share = new Share(
+                "share-1", "owner-1", "wallet-1",
+                ShareSourceType.INSTALLMENT, "installment-1",
+                Money.of("1000.00"), Money.of("250.00"), new BigDecimal("0.25000000"),
+                List.of(new br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota(
+                        "payer-1", new BigDecimal("0.75000000"), List.of())),
+                ShareStatus.ACTIVE, List.of(),
+                Instant.parse("2026-05-14T11:00:00Z"), null, null
+        );
+        br.com.casellisoftware.budgetmanager.domain.installment.Installment installment =
+                br.com.casellisoftware.budgetmanager.domain.installment.Installment.rebuild(
+                        "installment-1", "Phone", null, Money.of("1000.00"), Money.of("100.00"), 10,
+                        java.time.LocalDate.of(2026, 5, 10), java.time.YearMonth.of(2027, 2), "card-1",
+                        "source-expense-1", "wallet-1", java.time.YearMonth.of(2026, 5),
+                        false, null, FlagEnum.NONE, "owner-1"
+                );
+        Expense reducedMonthlyExpense = new Expense(
+                "monthly-expense-1", "wallet-1", "card-1", "Phone",
+                Money.of("25.00"), Money.of("25.00"), java.time.LocalDate.of(2026, 5, 10),
+                List.of(), FlagEnum.NONE, true, "installment-1", "owner-1"
+        );
+
+        when(shareRepository.findById("share-1", "owner-1")).thenReturn(Optional.of(share));
+        when(installmentRepository.findById("installment-1", "owner-1")).thenReturn(Optional.of(installment));
+        when(expenseRepository.findByInstallmentId("installment-1", "owner-1")).thenReturn(Optional.of(reducedMonthlyExpense));
+        when(expenseRepository.save(any(Expense.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(shareRepository.save(any(Share.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        useCase.execute("share-1", "owner-1");
+
+        // Half 1: source month desfeito — child back to full installmentValue, visible again.
+        ArgumentCaptor<Expense> expenseCaptor = ArgumentCaptor.forClass(Expense.class);
+        verify(expenseRepository).save(expenseCaptor.capture());
+        assertThat(expenseCaptor.getValue().getCost()).isEqualTo(Money.of("100.00"));
+        assertThat(expenseCaptor.getValue().getRemaining()).isEqualTo(Money.of("100.00"));
+        assertThat(expenseCaptor.getValue().isHidden()).isFalse();
+
+        // Half 2: month+1 onward desfeito — the persisted (reverted) share must no
+        // longer be effective for any future wallet month.
+        ArgumentCaptor<Share> shareCaptor = ArgumentCaptor.forClass(Share.class);
+        verify(shareRepository).save(shareCaptor.capture());
+        Share reverted = shareCaptor.getValue();
+        assertThat(reverted.getStatus()).isEqualTo(ShareStatus.REVERTED);
+        assertThat(reverted.isEffectiveFor(java.time.YearMonth.of(2026, 6))).isFalse();
+        Money effectiveValueAfterRevert = br.com.casellisoftware.budgetmanager.application.wallet
+                .InstallmentWalletBalanceCalculator.effectiveValueFor(
+                        installment, java.util.Currency.getInstance("BRL"), reverted, java.time.YearMonth.of(2026, 6));
+        assertThat(effectiveValueAfterRevert).isEqualTo(Money.of("100.00")); // full installmentValue, not the 25% ratio
+    }
+
+    @Test
+    void execute_symmetryBetweenEntryPoints_revertingEitherProducesSameFinalState() {
+        // Fecha C6 x C4: reverting a share created via the Installment and one created
+        // via the child must leave the child in the SAME final state (cost/remaining/hidden).
+        // Both persist as sourceType=INSTALLMENT — the only difference is origin*.
+        br.com.casellisoftware.budgetmanager.domain.installment.Installment installment =
+                br.com.casellisoftware.budgetmanager.domain.installment.Installment.rebuild(
+                        "installment-1", "Phone", null, Money.of("1000.00"), Money.of("100.00"), 10,
+                        java.time.LocalDate.of(2026, 5, 10), java.time.YearMonth.of(2027, 2), "card-1",
+                        "source-expense-1", "wallet-1", java.time.YearMonth.of(2026, 5),
+                        false, null, FlagEnum.NONE, "owner-1"
+                );
+
+        // Share A: created directly on the Installment (origin* null).
+        Share direct = new Share(
+                "share-direct", "owner-1", "wallet-1",
+                ShareSourceType.INSTALLMENT, "installment-1",
+                Money.of("1000.00"), Money.of("250.00"), new BigDecimal("0.25000000"),
+                List.of(new br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota(
+                        "payer-1", new BigDecimal("0.75000000"), List.of())),
+                ShareStatus.ACTIVE, List.of(), Instant.parse("2026-05-14T11:00:00Z"), null, null
+        );
+        Expense reducedChild = new Expense(
+                "monthly-expense-1", "wallet-1", "card-1", "Phone",
+                Money.of("25.00"), Money.of("25.00"), java.time.LocalDate.of(2026, 5, 10),
+                List.of(), FlagEnum.NONE, true, "installment-1", "owner-1"
+        );
+        when(shareRepository.findById("share-direct", "owner-1")).thenReturn(Optional.of(direct));
+        when(installmentRepository.findById("installment-1", "owner-1")).thenReturn(Optional.of(installment));
+        when(expenseRepository.findByInstallmentId("installment-1", "owner-1")).thenReturn(Optional.of(reducedChild));
+        when(expenseRepository.save(any(Expense.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(shareRepository.save(any(Share.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        useCase.execute("share-direct", "owner-1");
+
+        ArgumentCaptor<Expense> directCaptor = ArgumentCaptor.forClass(Expense.class);
+        verify(expenseRepository).save(directCaptor.capture());
+        Expense directResult = directCaptor.getValue();
+
+        // Share B: created via the child (origin* populated) — same target, same repos.
+        org.mockito.Mockito.reset(shareRepository, expenseRepository, installmentRepository);
+        Share fromChild = new Share(
+                "share-from-child", "owner-1", "wallet-1",
+                ShareSourceType.INSTALLMENT, "installment-1",
+                Money.of("1000.00"), Money.of("250.00"), new BigDecimal("0.25000000"),
+                List.of(new br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota(
+                        "payer-1", new BigDecimal("0.75000000"), List.of())),
+                ShareStatus.ACTIVE, List.of(), Instant.parse("2026-05-14T11:00:00Z"), null, null,
+                ShareSourceType.EXPENSE, "monthly-expense-1"
+        );
+        Expense reducedChildAgain = new Expense(
+                "monthly-expense-1", "wallet-1", "card-1", "Phone",
+                Money.of("25.00"), Money.of("25.00"), java.time.LocalDate.of(2026, 5, 10),
+                List.of(), FlagEnum.NONE, true, "installment-1", "owner-1"
+        );
+        when(shareRepository.findById("share-from-child", "owner-1")).thenReturn(Optional.of(fromChild));
+        when(installmentRepository.findById("installment-1", "owner-1")).thenReturn(Optional.of(installment));
+        when(expenseRepository.findByInstallmentId("installment-1", "owner-1")).thenReturn(Optional.of(reducedChildAgain));
+        when(expenseRepository.save(any(Expense.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(shareRepository.save(any(Share.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        useCase.execute("share-from-child", "owner-1");
+
+        ArgumentCaptor<Expense> fromChildCaptor = ArgumentCaptor.forClass(Expense.class);
+        verify(expenseRepository).save(fromChildCaptor.capture());
+        Expense fromChildResult = fromChildCaptor.getValue();
+
+        assertThat(fromChildResult.getCost()).isEqualTo(directResult.getCost());
+        assertThat(fromChildResult.getRemaining()).isEqualTo(directResult.getRemaining());
+        assertThat(fromChildResult.isHidden()).isEqualTo(directResult.isHidden());
+    }
+
+    @Test
+    void execute_revertedShare_preservesOriginProvenance() {
+        // Task 1 item 4: revert() reconstructs the aggregate field-by-field — a
+        // forgotten field silently erases provenance without breaking any
+        // calculation. This is exactly that omission, caught as a test.
+        Share shareFromChild = new Share(
+                "share-1", "owner-1", "wallet-1",
+                ShareSourceType.INSTALLMENT, "installment-1",
+                Money.of("1000.00"), Money.of("250.00"), new BigDecimal("0.25000000"),
+                List.of(new br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota(
+                        "payer-1", new BigDecimal("0.75000000"), List.of())),
+                ShareStatus.ACTIVE, List.of(), Instant.parse("2026-05-14T11:00:00Z"), null, null,
+                ShareSourceType.EXPENSE, "expense-child-1"
+        );
+        br.com.casellisoftware.budgetmanager.domain.installment.Installment installment =
+                br.com.casellisoftware.budgetmanager.domain.installment.Installment.rebuild(
+                        "installment-1", "Phone", null, Money.of("1000.00"), Money.of("100.00"), 10,
+                        java.time.LocalDate.of(2026, 5, 10), java.time.YearMonth.of(2027, 2), "card-1",
+                        "source-expense-1", "wallet-1", java.time.YearMonth.of(2026, 5),
+                        false, null, FlagEnum.NONE, "owner-1"
+                );
+
+        when(shareRepository.findById("share-1", "owner-1")).thenReturn(Optional.of(shareFromChild));
+        when(installmentRepository.findById("installment-1", "owner-1")).thenReturn(Optional.of(installment));
+        when(expenseRepository.findByInstallmentId("installment-1", "owner-1")).thenReturn(Optional.empty());
+        when(expenseRepository.save(any(Expense.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(shareRepository.save(any(Share.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        useCase.execute("share-1", "owner-1");
+
+        ArgumentCaptor<Share> captor = ArgumentCaptor.forClass(Share.class);
+        verify(shareRepository).save(captor.capture());
+        assertThat(captor.getValue().getOriginSourceType()).isEqualTo(ShareSourceType.EXPENSE);
+        assertThat(captor.getValue().getOriginSourceId()).isEqualTo("expense-child-1");
+    }
+
+    @Test
+    void execute_legacyExpenseShareOnInstallmentChild_revertsWithoutCallingInstallmentRestorer() {
+        // The passivo the Task 0 backfill measures: a legacy EXPENSE-sourced share
+        // sitting directly on an installment-child (predates this fix; only the
+        // fix's own resolver prevents new ones). RevertShareUseCase's sourceType
+        // check (== INSTALLMENT) means this takes the EXPENSE revert path — quota
+        // payments reversed, expense credited — and never reaches
+        // InstallmentExpenseRestorer, since the domain fact here really is "this
+        // is an EXPENSE share", not an Installment one. remaining must not exceed
+        // cost afterward.
+        Share legacyChildShare = new Share(
+                "share-legacy", "owner-1", "wallet-1",
+                ShareSourceType.EXPENSE, "expense-child-1",
+                Money.of("175.00"), Money.zero(), BigDecimal.ZERO.setScale(8),
+                List.of(new br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota(
+                        "payer-1", new BigDecimal("1.00000000"), List.of("payment-1"))),
+                ShareStatus.ACTIVE, List.of("payment-1"),
+                Instant.parse("2026-05-14T11:00:00Z"), null, null
+        );
+        Payment payerPayment = Payment.rebuild(
+                "payment-1", Money.of("175.00"), Instant.parse("2026-05-14T11:30:00Z"),
+                "shared payer quota", "expense-child-1", "wallet-1", null, FlagEnum.NONE, "owner-1"
+        );
+        Expense childHiddenByFullShare = new Expense(
+                "expense-child-1", "wallet-1", "card-1", "CT VET parcel",
+                Money.of("175.00"), Money.zero(), java.time.LocalDate.of(2026, 5, 10),
+                List.of("payment-1"), FlagEnum.NONE, true, "installment-legacy", "owner-1"
+        );
+
+        when(shareRepository.findById("share-legacy", "owner-1")).thenReturn(Optional.of(legacyChildShare));
+        when(expenseRepository.findById("expense-child-1", "owner-1")).thenReturn(Optional.of(childHiddenByFullShare));
+        when(paymentRepository.findById("payment-1", "owner-1")).thenReturn(Optional.of(payerPayment));
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(expenseRepository.save(any(Expense.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(shareRepository.save(any(Share.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        useCase.execute("share-legacy", "owner-1");
+
+        // This existed only to clean up the pre-fix passivo — the fix itself prevents
+        // new EXPENSE shares on installment children from ever being created again.
+        verify(installmentRepository, never()).findById(any(), any());
+
+        ArgumentCaptor<Expense> captor = ArgumentCaptor.forClass(Expense.class);
+        verify(expenseRepository).save(captor.capture());
+        assertThat(captor.getValue().getRemaining()).isEqualTo(Money.of("175.00"));
+        assertThat(captor.getValue().getCost()).isEqualTo(Money.of("175.00"));
+        assertThat(captor.getValue().getRemaining().amount())
+                .isLessThanOrEqualTo(captor.getValue().getCost().amount());
+        assertThat(captor.getValue().isHidden()).isFalse();
+    }
 }
