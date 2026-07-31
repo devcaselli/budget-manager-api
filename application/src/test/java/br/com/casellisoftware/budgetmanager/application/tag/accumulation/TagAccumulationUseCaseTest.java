@@ -879,4 +879,130 @@ class TagAccumulationUseCaseTest {
 
         org.mockito.Mockito.verify(installmentRepository, org.mockito.Mockito.never()).findAllByIds(any(), anyString());
     }
+
+    // ─── Task 5 Part C: totalCobradoNoEcossistema_nuncaExcedeOValorDaCompra (C3) ──
+    //
+    // The most valuable test in the plan: it's the only assert that proves C3
+    // numerically across all 5 months of a shared installment, and the only one
+    // that would catch a future regression if someone created the second Share
+    // this design deliberately avoids. Fixture: from-expense installment
+    // R$5000/5x shared 50/50, tagged the same way on the Installment (owner side,
+    // month+1 onward) and on its child (payer side is a separate calculator's
+    // concern; here we assert the DONO's tag-accumulation total never exceeds
+    // ownerRatio * originalValue across the whole run, and specifically that it
+    // never becomes ownerRatio² * originalValue -- the exact number a rogue
+    // second EXPENSE-share would produce.
+
+    @Test
+    void totalCobradoNoEcossistema_nuncaExcedeOValorDaCompra() {
+        String installmentId = "inst-ecosystem";
+        Set<String> tagIds = Set.of("t1");
+        // Full R$5000/5x plan (not the shared file's 2x helper) so the window
+        // (sourceMonth, sourceMonth+4] genuinely covers all 5 charged months.
+        Installment sharedInstallment = Installment.rebuild(
+                installmentId, "Big Purchase", null,
+                Money.of("5000.00", BRL), Money.of("1000.00", BRL), 5,
+                JUN_2025.atDay(10), JUN_2025.plusMonths(4), "cc-1", null, WALLET_ID, JUN_2025,
+                false, null, FlagEnum.NONE, OWNER, tagIds);
+        Share ownerHalfShare = installmentShareFiftyFifty(installmentId);
+
+        // Source month (JUN_2025): the Installment is excluded by the spec; the
+        // child expense (already reduced to installmentValue * ownerRatio = 500.00
+        // by cascadeInstallmentExpense) is what the owner's tag accumulation sees.
+        Expense childAtSourceMonth = expense("Big Purchase parcel", Money.of("500.00", BRL), tagIds)
+                .linkToInstallment(installmentId);
+        assertOwnerDirectTotalForMonth(JUN_2025, sharedInstallment, childAtSourceMonth,
+                List.of(), null, Money.of("500.00", BRL));
+
+        // Month+1 through Month+4: the Installment now bills via effectiveValueFor,
+        // finding the same INSTALLMENT-sourced share and applying its ownerRatio
+        // (installmentValue * 0.5 = 500.00); the child must NOT also count (it's
+        // not returned by findAllByWalletId in these months, matching how
+        // cascadeInstallmentExpense only ever touches the source-month child).
+        for (int i = 1; i <= 4; i++) {
+            YearMonth month = JUN_2025.plusMonths(i);
+            assertOwnerDirectTotalForMonth(month, sharedInstallment, null,
+                    List.of(sharedInstallment), ownerHalfShare, Money.of("500.00", BRL));
+        }
+    }
+
+    @Test
+    void totalCobradoNoEcossistema_guardIsExercised_rogueExpenseShareOnChildWouldDoubleCount() {
+        // Proves the guard above is not vacuous: manually create the EXPENSE-sourced
+        // share on the child that this design deliberately never creates, and confirm
+        // the total becomes installmentValue * ownerRatio^2 (250.00, not 500.00) —
+        // exactly the double-application C3 exists to prevent. This is the "create it
+        // manually, confirm red, then it's proven the guard would catch it" step from
+        // the plan's own acceptance criteria — kept as a permanent regression sentinel
+        // rather than removed after manual verification, so a future change that
+        // reintroduces this shape fails loudly here instead of silently in production.
+        String installmentId = "inst-ecosystem-rogue";
+        Set<String> tagIds = Set.of("t1");
+        Installment sharedInstallment = fromExpenseInstallment(installmentId, "Big Purchase",
+                Money.of("1000.00", BRL), tagIds);
+        Expense childAtSourceMonth = expense("Big Purchase parcel", Money.of("500.00", BRL), tagIds)
+                .linkToInstallment(installmentId);
+        // The share this design must never create: EXPENSE-sourced, on the child,
+        // ownerRatio 0.5 — reapplying the ratio TagAccumulationUseCase.accumulateExpenses
+        // would already-reduced cost.
+        Share rogueChildShare = Share.create(WALLET_ID, ShareSourceType.EXPENSE, childAtSourceMonth.getId(),
+                Money.of("500.00", BRL), Money.of("250.00", BRL),
+                List.of(new Share.ShareQuotaAllocation("payer-1", Money.of("250.00", BRL))),
+                OWNER, java.time.Instant.now());
+
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet(JUN_2025)));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(tag("t1", "Big", null)));
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(childAtSourceMonth));
+        when(installmentRepository.findActiveAffecting(JUN_2025, OWNER)).thenReturn(List.of());
+        when(installmentRepository.findAllByIds(Set.of(installmentId), OWNER))
+                .thenReturn(Map.of(installmentId, sharedInstallment));
+        when(subscriptionRepository.findActiveFor(JUN_2025, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+        when(shareRepository.findActiveBySourceIds(ShareSourceType.EXPENSE,
+                List.of(childAtSourceMonth.getId()), OWNER))
+                .thenReturn(Map.of(childAtSourceMonth.getId(), rogueChildShare));
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        // 500.00 (already-reduced cost) * 0.5 (rogue share's ownerRatio) = 250.00 —
+        // this IS installmentValue * ownerRatio^2 (1000 * 0.5^2 = 250), the double
+        // application. If this guard is ever removed by mistake, this assertion
+        // documents exactly what silently broke.
+        assertThat(output.entries()).hasSize(1);
+        assertThat(output.entries().get(0).total()).isEqualTo(Money.of("250.00", BRL));
+    }
+
+    private void assertOwnerDirectTotalForMonth(YearMonth month,
+                                                 Installment installment,
+                                                 Expense childExpenseOrNull,
+                                                 List<Installment> activeAffectingInstallments,
+                                                 Share installmentShareOrNull,
+                                                 Money expectedTotal) {
+        when(walletRepository.findById(WALLET_ID, OWNER)).thenReturn(Optional.of(wallet(month)));
+        when(tagRepository.findAllByOwner(OWNER)).thenReturn(List.of(tag("t1", "Big", null)));
+        List<Expense> expenses = childExpenseOrNull == null ? List.of() : List.of(childExpenseOrNull);
+        when(expenseRepository.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(expenses);
+        when(installmentRepository.findActiveAffecting(month, OWNER)).thenReturn(activeAffectingInstallments);
+        if (childExpenseOrNull != null) {
+            when(installmentRepository.findAllByIds(Set.of(installment.getId()), OWNER))
+                    .thenReturn(Map.of(installment.getId(), installment));
+        }
+        if (installmentShareOrNull != null) {
+            when(shareRepository.findActiveBySourceIds(ShareSourceType.INSTALLMENT,
+                    List.of(installment.getId()), OWNER))
+                    .thenReturn(Map.of(installment.getId(), installmentShareOrNull));
+        }
+        when(subscriptionRepository.findActiveFor(month, SubscriptionState.PRODUCTION, OWNER)).thenReturn(List.of());
+
+        TagAccumulationOutput output = useCase.execute(WALLET_ID, OWNER);
+
+        assertThat(output.entries()).as("entries for %s", month).hasSize(1);
+        assertThat(output.entries().get(0).total()).as("total for %s", month).isEqualTo(expectedTotal);
+    }
+
+    private static Share installmentShareFiftyFifty(String installmentId) {
+        return Share.create(WALLET_ID, ShareSourceType.INSTALLMENT, installmentId,
+                Money.of("5000.00", BRL), Money.of("2500.00", BRL),
+                List.of(new Share.ShareQuotaAllocation("payer-1", Money.of("2500.00", BRL))),
+                OWNER, java.time.Instant.now());
+    }
 }

@@ -1,5 +1,6 @@
 package br.com.casellisoftware.budgetmanager.application.payer.usecase;
 
+import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.payer.Payer;
 import br.com.casellisoftware.budgetmanager.domain.payer.PayerType;
@@ -22,6 +23,7 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -146,5 +148,143 @@ class PayerAmountDueCalculatorTest {
 
         assertThat(due.monthly().amount()).isEqualByComparingTo("50.00");
         assertThat(due.journey().amount()).isEqualByComparingTo("50.00");
+    }
+
+    // ---------- Task 5 Part B: uniform charge across all 5 months (C1 + C2) ----------
+    // Fixture: from-expense installment R$5000/5x (installmentValue=1000), quota 50%.
+    // sourceEffectiveMonth = 2026-08; the 5 months it's charged are Aug..Dec.
+
+    private static final String INSTALLMENT_ID = "installment-1";
+
+    @Test
+    void pagadorDeveMesmoValorEmTodosOsMeses() {
+        Share share = installmentShare(new BigDecimal("0.5"));
+        Installment installment = fromExpenseInstallment();
+        when(shareRepository.findActiveByPayerId(PAYER_ID, OWNER)).thenReturn(List.of(share));
+        when(installmentRepository.findAllByIds(List.of(INSTALLMENT_ID), OWNER))
+                .thenReturn(Map.of(INSTALLMENT_ID, installment));
+
+        for (YearMonth month : List.of(
+                YearMonth.of(2026, 8), YearMonth.of(2026, 9), YearMonth.of(2026, 10),
+                YearMonth.of(2026, 11), YearMonth.of(2026, 12))) {
+            PayerAmountDueCalculator monthCalculator = new PayerAmountDueCalculator(
+                    shareRepository, installmentRepository,
+                    Clock.fixed(month.atDay(15).atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
+
+            PayerAmountDue due = monthCalculator.calculate(payer(), OWNER);
+
+            // installmentValue (1000.00) * quotaRatio (0.5) = 500.00, EVERY month,
+            // including the source month itself — never R$0.
+            assertThat(due.monthly().amount())
+                    .as("monthly for %s", month)
+                    .isEqualByComparingTo("500.00");
+            assertThat(due.journey().amount())
+                    .as("journey for %s", month)
+                    .isEqualByComparingTo("2500.00");
+        }
+    }
+
+    @Test
+    void pagadorComSplitTotal_deveParcelaInteiraTodoMes() {
+        // 0/100: owner pays nothing, payer covers the whole installment.
+        Share share = installmentShare(BigDecimal.ONE);
+        Installment installment = fromExpenseInstallment();
+        when(shareRepository.findActiveByPayerId(PAYER_ID, OWNER)).thenReturn(List.of(share));
+        when(installmentRepository.findAllByIds(List.of(INSTALLMENT_ID), OWNER))
+                .thenReturn(Map.of(INSTALLMENT_ID, installment));
+
+        for (YearMonth month : List.of(
+                YearMonth.of(2026, 8), YearMonth.of(2026, 9), YearMonth.of(2026, 10),
+                YearMonth.of(2026, 11), YearMonth.of(2026, 12))) {
+            PayerAmountDueCalculator monthCalculator = new PayerAmountDueCalculator(
+                    shareRepository, installmentRepository,
+                    Clock.fixed(month.atDay(15).atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
+
+            PayerAmountDue due = monthCalculator.calculate(payer(), OWNER);
+
+            assertThat(due.monthly().amount()).as("monthly for %s", month).isEqualByComparingTo("1000.00");
+            assertThat(due.journey().amount()).as("journey for %s", month).isEqualByComparingTo("5000.00");
+        }
+    }
+
+    @Test
+    void pagadorDeveMesmoValor_shareCriadoPelaFilha_convergeComOInstallment() {
+        // Fecha C4 na trilha do pagador: a Task 2 sempre persiste sourceType =
+        // INSTALLMENT mesmo quando o pedido veio pela filha (origin* preenchidos) —
+        // do ponto de vista do PayerAmountDueCalculator o resultado é idêntico ao
+        // teste acima, porque ele só lê sourceType/sourceId, nunca origin*.
+        Share shareFromChild = installmentShareWithOrigin(new BigDecimal("0.5"));
+        Installment installment = fromExpenseInstallment();
+        when(shareRepository.findActiveByPayerId(PAYER_ID, OWNER)).thenReturn(List.of(shareFromChild));
+        when(installmentRepository.findAllByIds(List.of(INSTALLMENT_ID), OWNER))
+                .thenReturn(Map.of(INSTALLMENT_ID, installment));
+
+        for (YearMonth month : List.of(YearMonth.of(2026, 8), YearMonth.of(2026, 9), YearMonth.of(2026, 12))) {
+            PayerAmountDueCalculator monthCalculator = new PayerAmountDueCalculator(
+                    shareRepository, installmentRepository,
+                    Clock.fixed(month.atDay(15).atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
+
+            PayerAmountDue due = monthCalculator.calculate(payer(), OWNER);
+
+            assertThat(due.monthly().amount()).as("monthly for %s", month).isEqualByComparingTo("500.00");
+            assertThat(due.journey().amount()).as("journey for %s", month).isEqualByComparingTo("2500.00");
+        }
+    }
+
+    private static Installment fromExpenseInstallment() {
+        return Installment.rebuild(
+                INSTALLMENT_ID,
+                "Purchase",
+                null,
+                Money.of("5000.00"),
+                Money.of("1000.00"),
+                5,
+                LocalDate.of(2026, 7, 24),
+                YearMonth.of(2026, 12),
+                "card-1",
+                "source-expense-1",
+                "wallet-jul",
+                YearMonth.of(2026, 8),
+                false,
+                null,
+                br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum.NONE,
+                OWNER
+        );
+    }
+
+    private static Share installmentShare(BigDecimal payerRatio) {
+        BigDecimal ownerRatio = BigDecimal.ONE.subtract(payerRatio);
+        Money total = Money.of("5000.00");
+        Money ownerShare = Money.of(total.amount().multiply(ownerRatio), total.currency());
+        return new Share(
+                "share-installment", OWNER, "wallet-set",
+                ShareSourceType.INSTALLMENT, INSTALLMENT_ID,
+                total, ownerShare, ownerRatio,
+                List.of(new ShareQuota(PAYER_ID, payerRatio, List.of())),
+                br.com.casellisoftware.budgetmanager.domain.sharing.ShareStatus.ACTIVE,
+                List.of(),
+                Instant.parse("2026-07-24T00:00:00Z"),
+                null,
+                null
+        );
+    }
+
+    private static Share installmentShareWithOrigin(BigDecimal payerRatio) {
+        BigDecimal ownerRatio = BigDecimal.ONE.subtract(payerRatio);
+        Money total = Money.of("5000.00");
+        Money ownerShare = Money.of(total.amount().multiply(ownerRatio), total.currency());
+        return new Share(
+                "share-installment", OWNER, "wallet-set",
+                ShareSourceType.INSTALLMENT, INSTALLMENT_ID,
+                total, ownerShare, ownerRatio,
+                List.of(new ShareQuota(PAYER_ID, payerRatio, List.of())),
+                br.com.casellisoftware.budgetmanager.domain.sharing.ShareStatus.ACTIVE,
+                List.of(),
+                Instant.parse("2026-07-24T00:00:00Z"),
+                null,
+                null,
+                ShareSourceType.EXPENSE,
+                "expense-child-1"
+        );
     }
 }
