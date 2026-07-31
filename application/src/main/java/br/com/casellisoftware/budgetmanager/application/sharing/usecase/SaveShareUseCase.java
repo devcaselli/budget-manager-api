@@ -22,9 +22,12 @@ import br.com.casellisoftware.budgetmanager.domain.payer.PayerRepository;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.sharing.Share;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareAlreadyActiveForSourceException;
+import br.com.casellisoftware.budgetmanager.domain.sharing.ShareConvergenceMismatchException;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareCurrencyMismatchException;
+import br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRatioMismatchException;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
+import br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType;
 import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
 import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
 import br.com.casellisoftware.budgetmanager.domain.subscription.exception.SubscriptionNotFoundException;
@@ -55,6 +58,7 @@ public class SaveShareUseCase implements SaveShareBoundary {
     private final PaymentRepository paymentRepository;
     private final PayerRepository payerRepository;
     private final EnsureTransientPayerUseCase ensureTransientPayerUseCase;
+    private final ShareTargetResolver shareTargetResolver;
     private final Clock clock;
 
     public SaveShareUseCase(ShareRepository shareRepository,
@@ -64,6 +68,7 @@ public class SaveShareUseCase implements SaveShareBoundary {
                             PaymentRepository paymentRepository,
                             PayerRepository payerRepository,
                             EnsureTransientPayerUseCase ensureTransientPayerUseCase,
+                            ShareTargetResolver shareTargetResolver,
                             Clock clock) {
         this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
         this.expenseRepository = Objects.requireNonNull(expenseRepository, "expenseRepository must not be null");
@@ -72,6 +77,7 @@ public class SaveShareUseCase implements SaveShareBoundary {
         this.paymentRepository = Objects.requireNonNull(paymentRepository, "paymentRepository must not be null");
         this.payerRepository = Objects.requireNonNull(payerRepository, "payerRepository must not be null");
         this.ensureTransientPayerUseCase = Objects.requireNonNull(ensureTransientPayerUseCase, "ensureTransientPayerUseCase must not be null");
+        this.shareTargetResolver = Objects.requireNonNull(shareTargetResolver, "shareTargetResolver must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
@@ -79,33 +85,122 @@ public class SaveShareUseCase implements SaveShareBoundary {
     public ShareOutput execute(ShareInput input) {
         Objects.requireNonNull(input, "input must not be null");
         Instant now = Instant.now(clock);
-        if (shareRepository.existsActiveBySourceId(input.sourceType(), input.sourceId(), input.ownerId())) {
-            throw new ShareAlreadyActiveForSourceException(input.sourceType(), input.sourceId());
+
+        // Resolution happens FIRST, before the duplicate guard: a request on an
+        // installment's expense-child is a request on the Installment, and the
+        // duplicate/convergence check must reason about the resolved target, not
+        // the raw input. From here down, execute() reads ONLY `target`, never
+        // `input` again — a stray `input.` read would silently diverge from the
+        // resolved sourceType/sourceId/totalAmount/ownerShare/quotas that matter.
+        //
+        // C3 (no double-application) holds because of what this resolution does
+        // NOT do: it never creates a Share with sourceType = EXPENSE for the
+        // child. A request on the child always ends up persisted as sourceType =
+        // INSTALLMENT against the parent. That is the entire mechanism — as long
+        // as no EXPENSE-sourced share ever exists on an installment-child,
+        // TagAccumulationUseCase.accumulateExpenses's lookup by expense id keeps
+        // returning nothing for it, and the (already ownerRatio-reduced) cost on
+        // that child is applied exactly once, never twice.
+        ResolvedShareTarget target = shareTargetResolver.resolve(input);
+
+        if (shareRepository.existsActiveBySourceId(target.sourceType(), target.sourceId(), target.ownerId())) {
+            return handleExistingActiveShare(target);
         }
 
-        Currency currency = resolveCurrency(input.currency());
-        Money totalAmount = Money.of(input.totalAmount(), currency);
-        Money ownerShare = Money.of(input.ownerShare(), currency);
-        Money sourceTotal = resolveSourceTotal(input);
-        validateSourceTotal(sourceTotal, totalAmount, input.sourceType(), input.sourceId());
+        return createShare(target, now);
+    }
 
-        List<Share.ShareQuotaAllocation> quotaAllocations = resolveQuotaAllocations(input, currency);
+    /**
+     * C5 (D-a, locked): the duplicate guard only loosens for the specific case
+     * this constraint describes — the resolved target is an Installment that
+     * already has an active share, reached this time through whichever entry
+     * point (direct or via the child) didn't create it. Every other duplicate
+     * (same object twice, EXPENSE, SUBSCRIPTION) keeps the strict 409.
+     *
+     * <p>"Bate exatamente" means the same {@code ownerRatio} AND the same set of
+     * per-payer quota ratios — not just the same ownerRatio (two payers at 25%
+     * each and one payer at 50% share an ownerRatio of 0.5 but are not the same
+     * share). Comparing reconstructed ratios, never raw amounts: the incoming
+     * request is expressed in installment terms (e.g. R$1000) and the existing
+     * share in installment-plan terms (e.g. R$5000) — comparing amounts would
+     * false-negative on every genuinely convergent case.</p>
+     */
+    private ShareOutput handleExistingActiveShare(ResolvedShareTarget target) {
+        if (target.sourceType() != ShareSourceType.INSTALLMENT || target.originSourceType() == null) {
+            throw new ShareAlreadyActiveForSourceException(target.sourceType(), target.sourceId());
+        }
+
+        Share existing = shareRepository.findActiveBySourceId(target.sourceType(), target.sourceId(), target.ownerId())
+                .orElseThrow(() -> new ShareAlreadyActiveForSourceException(target.sourceType(), target.sourceId()));
+
+        if (matchesExactly(existing, target)) {
+            log.info("share request converges with existing active share: shareId={} ownerId={} sourceType={} sourceId={}",
+                    existing.getId(), target.ownerId(), target.sourceType(), target.sourceId());
+            return ShareOutputAssembler.from(existing, payerRepository, target.ownerId(),
+                    new ShareSourceRepositories(expenseRepository, installmentRepository, subscriptionRepository));
+        }
+
+        throw new ShareConvergenceMismatchException(existing.getId(), existing.getOwnerRatio());
+    }
+
+    private boolean matchesExactly(Share existing, ResolvedShareTarget target) {
+        BigDecimal requestedOwnerRatio = ratioOf(target.ownerShare(), target.totalAmount());
+        if (existing.getOwnerRatio().compareTo(requestedOwnerRatio) != 0) {
+            return false;
+        }
+        if (existing.getQuotas().size() != target.quotas().size()) {
+            return false;
+        }
+        Map<String, BigDecimal> requestedRatioByPayerId = new java.util.HashMap<>();
+        for (ResolvedShareTarget.ResolvedShareQuota quota : target.quotas()) {
+            if (quota.payerId() == null) {
+                // Inline transient payer request: can never match an existing quota
+                // by identity (no payerId to compare against), so this can't converge.
+                return false;
+            }
+            requestedRatioByPayerId.put(quota.payerId(), ratioOf(quota.amount(), target.totalAmount()));
+        }
+        for (ShareQuota existingQuota : existing.getQuotas()) {
+            BigDecimal requestedRatio = requestedRatioByPayerId.get(existingQuota.payerId());
+            if (requestedRatio == null || existingQuota.ratio().compareTo(requestedRatio) != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static BigDecimal ratioOf(BigDecimal amount, BigDecimal totalAmount) {
+        return amount.divide(totalAmount, Share.RATIO_SCALE, RoundingMode.HALF_EVEN);
+    }
+
+    private ShareOutput createShare(ResolvedShareTarget target, Instant now) {
+        String walletId = target.walletId();
+        String ownerId = target.ownerId();
+        Currency currency = resolveCurrency(target.currency());
+        Money totalAmount = Money.of(target.totalAmount(), currency);
+        Money ownerShare = Money.of(target.ownerShare(), currency);
+        Money sourceTotal = resolveSourceTotal(target);
+        validateSourceTotal(sourceTotal, totalAmount, target.sourceType(), target.sourceId());
+
+        List<Share.ShareQuotaAllocation> quotaAllocations = resolveQuotaAllocations(target, currency);
         Share created = Share.create(
-                input.walletId(),
-                input.sourceType(),
-                input.sourceId(),
+                walletId,
+                target.sourceType(),
+                target.sourceId(),
                 totalAmount,
                 ownerShare,
                 quotaAllocations,
-                input.ownerId(),
-                now
+                ownerId,
+                now,
+                target.originSourceType(),
+                target.originSourceId()
         );
 
         Share savedShare = shareRepository.save(created);
 
-        boolean isExpenseSource = input.sourceType() == br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType.EXPENSE;
-        Expense expenseAccumulator = isExpenseSource ? findExpense(input.sourceId(), input.ownerId()) : null;
-        String expenseIdForPayment = isExpenseSource ? input.sourceId() : null;
+        boolean isExpenseSource = target.sourceType() == ShareSourceType.EXPENSE;
+        Expense expenseAccumulator = isExpenseSource ? findExpense(target.sourceId(), ownerId) : null;
+        String expenseIdForPayment = isExpenseSource ? target.sourceId() : null;
 
         Instant paymentDate = now;
 
@@ -120,12 +215,12 @@ public class SaveShareUseCase implements SaveShareBoundary {
                     paymentDate,
                     "shared payer quota for " + allocation.payerId(),
                     expenseIdForPayment,
-                    input.walletId(),
+                    walletId,
                     null,
                     allocation.payerId(),
                     savedShare.getId(),
                     FlagEnum.NONE,
-                    input.ownerId()
+                    ownerId
             );
             Payment savedPayerPayment = paymentRepository.save(payerPayment);
             paymentByPayerId.put(allocation.payerId(), savedPayerPayment.getId());
@@ -141,16 +236,20 @@ public class SaveShareUseCase implements SaveShareBoundary {
             expenseRepository.save(expenseAccumulator);
         }
 
-        if (input.sourceType() == br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType.INSTALLMENT) {
-            cascadeInstallmentExpense(input, savedShare);
+        // Runs for the direct INSTALLMENT flow AND the resolved-from-child flow alike
+        // (both produce target.sourceType() == INSTALLMENT) — this is what makes C1
+        // work for the child entry point: it reduces the child's persisted cost/remaining
+        // to installmentValue * ownerRatio, which is what the source-month wallet deducts.
+        if (target.sourceType() == ShareSourceType.INSTALLMENT) {
+            cascadeInstallmentExpense(target, savedShare);
         }
 
         Share shareWithPayments = savedShare.appendPayments(null, paymentByPayerId);
         Share persisted = shareRepository.save(shareWithPayments);
-        log.info("share created: shareId={} ownerId={} sourceType={} sourceId={} paymentIds={}",
-                persisted.getId(), input.ownerId(), input.sourceType(), input.sourceId(),
-                persisted.getPaymentIds());
-        return ShareOutputAssembler.from(persisted, payerRepository, input.ownerId(),
+        log.info("share created: shareId={} ownerId={} sourceType={} sourceId={} originSourceType={} originSourceId={} paymentIds={}",
+                persisted.getId(), ownerId, target.sourceType(), target.sourceId(),
+                target.originSourceType(), target.originSourceId(), persisted.getPaymentIds());
+        return ShareOutputAssembler.from(persisted, payerRepository, ownerId,
                 new ShareSourceRepositories(expenseRepository, installmentRepository, subscriptionRepository));
     }
 
@@ -167,12 +266,12 @@ public class SaveShareUseCase implements SaveShareBoundary {
      * {@code InstallmentOutput.effectiveInstallmentValue}, so this method is a
      * no-op for them.</p>
      */
-    private void cascadeInstallmentExpense(ShareInput input, Share savedShare) {
-        Installment installment = findInstallment(input.sourceId(), input.ownerId());
+    private void cascadeInstallmentExpense(ResolvedShareTarget target, Share savedShare) {
+        Installment installment = findInstallment(target.sourceId(), target.ownerId());
         if (!installment.hasPerMonthExpense()) {
             return;
         }
-        expenseRepository.findByInstallmentId(installment.getId(), input.ownerId())
+        expenseRepository.findByInstallmentId(installment.getId(), target.ownerId())
                 .ifPresent(existing -> {
                     Money effectiveInstallmentValue = Money.of(
                             installment.getInstallmentValue().amount()
@@ -193,36 +292,36 @@ public class SaveShareUseCase implements SaveShareBoundary {
                             existing.getFlag(),
                             false,
                             installment.getId(),
-                            input.ownerId(),
+                            target.ownerId(),
                             existing.getTagIds()
                     );
                     expenseRepository.save(updated);
                 });
     }
 
-    private List<Share.ShareQuotaAllocation> resolveQuotaAllocations(ShareInput input, Currency currency) {
-        if (input.quotas() == null || input.quotas().isEmpty()) {
+    private List<Share.ShareQuotaAllocation> resolveQuotaAllocations(ResolvedShareTarget target, Currency currency) {
+        if (target.quotas() == null || target.quotas().isEmpty()) {
             throw new IllegalArgumentException("quotas must not be empty");
         }
-        List<Share.ShareQuotaAllocation> allocations = new ArrayList<>(input.quotas().size());
-        for (ShareQuotaInput quota : input.quotas()) {
-            String payerId = resolvePayerId(quota, input.walletId(), input.ownerId(), input.sourceType());
+        List<Share.ShareQuotaAllocation> allocations = new ArrayList<>(target.quotas().size());
+        for (ResolvedShareTarget.ResolvedShareQuota quota : target.quotas()) {
+            String payerId = resolvePayerId(quota, target.walletId(), target.ownerId(), target.sourceType());
             Money amount = Money.of(Objects.requireNonNull(quota.amount(), "quota amount must not be null"), currency);
             allocations.add(new Share.ShareQuotaAllocation(payerId, amount));
         }
         return allocations;
     }
 
-    private String resolvePayerId(ShareQuotaInput quota,
+    private String resolvePayerId(ResolvedShareTarget.ResolvedShareQuota quota,
                                   String walletId,
                                   String ownerId,
-                                  br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType sourceType) {
+                                  ShareSourceType sourceType) {
         boolean hasPayerId = quota.payerId() != null && !quota.payerId().isBlank();
         boolean hasTransient = quota.transient_() != null;
         if (hasPayerId == hasTransient) {
             throw new IllegalArgumentException("exactly one of payerId or transient_ must be set");
         }
-        boolean isInstallmentShare = sourceType == br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType.INSTALLMENT;
+        boolean isInstallmentShare = sourceType == ShareSourceType.INSTALLMENT;
         if (hasPayerId) {
             br.com.casellisoftware.budgetmanager.domain.payer.Payer payer = payerRepository.findById(quota.payerId(), ownerId)
                     .orElseThrow(() -> new PayerNotFoundException(quota.payerId()));
@@ -242,11 +341,11 @@ public class SaveShareUseCase implements SaveShareBoundary {
         );
     }
 
-    private Money resolveSourceTotal(ShareInput input) {
-        return switch (input.sourceType()) {
-            case EXPENSE -> findExpense(input.sourceId(), input.ownerId()).getCost();
-            case SUBSCRIPTION -> findSubscription(input.sourceId(), input.ownerId()).resolveAmount(YearMonth.now(clock));
-            case INSTALLMENT -> findInstallment(input.sourceId(), input.ownerId()).getOriginalValue();
+    private Money resolveSourceTotal(ResolvedShareTarget target) {
+        return switch (target.sourceType()) {
+            case EXPENSE -> findExpense(target.sourceId(), target.ownerId()).getCost();
+            case SUBSCRIPTION -> findSubscription(target.sourceId(), target.ownerId()).resolveAmount(YearMonth.now(clock));
+            case INSTALLMENT -> findInstallment(target.sourceId(), target.ownerId()).getOriginalValue();
         };
     }
 

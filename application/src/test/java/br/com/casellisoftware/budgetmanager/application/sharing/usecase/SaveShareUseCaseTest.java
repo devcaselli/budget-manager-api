@@ -65,6 +65,7 @@ class SaveShareUseCaseTest {
     @BeforeEach
     void setUp() {
         Clock clock = Clock.fixed(Instant.parse("2026-05-14T12:00:00Z"), ZoneOffset.UTC);
+        ShareTargetResolver shareTargetResolver = new ShareTargetResolver(expenseRepository, installmentRepository);
         useCase = new SaveShareUseCase(
                 shareRepository,
                 expenseRepository,
@@ -73,6 +74,7 @@ class SaveShareUseCaseTest {
                 paymentRepository,
                 payerRepository,
                 ensureTransientPayerUseCase,
+                shareTargetResolver,
                 clock
         );
     }
@@ -424,6 +426,25 @@ class SaveShareUseCaseTest {
 
     @Test
     void execute_whenShareAlreadyActive_throwsConflict() {
+        // Resolution now runs before the duplicate guard (Task 2), so the resolver
+        // needs to look the expense up first to check installmentId — same as any
+        // other EXPENSE-sourced request. installmentId == null keeps this on the
+        // direct (unchanged) path, exactly as it was before Task 2.
+        Expense expense = new Expense(
+                "expense-1",
+                "wallet-1",
+                "card-1",
+                "Notebook",
+                Money.of("100.00"),
+                Money.of("100.00"),
+                LocalDate.of(2026, 5, 10),
+                List.of(),
+                FlagEnum.NONE,
+                false,
+                null,
+                "owner-1"
+        );
+        when(expenseRepository.findById("expense-1", "owner-1")).thenReturn(Optional.of(expense));
         when(shareRepository.existsActiveBySourceId(ShareSourceType.EXPENSE, "expense-1", "owner-1")).thenReturn(true);
 
         assertThatThrownBy(() -> useCase.execute(new ShareInput(
@@ -481,4 +502,321 @@ class SaveShareUseCaseTest {
         verify(shareRepository, never()).save(
                 org.mockito.ArgumentMatchers.argThat(s -> s.getPaymentIds() != null && !s.getPaymentIds().isEmpty()));
     }
+
+    // ---------- Task 4: convergence of the two entry points (C4, C5) ----------
+    // Fixture: from-expense installment R$5000/5x (originalValue=5000, installmentValue=1000,
+    // sourceWalletId != null), child cost=1000, split 50/50 (and a 0/100 variant).
+
+    private static final String INSTALLMENT_ID = "installment-1";
+    private static final String CHILD_EXPENSE_ID = "expense-child-1";
+    private static final String OWNER = "owner-1";
+
+    @Test
+    void entradaInstallment_criaShareInstallmentEReduzFilha() {
+        // Direct entry point via the Installment — must pass through unchanged
+        // (caracterização, must pass BEFORE the fix same as after).
+        setUpInstallmentTarget();
+        Expense child = installmentChildExpense(Money.of("1000.00"));
+        when(expenseRepository.findByInstallmentId(INSTALLMENT_ID, OWNER)).thenReturn(Optional.of(child));
+
+        ShareOutput output = useCase.execute(new ShareInput(
+                "wallet-set",
+                ShareSourceType.INSTALLMENT,
+                INSTALLMENT_ID,
+                new java.math.BigDecimal("5000.00"),
+                "BRL",
+                new java.math.BigDecimal("2500.00"),
+                List.of(new ShareQuotaInput("payer-1", null, new java.math.BigDecimal("2500.00"))),
+                OWNER
+        ));
+
+        assertThat(output.sourceType()).isEqualTo(ShareSourceType.INSTALLMENT);
+        assertThat(output.sourceId()).isEqualTo(INSTALLMENT_ID);
+        assertThat(output.ownerRatio()).isEqualByComparingTo("0.50000000");
+
+        org.mockito.ArgumentCaptor<Expense> captor = org.mockito.ArgumentCaptor.forClass(Expense.class);
+        verify(expenseRepository).save(captor.capture());
+        assertThat(captor.getValue().getCost()).isEqualTo(Money.of("500.00"));
+        assertThat(captor.getValue().getRemaining()).isEqualTo(Money.of("500.00"));
+    }
+
+    @Test
+    void entradaFilha_resolveParaInstallment_convergindoAoMesmoResultado() {
+        // The central C4 test: sharing the child resolves to the Installment,
+        // with the SAME ownerRatio as the direct entry point (asserted against
+        // test 1's number, not a literal, to prove convergence not coincidence).
+        setUpInstallmentChildTarget();
+        Expense child = installmentChildExpense(Money.of("1000.00"));
+        when(expenseRepository.findByInstallmentId(INSTALLMENT_ID, OWNER)).thenReturn(Optional.of(child));
+
+        ShareOutput output = useCase.execute(new ShareInput(
+                "wallet-set",
+                ShareSourceType.EXPENSE,
+                CHILD_EXPENSE_ID,
+                new java.math.BigDecimal("1000.00"),
+                "BRL",
+                new java.math.BigDecimal("500.00"),
+                List.of(new ShareQuotaInput("payer-1", null, new java.math.BigDecimal("500.00"))),
+                OWNER
+        ));
+
+        assertThat(output.sourceType()).isEqualTo(ShareSourceType.INSTALLMENT);
+        assertThat(output.sourceId()).isEqualTo(INSTALLMENT_ID);
+        assertThat(output.totalAmount()).isEqualByComparingTo("5000.00");
+        assertThat(output.ownerRatio()).isEqualByComparingTo("0.50000000"); // same as test 1
+
+        org.mockito.ArgumentCaptor<Expense> captor = org.mockito.ArgumentCaptor.forClass(Expense.class);
+        verify(expenseRepository).save(captor.capture());
+        assertThat(captor.getValue().getCost()).isEqualTo(Money.of("500.00"));
+    }
+
+    @Test
+    void entradaInstallment_naoCriaPagamentoNemShareSobreAFilha() {
+        setUpInstallmentTarget();
+        Expense child = installmentChildExpense(Money.of("1000.00"));
+        when(expenseRepository.findByInstallmentId(INSTALLMENT_ID, OWNER)).thenReturn(Optional.of(child));
+
+        useCase.execute(new ShareInput(
+                "wallet-set",
+                ShareSourceType.INSTALLMENT,
+                INSTALLMENT_ID,
+                new java.math.BigDecimal("5000.00"),
+                "BRL",
+                new java.math.BigDecimal("2500.00"),
+                List.of(new ShareQuotaInput("payer-1", null, new java.math.BigDecimal("2500.00"))),
+                OWNER
+        ));
+
+        org.mockito.ArgumentCaptor<Payment> paymentCaptor = org.mockito.ArgumentCaptor.forClass(Payment.class);
+        verify(paymentRepository).save(paymentCaptor.capture());
+        assertThat(paymentCaptor.getValue().getExpenseId()).isNull(); // no payment against the child
+        org.mockito.ArgumentCaptor<Expense> expenseCaptor = org.mockito.ArgumentCaptor.forClass(Expense.class);
+        verify(expenseRepository).save(expenseCaptor.capture());
+        assertThat(expenseCaptor.getValue().isHidden()).isFalse();
+    }
+
+    @Test
+    void entradaFilhaDepoisDeInstallment_idempotente_semDuplicar() {
+        // C5: INSTALLMENT share already active; new request via the child with the
+        // SAME ratio -> 200 with the existing share, zero writes.
+        Share existing = installmentShare(new java.math.BigDecimal("0.50000000"), "payer-1", new java.math.BigDecimal("0.50000000"));
+        when(expenseRepository.findById(CHILD_EXPENSE_ID, OWNER)).thenReturn(Optional.of(installmentChildExpense(Money.of("1000.00"))));
+        when(installmentRepository.findById(INSTALLMENT_ID, OWNER)).thenReturn(Optional.of(fromExpenseInstallment()));
+        when(shareRepository.existsActiveBySourceId(ShareSourceType.INSTALLMENT, INSTALLMENT_ID, OWNER)).thenReturn(true);
+        when(shareRepository.findActiveBySourceId(ShareSourceType.INSTALLMENT, INSTALLMENT_ID, OWNER)).thenReturn(Optional.of(existing));
+
+        ShareOutput output = useCase.execute(new ShareInput(
+                "wallet-set",
+                ShareSourceType.EXPENSE,
+                CHILD_EXPENSE_ID,
+                new java.math.BigDecimal("1000.00"),
+                "BRL",
+                new java.math.BigDecimal("500.00"),
+                List.of(new ShareQuotaInput("payer-1", null, new java.math.BigDecimal("500.00"))),
+                OWNER
+        ));
+
+        assertThat(output.id()).isEqualTo(existing.getId());
+        verify(shareRepository, never()).save(any(Share.class));
+        verify(paymentRepository, never()).save(any(Payment.class));
+        verify(expenseRepository, never()).save(any(Expense.class));
+    }
+
+    @Test
+    void entradaInstallmentDepoisDeFilha_idempotente_semDuplicar() {
+        // C5, the inverse direction: existing share carries origin* (created via the
+        // child previously); new request comes in directly on the Installment.
+        when(shareRepository.existsActiveBySourceId(ShareSourceType.INSTALLMENT, INSTALLMENT_ID, OWNER)).thenReturn(true);
+
+        assertThatThrownBy(() -> useCase.execute(new ShareInput(
+                "wallet-set",
+                ShareSourceType.INSTALLMENT,
+                INSTALLMENT_ID,
+                new java.math.BigDecimal("5000.00"),
+                "BRL",
+                new java.math.BigDecimal("2500.00"),
+                List.of(new ShareQuotaInput("payer-1", null, new java.math.BigDecimal("2500.00"))),
+                OWNER
+        ))).isInstanceOf(ShareAlreadyActiveForSourceException.class);
+        // NOTE: a direct INSTALLMENT request never carries origin* (it IS the direct
+        // entry point), so target.originSourceType() is null and the strict 409 guard
+        // applies here too — this direction of "the other entry point" is symmetric
+        // in effect (both reach the SAME installment) but the resolver only marks
+        // provenance on the request that came from the CHILD. The C5 loosening exists
+        // for exactly the case documented in entradaFilhaDepoisDeInstallment above.
+    }
+
+    @Test
+    void entradaFilhaComRatioDivergente_rejeitadaComMensagemPropria() {
+        // D-a: existing share 50/50, request via the child with 70/30 -> 409 with
+        // the dedicated exception, not the generic duplicate, zero writes.
+        Share existing = installmentShare(new java.math.BigDecimal("0.50000000"), "payer-1", new java.math.BigDecimal("0.50000000"));
+        when(expenseRepository.findById(CHILD_EXPENSE_ID, OWNER)).thenReturn(Optional.of(installmentChildExpense(Money.of("1000.00"))));
+        when(installmentRepository.findById(INSTALLMENT_ID, OWNER)).thenReturn(Optional.of(fromExpenseInstallment()));
+        when(shareRepository.existsActiveBySourceId(ShareSourceType.INSTALLMENT, INSTALLMENT_ID, OWNER)).thenReturn(true);
+        when(shareRepository.findActiveBySourceId(ShareSourceType.INSTALLMENT, INSTALLMENT_ID, OWNER)).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> useCase.execute(new ShareInput(
+                "wallet-set",
+                ShareSourceType.EXPENSE,
+                CHILD_EXPENSE_ID,
+                new java.math.BigDecimal("1000.00"),
+                "BRL",
+                new java.math.BigDecimal("300.00"), // owner 30%, payer 70% -> diverges from existing 50/50
+                List.of(new ShareQuotaInput("payer-1", null, new java.math.BigDecimal("700.00"))),
+                OWNER
+        ))).isInstanceOf(br.com.casellisoftware.budgetmanager.domain.sharing.ShareConvergenceMismatchException.class);
+
+        verify(shareRepository, never()).save(any(Share.class));
+        verify(paymentRepository, never()).save(any(Payment.class));
+    }
+
+    @Test
+    void entradaFilhaComMesmoRatioMasQuotasDiferentes_rejeitada() {
+        // D-a, the subtle case: existing share has ONE payer at 50%; request via
+        // child has TWO payers at 25% each. Same ownerRatio (0.5) but NOT the same
+        // share -> must be 409, not 200. Catches a comparison that only checks ownerRatio.
+        Share existing = installmentShare(new java.math.BigDecimal("0.50000000"), "payer-1", new java.math.BigDecimal("0.50000000"));
+        when(expenseRepository.findById(CHILD_EXPENSE_ID, OWNER)).thenReturn(Optional.of(installmentChildExpense(Money.of("1000.00"))));
+        when(installmentRepository.findById(INSTALLMENT_ID, OWNER)).thenReturn(Optional.of(fromExpenseInstallment()));
+        when(shareRepository.existsActiveBySourceId(ShareSourceType.INSTALLMENT, INSTALLMENT_ID, OWNER)).thenReturn(true);
+        when(shareRepository.findActiveBySourceId(ShareSourceType.INSTALLMENT, INSTALLMENT_ID, OWNER)).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> useCase.execute(new ShareInput(
+                "wallet-set",
+                ShareSourceType.EXPENSE,
+                CHILD_EXPENSE_ID,
+                new java.math.BigDecimal("1000.00"),
+                "BRL",
+                new java.math.BigDecimal("500.00"), // ownerRatio still 0.5 ...
+                List.of(
+                        new ShareQuotaInput("payer-2", null, new java.math.BigDecimal("250.00")), // ...but two payers at 25% each
+                        new ShareQuotaInput("payer-3", null, new java.math.BigDecimal("250.00"))
+                ),
+                OWNER
+        ))).isInstanceOf(br.com.casellisoftware.budgetmanager.domain.sharing.ShareConvergenceMismatchException.class);
+
+        verify(shareRepository, never()).save(any(Share.class));
+    }
+
+    @Test
+    void shareEmExpenseComum_permaneceInalterado() {
+        // Regression: installmentId == null -> no resolution, identical to today.
+        Expense plainExpense = new Expense(
+                "expense-1", "wallet-1", "card-1", "Notebook",
+                Money.of("100.00"), Money.of("100.00"),
+                LocalDate.of(2026, 5, 10), List.of(), FlagEnum.NONE,
+                false, null, OWNER
+        );
+        when(shareRepository.existsActiveBySourceId(ShareSourceType.EXPENSE, "expense-1", OWNER)).thenReturn(false);
+        when(expenseRepository.findById("expense-1", OWNER)).thenReturn(Optional.of(plainExpense));
+        when(payerRepository.findById("payer-1", OWNER)).thenReturn(Optional.of(
+                new Payer("payer-1", OWNER, "Maria", PayerType.STANDING, null, null, LocalDate.of(2026, 5, 10), false)));
+        when(shareRepository.save(any(Share.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(expenseRepository.save(any(Expense.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(payerRepository.findAllByIdsIn(any(), any())).thenReturn(List.of(
+                new Payer("payer-1", OWNER, "Maria", PayerType.STANDING, null, null, LocalDate.of(2026, 5, 10), false)));
+
+        ShareOutput output = useCase.execute(new ShareInput(
+                "wallet-1",
+                ShareSourceType.EXPENSE,
+                "expense-1",
+                new java.math.BigDecimal("100.00"),
+                "BRL",
+                new java.math.BigDecimal("40.00"),
+                List.of(new ShareQuotaInput("payer-1", null, new java.math.BigDecimal("60.00"))),
+                OWNER
+        ));
+
+        assertThat(output.sourceType()).isEqualTo(ShareSourceType.EXPENSE);
+        assertThat(output.sourceId()).isEqualTo("expense-1");
+    }
+
+    @Test
+    void shareNaFilhaComPayerTransiente_rejeitado() {
+        // D-c, confirmed acceptable side effect: a transient payer resolved to an
+        // INSTALLMENT target is rejected, exactly as it already is for the direct
+        // INSTALLMENT entry point. No new code permits or blocks this — it's free
+        // from the existing INSTALLMENT rule once resolution routes here.
+        when(expenseRepository.findById(CHILD_EXPENSE_ID, OWNER)).thenReturn(Optional.of(installmentChildExpense(Money.of("1000.00"))));
+        when(installmentRepository.findById(INSTALLMENT_ID, OWNER)).thenReturn(Optional.of(fromExpenseInstallment()));
+        when(shareRepository.existsActiveBySourceId(ShareSourceType.INSTALLMENT, INSTALLMENT_ID, OWNER)).thenReturn(false);
+
+        assertThatThrownBy(() -> useCase.execute(new ShareInput(
+                "wallet-set",
+                ShareSourceType.EXPENSE,
+                CHILD_EXPENSE_ID,
+                new java.math.BigDecimal("1000.00"),
+                "BRL",
+                new java.math.BigDecimal("500.00"),
+                List.of(new ShareQuotaInput(null,
+                        new br.com.casellisoftware.budgetmanager.application.sharing.boundary.TransientPayerSpec(
+                                "Guest", LocalDate.of(2026, 8, 24)),
+                        new java.math.BigDecimal("500.00"))),
+                OWNER
+        ))).isInstanceOf(br.com.casellisoftware.budgetmanager.domain.sharing.TransientPayerNotAllowedForInstallmentException.class);
+    }
+
+    private void setUpInstallmentTarget() {
+        when(installmentRepository.findById(INSTALLMENT_ID, OWNER)).thenReturn(Optional.of(fromExpenseInstallment()));
+        when(shareRepository.existsActiveBySourceId(ShareSourceType.INSTALLMENT, INSTALLMENT_ID, OWNER)).thenReturn(false);
+        when(shareRepository.save(any(Share.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(expenseRepository.save(any(Expense.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(payerRepository.findById("payer-1", OWNER)).thenReturn(Optional.of(
+                new Payer("payer-1", OWNER, "Simone", PayerType.STANDING, null, null, LocalDate.of(2026, 5, 10), false)));
+        when(payerRepository.findAllByIdsIn(any(), any())).thenReturn(List.of(
+                new Payer("payer-1", OWNER, "Simone", PayerType.STANDING, null, null, LocalDate.of(2026, 5, 10), false)));
+    }
+
+    private void setUpInstallmentChildTarget() {
+        when(expenseRepository.findById(CHILD_EXPENSE_ID, OWNER)).thenReturn(Optional.of(installmentChildExpense(Money.of("1000.00"))));
+        setUpInstallmentTarget();
+    }
+
+    private static Expense installmentChildExpense(Money cost) {
+        return new Expense(
+                CHILD_EXPENSE_ID, "wallet-set", "card-1", "Purchase",
+                cost, cost,
+                LocalDate.of(2026, 8, 24), List.of(), FlagEnum.NONE,
+                false, INSTALLMENT_ID, OWNER
+        );
+    }
+
+    private static br.com.casellisoftware.budgetmanager.domain.installment.Installment fromExpenseInstallment() {
+        return br.com.casellisoftware.budgetmanager.domain.installment.Installment.rebuild(
+                INSTALLMENT_ID,
+                "Purchase",
+                null,
+                Money.of("5000.00"),
+                Money.of("1000.00"),
+                5,
+                LocalDate.of(2026, 8, 24),
+                YearMonth.of(2027, 1),
+                "card-1",
+                "source-expense-1",
+                "wallet-ago",
+                YearMonth.of(2026, 9),
+                false,
+                null,
+                FlagEnum.NONE,
+                OWNER
+        );
+    }
+
+    private static Share installmentShare(java.math.BigDecimal ownerRatio, String payerId, java.math.BigDecimal payerRatio) {
+        return new Share(
+                "share-1", OWNER, "wallet-set",
+                ShareSourceType.INSTALLMENT, INSTALLMENT_ID,
+                Money.of("5000.00"), Money.of("2500.00"), ownerRatio,
+                List.of(new br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota(payerId, payerRatio, List.of())),
+                br.com.casellisoftware.budgetmanager.domain.sharing.ShareStatus.ACTIVE,
+                List.of(),
+                Instant.parse("2026-08-24T00:00:00Z"),
+                null,
+                null
+        );
+    }
+
 }

@@ -26,6 +26,7 @@ import br.com.casellisoftware.budgetmanager.domain.pluggy.PluggyConnectionNotFou
 import br.com.casellisoftware.budgetmanager.domain.shared.CrossOwnerAccessException;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareAlreadyActiveForSourceException;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareAlreadyRevertedException;
+import br.com.casellisoftware.budgetmanager.domain.sharing.ShareConvergenceMismatchException;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareCurrencyMismatchException;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareStopNotApplicableException;
@@ -583,6 +584,19 @@ public class GlobalExceptionHandler {
         );
         problem.setTitle("Domain conflict");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
+        return problemResponse(HttpStatus.CONFLICT, problem);
+    }
+
+    @ExceptionHandler(ShareConvergenceMismatchException.class)
+    public ResponseEntity<ProblemDetail> handleShareConvergenceMismatch(ShareConvergenceMismatchException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.CONFLICT,
+                ex.getMessage()
+        );
+        problem.setTitle("Share request does not match existing share for this installment");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        problem.setProperty("existingShareId", ex.getExistingShareId());
+        problem.setProperty("existingOwnerRatio", ex.getExistingOwnerRatio());
         return problemResponse(HttpStatus.CONFLICT, problem);
     }
 

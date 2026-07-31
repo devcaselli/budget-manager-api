@@ -15,6 +15,7 @@ import br.com.casellisoftware.budgetmanager.application.sharing.usecase.FindWall
 import br.com.casellisoftware.budgetmanager.application.sharing.usecase.InstallmentExpenseRestorer;
 import br.com.casellisoftware.budgetmanager.application.sharing.usecase.RevertShareUseCase;
 import br.com.casellisoftware.budgetmanager.application.sharing.usecase.SaveShareUseCase;
+import br.com.casellisoftware.budgetmanager.application.sharing.usecase.ShareTargetResolver;
 import br.com.casellisoftware.budgetmanager.application.sharing.usecase.StopWalletShareUseCase;
 import br.com.casellisoftware.budgetmanager.application.wallet.boundary.FindWalletDomainByIdBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalRevertShareBoundary;
@@ -35,6 +36,12 @@ import java.time.Clock;
 public class SharingBeanConfiguration {
 
     @Bean
+    public ShareTargetResolver shareTargetResolver(ExpenseRepository expenseRepository,
+                                                    InstallmentRepository installmentRepository) {
+        return new ShareTargetResolver(expenseRepository, installmentRepository);
+    }
+
+    @Bean
     public SaveShareBoundary saveShareBoundary(ShareRepository shareRepository,
                                                ExpenseRepository expenseRepository,
                                                SubscriptionRepository subscriptionRepository,
@@ -42,6 +49,7 @@ public class SharingBeanConfiguration {
                                                PaymentRepository paymentRepository,
                                                PayerRepository payerRepository,
                                                EnsureTransientPayerUseCase ensureTransientPayerUseCase,
+                                               ShareTargetResolver shareTargetResolver,
                                                Clock clock) {
         SaveShareUseCase useCase = new SaveShareUseCase(
                 shareRepository,
@@ -51,6 +59,7 @@ public class SharingBeanConfiguration {
                 paymentRepository,
                 payerRepository,
                 ensureTransientPayerUseCase,
+                shareTargetResolver,
                 clock
         );
         return new TransactionalSaveShareBoundary(useCase);
