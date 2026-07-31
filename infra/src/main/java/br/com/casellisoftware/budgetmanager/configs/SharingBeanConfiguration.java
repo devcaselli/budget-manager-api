@@ -12,6 +12,7 @@ import br.com.casellisoftware.budgetmanager.application.sharing.usecase.FindActi
 import br.com.casellisoftware.budgetmanager.application.sharing.usecase.FindAllSharesByOwnerUseCase;
 import br.com.casellisoftware.budgetmanager.application.sharing.usecase.FindShareByIdUseCase;
 import br.com.casellisoftware.budgetmanager.application.sharing.usecase.FindWalletSharesUseCase;
+import br.com.casellisoftware.budgetmanager.application.sharing.usecase.InstallmentExpenseRestorer;
 import br.com.casellisoftware.budgetmanager.application.sharing.usecase.RevertShareUseCase;
 import br.com.casellisoftware.budgetmanager.application.sharing.usecase.SaveShareUseCase;
 import br.com.casellisoftware.budgetmanager.application.sharing.usecase.StopWalletShareUseCase;
@@ -56,14 +57,21 @@ public class SharingBeanConfiguration {
     }
 
     @Bean
+    public InstallmentExpenseRestorer installmentExpenseRestorer(InstallmentRepository installmentRepository,
+                                                                  ExpenseRepository expenseRepository,
+                                                                  Clock clock) {
+        return new InstallmentExpenseRestorer(installmentRepository, expenseRepository, clock);
+    }
+
+    @Bean
     public RevertShareBoundary revertShareBoundary(ShareRepository shareRepository,
                                                    PaymentRepository paymentRepository,
                                                    ExpenseRepository expenseRepository,
-                                                   br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository installmentRepository,
+                                                   InstallmentExpenseRestorer installmentExpenseRestorer,
                                                    Clock clock) {
         return new TransactionalRevertShareBoundary(
                 new RevertShareUseCase(shareRepository, paymentRepository, expenseRepository,
-                        installmentRepository, clock)
+                        installmentExpenseRestorer, clock)
         );
     }
 
@@ -110,9 +118,12 @@ public class SharingBeanConfiguration {
 
     @Bean
     public StopWalletShareBoundary stopWalletShareBoundary(ShareRepository shareRepository,
-                                                           FindWalletDomainByIdBoundary findWalletDomainByIdBoundary) {
+                                                           FindWalletDomainByIdBoundary findWalletDomainByIdBoundary,
+                                                           InstallmentRepository installmentRepository,
+                                                           InstallmentExpenseRestorer installmentExpenseRestorer) {
         return new TransactionalStopWalletShareBoundary(
-                new StopWalletShareUseCase(shareRepository, findWalletDomainByIdBoundary)
+                new StopWalletShareUseCase(shareRepository, findWalletDomainByIdBoundary,
+                        installmentRepository, installmentExpenseRestorer)
         );
     }
 }

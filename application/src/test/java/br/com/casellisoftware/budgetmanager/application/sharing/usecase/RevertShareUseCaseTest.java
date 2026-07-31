@@ -49,12 +49,19 @@ class RevertShareUseCaseTest {
 
     @BeforeEach
     void setUp() {
+        Clock clock = Clock.fixed(Instant.parse("2026-05-14T12:00:00Z"), ZoneOffset.UTC);
+        // Task 8: restoreInstallmentExpense moved out into InstallmentExpenseRestorer.
+        // Wired here with the same mocks so existing stubbing/assertions on
+        // installmentRepository/expenseRepository keep working unchanged — this
+        // is the delegation refactor, not a behavior change (see README, Task 6).
+        InstallmentExpenseRestorer installmentExpenseRestorer =
+                new InstallmentExpenseRestorer(installmentRepository, expenseRepository, clock);
         useCase = new RevertShareUseCase(
                 shareRepository,
                 paymentRepository,
                 expenseRepository,
-                installmentRepository,
-                Clock.fixed(Instant.parse("2026-05-14T12:00:00Z"), ZoneOffset.UTC)
+                installmentExpenseRestorer,
+                clock
         );
     }
 
