@@ -52,6 +52,13 @@ public class ShareDocument {
     private Instant revertedAt;
     private YearMonth stoppedFromMonth;
 
+    /**
+     * Provenance only — never read by calculators. See {@code Share.originSourceType}
+     * javadoc. Nullable and additive: existing documents remain valid without migration.
+     */
+    private String originSourceType;
+    private String originSourceId;
+
     @Version
     private Long version;
 }

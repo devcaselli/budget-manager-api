@@ -143,6 +143,24 @@ public final class Share {
     private final Instant revertedAt;
     private final YearMonth stoppedFromMonth;
 
+    /**
+     * Provenance, never calculation truth. Records which object the user
+     * actually clicked "share" on when it differs from {@link #sourceType}/
+     * {@link #sourceId} — e.g. the user shared an installment's expense-child,
+     * but the share is persisted against the parent Installment (the only
+     * object that spans every month). {@code null} when the share was created
+     * directly against its {@code sourceType}/{@code sourceId} (the common
+     * case), or when the entry point coincides with the calculation target.
+     *
+     * <p><b>Every calculator MUST keep reading {@code sourceType}/{@code sourceId}
+     * only.</b> {@code origin*} exists purely for display/audit — a future
+     * reader that starts computing from it would silently reintroduce the
+     * class of bug this field was added to fix. Paired with {@link #originSourceId}:
+     * either both are null or both are non-null.</p>
+     */
+    private final ShareSourceType originSourceType;
+    private final String originSourceId;
+
     public Share(String id,
                  String ownerId,
                  String walletId,
@@ -156,7 +174,9 @@ public final class Share {
                  List<String> paymentIds,
                  Instant createdAt,
                  Instant revertedAt,
-                 YearMonth stoppedFromMonth) {
+                 YearMonth stoppedFromMonth,
+                 ShareSourceType originSourceType,
+                 String originSourceId) {
         this.id = Objects.requireNonNull(id, "id must not be null");
         this.ownerId = requireNonBlank(ownerId, "ownerId");
         this.walletId = requireNonBlank(walletId, "walletId");
@@ -171,6 +191,8 @@ public final class Share {
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt must not be null");
         this.revertedAt = revertedAt;
         this.stoppedFromMonth = stoppedFromMonth;
+        this.originSourceType = originSourceType;
+        this.originSourceId = originSourceId;
 
         validateCurrency();
         validateAmounts();
@@ -181,6 +203,32 @@ public final class Share {
         if (this.stoppedFromMonth != null && this.sourceType == ShareSourceType.EXPENSE) {
             throw new IllegalArgumentException("stoppedFromMonth is only applicable to recurring sources");
         }
+        if ((this.originSourceType == null) != (this.originSourceId == null)) {
+            throw new IllegalArgumentException(
+                    "originSourceType and originSourceId must both be null or both be non-null");
+        }
+    }
+
+    /**
+     * Compatibility constructor for callers that don't carry provenance —
+     * {@code origin*} defaults to {@code null}.
+     */
+    public Share(String id,
+                 String ownerId,
+                 String walletId,
+                 ShareSourceType sourceType,
+                 String sourceId,
+                 Money totalAmount,
+                 Money ownerShare,
+                 BigDecimal ownerRatio,
+                 List<ShareQuota> quotas,
+                 ShareStatus status,
+                 List<String> paymentIds,
+                 Instant createdAt,
+                 Instant revertedAt,
+                 YearMonth stoppedFromMonth) {
+        this(id, ownerId, walletId, sourceType, sourceId, totalAmount, ownerShare, ownerRatio,
+                quotas, status, paymentIds, createdAt, revertedAt, stoppedFromMonth, null, null);
     }
 
     public static Share create(String walletId,
@@ -191,6 +239,27 @@ public final class Share {
                                List<ShareQuotaAllocation> quotaAllocations,
                                String ownerId,
                                Instant createdAt) {
+        return create(walletId, sourceType, sourceId, totalAmount, ownerShare, quotaAllocations,
+                ownerId, createdAt, null, null);
+    }
+
+    /**
+     * Same as {@link #create(String, ShareSourceType, String, Money, Money, List, String, Instant)},
+     * with explicit provenance ({@code originSourceType}/{@code originSourceId}) for shares
+     * resolved from a different entry point than their calculation target — see the
+     * field javadoc on {@link #originSourceType}. Pass {@code null}/{@code null} when the
+     * entry point IS the calculation target (the common case).
+     */
+    public static Share create(String walletId,
+                               ShareSourceType sourceType,
+                               String sourceId,
+                               Money totalAmount,
+                               Money ownerShare,
+                               List<ShareQuotaAllocation> quotaAllocations,
+                               String ownerId,
+                               Instant createdAt,
+                               ShareSourceType originSourceType,
+                               String originSourceId) {
         Objects.requireNonNull(quotaAllocations, "quotaAllocations must not be null");
         Objects.requireNonNull(createdAt, "createdAt must not be null");
         validateAllocationCurrencies(totalAmount, ownerShare, quotaAllocations);
@@ -237,7 +306,9 @@ public final class Share {
                 List.of(),
                 createdAt,
                 null,
-                null
+                null,
+                originSourceType,
+                originSourceId
         );
     }
 
@@ -284,7 +355,9 @@ public final class Share {
                 updatedPaymentIds,
                 this.createdAt,
                 this.revertedAt,
-                this.stoppedFromMonth
+                this.stoppedFromMonth,
+                this.originSourceType,
+                this.originSourceId
         );
     }
 
@@ -307,7 +380,9 @@ public final class Share {
                 this.paymentIds,
                 this.createdAt,
                 revertedAt,
-                this.stoppedFromMonth
+                this.stoppedFromMonth,
+                this.originSourceType,
+                this.originSourceId
         );
     }
 
@@ -350,7 +425,9 @@ public final class Share {
                 this.paymentIds,
                 this.createdAt,
                 this.revertedAt,
-                resolved
+                resolved,
+                this.originSourceType,
+                this.originSourceId
         );
     }
 
@@ -423,6 +500,14 @@ public final class Share {
 
     public YearMonth getStoppedFromMonth() {
         return stoppedFromMonth;
+    }
+
+    public ShareSourceType getOriginSourceType() {
+        return originSourceType;
+    }
+
+    public String getOriginSourceId() {
+        return originSourceId;
     }
 
     private static BigDecimal normalizeRatio(BigDecimal ratio) {

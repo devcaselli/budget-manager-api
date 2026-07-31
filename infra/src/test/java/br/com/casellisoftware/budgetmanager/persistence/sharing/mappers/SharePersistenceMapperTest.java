@@ -81,6 +81,8 @@ class SharePersistenceMapperTest {
                 CREATED_AT,
                 CREATED_AT.plusSeconds(60),
                 null,
+                null,
+                null,
                 null
         );
 
@@ -110,6 +112,43 @@ class SharePersistenceMapperTest {
 
         Share roundTripped = mapper.toDomain(document);
         assertThat(roundTripped.getStoppedFromMonth()).isNull();
+    }
+
+    @Test
+    void roundTripPreservesOriginProvenance() {
+        Share share = Share.create(
+                "wallet-1",
+                ShareSourceType.INSTALLMENT,
+                "installment-1",
+                Money.of(new BigDecimal("1000.00"), BRL),
+                Money.of(new BigDecimal("500.00"), BRL),
+                List.of(new Share.ShareQuotaAllocation("payer-1", Money.of(new BigDecimal("500.00"), BRL))),
+                "owner-1",
+                CREATED_AT,
+                ShareSourceType.EXPENSE,
+                "expense-child-1"
+        );
+
+        ShareDocument document = mapper.toDocument(share, null);
+        assertThat(document.getOriginSourceType()).isEqualTo("EXPENSE");
+        assertThat(document.getOriginSourceId()).isEqualTo("expense-child-1");
+
+        Share roundTripped = mapper.toDomain(document);
+        assertThat(roundTripped.getOriginSourceType()).isEqualTo(ShareSourceType.EXPENSE);
+        assertThat(roundTripped.getOriginSourceId()).isEqualTo("expense-child-1");
+    }
+
+    @Test
+    void roundTripPreservesNullOriginProvenance() {
+        Share share = activeShare(ShareSourceType.INSTALLMENT);
+
+        ShareDocument document = mapper.toDocument(share, null);
+        assertThat(document.getOriginSourceType()).isNull();
+        assertThat(document.getOriginSourceId()).isNull();
+
+        Share roundTripped = mapper.toDomain(document);
+        assertThat(roundTripped.getOriginSourceType()).isNull();
+        assertThat(roundTripped.getOriginSourceId()).isNull();
     }
 
     @Test

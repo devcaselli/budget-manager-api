@@ -36,6 +36,8 @@ public class SharePersistenceMapper {
                 share.getCreatedAt(),
                 share.getRevertedAt(),
                 share.getStoppedFromMonth(),
+                share.getOriginSourceType() == null ? null : share.getOriginSourceType().name(),
+                share.getOriginSourceId(),
                 version
         );
     }
@@ -58,7 +60,9 @@ public class SharePersistenceMapper {
                 document.getPaymentIds(),
                 document.getCreatedAt(),
                 document.getRevertedAt(),
-                document.getStoppedFromMonth()
+                document.getStoppedFromMonth(),
+                document.getOriginSourceType() == null ? null : ShareSourceType.valueOf(document.getOriginSourceType()),
+                document.getOriginSourceId()
         );
     }
 

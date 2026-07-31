@@ -157,6 +157,104 @@ class ShareTest {
         assertThat(withPayment.getStoppedFromMonth()).isEqualTo(YearMonth.of(2026, 6));
     }
 
+    // ---------- Task 1 (installment-share-expiry): origin provenance ----------
+
+    @Test
+    void create_withOriginProvenance_setsOriginFields() {
+        Share share = Share.create(
+                "wallet-1",
+                ShareSourceType.INSTALLMENT,
+                "installment-1",
+                Money.of("1000.00"),
+                Money.of("500.00"),
+                List.of(new Share.ShareQuotaAllocation("payer-1", Money.of("500.00"))),
+                "owner-1",
+                NOW,
+                ShareSourceType.EXPENSE,
+                "expense-child-1"
+        );
+
+        assertThat(share.getOriginSourceType()).isEqualTo(ShareSourceType.EXPENSE);
+        assertThat(share.getOriginSourceId()).isEqualTo("expense-child-1");
+    }
+
+    @Test
+    void create_withoutOriginProvenance_leavesOriginFieldsNull() {
+        Share share = subscriptionShare();
+
+        assertThat(share.getOriginSourceType()).isNull();
+        assertThat(share.getOriginSourceId()).isNull();
+    }
+
+    @Test
+    void constructor_rejectsInconsistentOriginPair_typeSetIdNull() {
+        assertThatThrownBy(() -> new Share(
+                "share-1", "owner-1", "wallet-1", ShareSourceType.INSTALLMENT, "installment-1",
+                Money.of("100.00"), Money.of("40.00"), new BigDecimal("0.40000000"),
+                List.of(new ShareQuota("payer-1", new BigDecimal("0.60000000"), List.of())),
+                ShareStatus.ACTIVE, List.of(), NOW, null, null,
+                ShareSourceType.EXPENSE, null
+        )).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("originSourceType and originSourceId must both be null or both be non-null");
+    }
+
+    @Test
+    void constructor_rejectsInconsistentOriginPair_idSetTypeNull() {
+        assertThatThrownBy(() -> new Share(
+                "share-1", "owner-1", "wallet-1", ShareSourceType.INSTALLMENT, "installment-1",
+                Money.of("100.00"), Money.of("40.00"), new BigDecimal("0.40000000"),
+                List.of(new ShareQuota("payer-1", new BigDecimal("0.60000000"), List.of())),
+                ShareStatus.ACTIVE, List.of(), NOW, null, null,
+                null, "expense-child-1"
+        )).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("originSourceType and originSourceId must both be null or both be non-null");
+    }
+
+    @Test
+    void revert_preservesOriginProvenance() {
+        Share share = shareWithOrigin();
+
+        Share reverted = share.revert(NOW);
+
+        assertThat(reverted.getOriginSourceType()).isEqualTo(ShareSourceType.EXPENSE);
+        assertThat(reverted.getOriginSourceId()).isEqualTo("expense-child-1");
+    }
+
+    @Test
+    void stopFrom_preservesOriginProvenance() {
+        Share share = shareWithOrigin();
+
+        Share stopped = share.stopFrom(YearMonth.of(2026, 6));
+
+        assertThat(stopped.getOriginSourceType()).isEqualTo(ShareSourceType.EXPENSE);
+        assertThat(stopped.getOriginSourceId()).isEqualTo("expense-child-1");
+    }
+
+    @Test
+    void appendPayments_preservesOriginProvenance() {
+        Share share = shareWithOrigin();
+
+        Share withPayment = share.appendPayments(null, java.util.Map.of("payer-1", "payment-1"));
+
+        assertThat(withPayment.getOriginSourceType()).isEqualTo(ShareSourceType.EXPENSE);
+        assertThat(withPayment.getOriginSourceId()).isEqualTo("expense-child-1");
+    }
+
+    private static Share shareWithOrigin() {
+        return Share.create(
+                "wallet-1",
+                ShareSourceType.INSTALLMENT,
+                "installment-1",
+                Money.of("1000.00"),
+                Money.of("500.00"),
+                List.of(new Share.ShareQuotaAllocation("payer-1", Money.of("500.00"))),
+                "owner-1",
+                NOW,
+                ShareSourceType.EXPENSE,
+                "expense-child-1"
+        );
+    }
+
     // ---------- Task 3 (Improvement Shares): scaled tolerance formulas ----------
     // See SaveShareUseCaseTest for the full worked example / rationale comment
     // (the percentage-mode rounding math that motivated these). These tests cover
