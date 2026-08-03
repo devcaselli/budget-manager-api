@@ -82,14 +82,15 @@ class PatchExpenseUseCaseTest {
         assertThat(saved.getName()).isEqualTo("dinner");
         assertThat(saved.getCost()).isEqualTo(Money.of("30.00"));
         assertThat(saved.getPurchaseDate()).isEqualTo(LocalDate.of(2026, 4, 22));
-        assertThat(saved.getRemaining()).isEqualTo(Money.of("10.00"));
+        // paidAmount = 25.00 - 10.00 = 15.00 is preserved: new remaining = 30.00 - 15.00 = 15.00 (B1 fix).
+        assertThat(saved.getRemaining()).isEqualTo(Money.of("15.00"));
         assertThat(saved.getPaymentIds()).containsExactly("payment-1");
 
         assertThat(output.id()).isEqualTo(saved.getId());
         assertThat(output.name()).isEqualTo(saved.getName());
         assertThat(output.cost()).isEqualByComparingTo("30.00");
         assertThat(output.purchaseDate()).isEqualTo(saved.getPurchaseDate());
-        assertThat(output.remaining()).isEqualByComparingTo("10.00");
+        assertThat(output.remaining()).isEqualByComparingTo("15.00");
         assertThat(output.paymentIds()).containsExactly("payment-1");
     }
 

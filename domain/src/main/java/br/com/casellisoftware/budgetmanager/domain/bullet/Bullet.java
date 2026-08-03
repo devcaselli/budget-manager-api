@@ -52,6 +52,20 @@ public final class Bullet implements FlagAware {
         return new Bullet(this.id, this.ownerId, this.description, this.budget, newRemaining, this.walletId, this.flag);
     }
 
+    /**
+     * Returns a new {@code Bullet} with {@code remaining} increased by {@code amount}.
+     * Caps at {@code budget} — refusing to credit above the original budget.
+     * Symmetric inverse of {@link #debit(Money)} used when reversing prior payments.
+     */
+    public Bullet credit(Money amount) {
+        Money newRemaining = this.remaining.creditBy(amount);
+        if (newRemaining.isGreaterThan(this.budget)) {
+            throw new IllegalArgumentException(
+                    "credit overflows bullet budget: " + newRemaining.amount() + " > " + this.budget.amount());
+        }
+        return new Bullet(this.id, this.ownerId, this.description, this.budget, newRemaining, this.walletId, this.flag);
+    }
+
     public Money consumed() {
         return this.budget.subtract(this.remaining);
     }

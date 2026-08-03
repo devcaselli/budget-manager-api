@@ -8,6 +8,7 @@ import br.com.casellisoftware.budgetmanager.domain.user.exception.UserNotFoundEx
 import br.com.casellisoftware.budgetmanager.domain.bullet.BulletNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.creditcard.CreditCardInUseException;
 import br.com.casellisoftware.budgetmanager.domain.creditcard.CreditCardNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseCostBelowPaidAmountException;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentAlreadyDeletedException;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentNotFoundException;
@@ -239,6 +240,17 @@ public class GlobalExceptionHandler {
         problem.setTitle("Expense not found");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
         return problemResponse(HttpStatus.NOT_FOUND, problem);
+    }
+
+    @ExceptionHandler(ExpenseCostBelowPaidAmountException.class)
+    public ResponseEntity<ProblemDetail> handleExpenseCostBelowPaidAmount(ExpenseCostBelowPaidAmountException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.UNPROCESSABLE_ENTITY,
+                ex.getMessage()
+        );
+        problem.setTitle("Expense cost below paid amount");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        return problemResponse(HttpStatus.UNPROCESSABLE_ENTITY, problem);
     }
 
     @ExceptionHandler(WalletNotFoundException.class)

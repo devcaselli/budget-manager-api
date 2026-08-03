@@ -251,4 +251,46 @@ class BulletTest {
 
         assertThat(bullet.consumed()).isEqualTo(Money.of("180.00"));
     }
+
+    @Test
+    void credit_increasesRemainingByAmount() {
+        Bullet bullet = new Bullet(
+                "bullet-1",
+                "rent",
+                Money.of("500.00"),
+                Money.of("320.00"),
+                "wallet-1"
+        );
+
+        Bullet credited = bullet.credit(Money.of("50.00"));
+
+        assertThat(credited.getRemaining()).isEqualTo(Money.of("370.00"));
+        assertThat(credited.getBudget()).isEqualTo(Money.of("500.00"));
+        assertThat(credited.getId()).isEqualTo("bullet-1");
+        assertThat(bullet.getRemaining()).isEqualTo(Money.of("320.00"));
+    }
+
+    @Test
+    void credit_rejectsAmountThatOverflowsBudget() {
+        Bullet bullet = new Bullet(
+                "bullet-1",
+                "rent",
+                Money.of("500.00"),
+                Money.of("480.00"),
+                "wallet-1"
+        );
+
+        assertThatThrownBy(() -> bullet.credit(Money.of("50.00")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("credit overflows bullet budget");
+    }
+
+    @Test
+    void debitAndCredit_areSymmetric() {
+        Bullet bullet = Bullet.create("rent", Money.of("500.00"), Money.of("500.00"), "wallet-1");
+
+        Bullet roundTripped = bullet.debit(Money.of("120.00")).credit(Money.of("120.00"));
+
+        assertThat(roundTripped.getRemaining()).isEqualTo(bullet.getRemaining());
+    }
 }
