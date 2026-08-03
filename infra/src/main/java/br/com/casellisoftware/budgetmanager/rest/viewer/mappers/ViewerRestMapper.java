@@ -3,6 +3,8 @@ package br.com.casellisoftware.budgetmanager.rest.viewer.mappers;
 import br.com.casellisoftware.budgetmanager.application.viewer.usecase.ExpenseViewerOutput;
 import br.com.casellisoftware.budgetmanager.application.viewer.usecase.InstallmentViewerOutput;
 import br.com.casellisoftware.budgetmanager.application.viewer.usecase.PaymentTraceLine;
+import br.com.casellisoftware.budgetmanager.application.viewer.usecase.SubscriptionVersionView;
+import br.com.casellisoftware.budgetmanager.application.viewer.usecase.SubscriptionViewerOutput;
 import br.com.casellisoftware.budgetmanager.application.viewer.usecase.TagLabel;
 import br.com.casellisoftware.budgetmanager.configs.mapstruct.ProjectMapper;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentProgressCalculator.InstallmentProgress;
@@ -12,6 +14,8 @@ import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.ExpenseViewerRespon
 import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.InstallmentProgressDto;
 import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.InstallmentViewerResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.PaymentTraceLineDto;
+import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.SubscriptionVersionViewDto;
+import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.SubscriptionViewerResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.TagLabelDto;
 import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.ViewerRefDto;
 import org.mapstruct.Mapper;
@@ -34,6 +38,10 @@ public interface ViewerRestMapper {
     ExpenseViewerResponseDto expenseViewerOutputToDto(ExpenseViewerOutput output);
 
     InstallmentViewerResponseDto installmentViewerOutputToDto(InstallmentViewerOutput output);
+
+    SubscriptionViewerResponseDto subscriptionViewerOutputToDto(SubscriptionViewerOutput output);
+
+    SubscriptionVersionViewDto toDto(SubscriptionVersionView version);
 
     PaymentTraceLineDto toDto(PaymentTraceLine line);
 
