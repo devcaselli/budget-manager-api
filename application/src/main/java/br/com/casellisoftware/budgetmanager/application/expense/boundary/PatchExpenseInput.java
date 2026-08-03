@@ -19,6 +19,11 @@ import java.util.Set;
  * <p>{@code details}: {@code null} means "not provided" (existing {@code details}
  * untouched) — scalar no-op semantics, matching {@code name}/{@code cost}/
  * {@code purchaseDate}/{@code flag}.</p>
+ *
+ * <p>{@code creditCardId}: {@code null} means "not provided" (existing {@code creditCardId}
+ * untouched) — scalar no-op semantics, matching {@code name}/{@code cost}/
+ * {@code purchaseDate}/{@code flag}/{@code details}. The use case validates that the id
+ * exists and belongs to {@code ownerId} before applying it — this record does not.</p>
  */
 public record PatchExpenseInput(
         String id,
@@ -28,22 +33,28 @@ public record PatchExpenseInput(
         FlagEnum flag,
         String ownerId,
         Set<String> tagIds,
-        String details
+        String details,
+        String creditCardId
 ) {
     public PatchExpenseInput(String id, String name, BigDecimal cost, LocalDate purchaseDate, FlagEnum flag,
+                             String ownerId, Set<String> tagIds, String details) {
+        this(id, name, cost, purchaseDate, flag, ownerId, tagIds, details, null);
+    }
+
+    public PatchExpenseInput(String id, String name, BigDecimal cost, LocalDate purchaseDate, FlagEnum flag,
                              String ownerId, Set<String> tagIds) {
-        this(id, name, cost, purchaseDate, flag, ownerId, tagIds, null);
+        this(id, name, cost, purchaseDate, flag, ownerId, tagIds, null, null);
     }
 
     public PatchExpenseInput(String id, String name, BigDecimal cost, LocalDate purchaseDate, FlagEnum flag) {
-        this(id, name, cost, purchaseDate, flag, AuthenticatedUser.LEGACY_OWNER_ID, null, null);
+        this(id, name, cost, purchaseDate, flag, AuthenticatedUser.LEGACY_OWNER_ID, null, null, null);
     }
 
     public PatchExpenseInput(String id, String name, BigDecimal cost, LocalDate purchaseDate) {
-        this(id, name, cost, purchaseDate, FlagEnum.NONE, AuthenticatedUser.LEGACY_OWNER_ID, null, null);
+        this(id, name, cost, purchaseDate, FlagEnum.NONE, AuthenticatedUser.LEGACY_OWNER_ID, null, null, null);
     }
 
     public PatchExpenseInput withOwnerId(String ownerId) {
-        return new PatchExpenseInput(id, name, cost, purchaseDate, flag, ownerId, tagIds, details);
+        return new PatchExpenseInput(id, name, cost, purchaseDate, flag, ownerId, tagIds, details, creditCardId);
     }
 }

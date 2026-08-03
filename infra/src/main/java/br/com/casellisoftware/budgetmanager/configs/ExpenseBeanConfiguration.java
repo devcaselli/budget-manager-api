@@ -82,8 +82,9 @@ public class ExpenseBeanConfiguration {
     }
 
     @Bean
-    public PatchExpenseUseCase patchExpenseUseCase(ExpenseRepository repository, TagRepository tagRepository) {
-        return new PatchExpenseUseCase(repository, tagRepository);
+    public PatchExpenseUseCase patchExpenseUseCase(ExpenseRepository repository, TagRepository tagRepository,
+                                                    FindCreditCardByIdBoundary findCreditCardByIdBoundary) {
+        return new PatchExpenseUseCase(repository, tagRepository, findCreditCardByIdBoundary);
     }
 
     @Bean

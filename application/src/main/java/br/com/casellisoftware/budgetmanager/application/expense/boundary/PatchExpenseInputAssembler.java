@@ -16,6 +16,7 @@ public final class PatchExpenseInputAssembler {
                 .withPurchaseDate(input.purchaseDate())
                 .withFlag(input.flag())
                 .withTagIds(input.tagIds())
-                .withDetails(input.details());
+                .withDetails(input.details())
+                .withCreditCardId(input.creditCardId());
     }
 }

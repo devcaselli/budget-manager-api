@@ -1,5 +1,6 @@
 package br.com.casellisoftware.budgetmanager.application.expense.usecase;
 
+import br.com.casellisoftware.budgetmanager.application.creditcard.boundary.FindCreditCardByIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.ExpenseOutput;
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.ExpenseOutputAssembler;
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.PatchExpenseBoundary;
@@ -23,10 +24,14 @@ public class PatchExpenseUseCase implements PatchExpenseBoundary {
 
     private final ExpenseRepository expenseRepository;
     private final TagRepository tagRepository;
+    private final FindCreditCardByIdBoundary findCreditCardByIdBoundary;
 
-    public PatchExpenseUseCase(ExpenseRepository expenseRepository, TagRepository tagRepository) {
+    public PatchExpenseUseCase(ExpenseRepository expenseRepository, TagRepository tagRepository,
+                               FindCreditCardByIdBoundary findCreditCardByIdBoundary) {
         this.expenseRepository = Objects.requireNonNull(expenseRepository, "expenseRepository must not be null");
         this.tagRepository = Objects.requireNonNull(tagRepository, "tagRepository must not be null");
+        this.findCreditCardByIdBoundary = Objects.requireNonNull(
+                findCreditCardByIdBoundary, "findCreditCardByIdBoundary must not be null");
     }
 
     @Override
@@ -46,6 +51,13 @@ public class PatchExpenseUseCase implements PatchExpenseBoundary {
                     throw new TagNotFoundException(tagId);
                 }
             }
+        }
+
+        // Never trust the client-supplied creditCardId: confirm it exists and belongs to the
+        // owner before applying it. findCreditCardByIdBoundary throws CreditCardNotFoundException
+        // for missing/cross-owner ids, mirroring the tagIds defensive check above.
+        if (input.creditCardId() != null) {
+            findCreditCardByIdBoundary.findById(input.creditCardId(), input.ownerId());
         }
 
         ExpensePatch patch = PatchExpenseInputAssembler.toPatch(input);

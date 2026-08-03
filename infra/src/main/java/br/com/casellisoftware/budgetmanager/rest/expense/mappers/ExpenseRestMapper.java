@@ -57,7 +57,8 @@ public interface ExpenseRestMapper {
                 request.flag(),
                 null,  // ownerId set by controller via withOwnerId()
                 request.tagIds(),
-                request.details()
+                request.details(),
+                request.creditCardId()
         );
     }
 

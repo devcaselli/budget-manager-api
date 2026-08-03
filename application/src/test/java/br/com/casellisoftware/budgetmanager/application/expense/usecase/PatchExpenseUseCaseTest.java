@@ -1,7 +1,10 @@
 package br.com.casellisoftware.budgetmanager.application.expense.usecase;
 
+import br.com.casellisoftware.budgetmanager.application.creditcard.boundary.CreditCardOutput;
+import br.com.casellisoftware.budgetmanager.application.creditcard.boundary.FindCreditCardByIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.ExpenseOutput;
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.PatchExpenseInput;
+import br.com.casellisoftware.budgetmanager.domain.creditcard.CreditCardNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
@@ -40,11 +43,14 @@ class PatchExpenseUseCaseTest {
     @Mock
     private TagRepository tagRepository;
 
+    @Mock
+    private FindCreditCardByIdBoundary findCreditCardByIdBoundary;
+
     private PatchExpenseUseCase useCase;
 
     @BeforeEach
     void setUp() {
-        useCase = new PatchExpenseUseCase(expenseRepository, tagRepository);
+        useCase = new PatchExpenseUseCase(expenseRepository, tagRepository, findCreditCardByIdBoundary);
     }
 
     @Test
@@ -234,6 +240,54 @@ class PatchExpenseUseCaseTest {
                 .hasMessageContaining(String.valueOf(Expense.MAX_DETAILS_LENGTH));
 
         verify(expenseRepository, never()).save(any());
+    }
+
+    @Test
+    void execute_patchCreditCardId_validatesOwnershipAndAssigns() {
+        Expense existing = existingExpense();
+        when(expenseRepository.findById("expense-1", OWNER_ID)).thenReturn(Optional.of(existing));
+        when(expenseRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(findCreditCardByIdBoundary.findById("cc-2", OWNER_ID))
+                .thenReturn(new CreditCardOutput("cc-2", "New Card", List.of()));
+
+        PatchExpenseInput input = new PatchExpenseInput(
+                "expense-1", null, null, null, null, OWNER_ID, null, null, "cc-2");
+
+        ExpenseOutput output = useCase.execute(input);
+
+        assertThat(output.creditCardId()).isEqualTo("cc-2");
+        verify(findCreditCardByIdBoundary).findById("cc-2", OWNER_ID);
+    }
+
+    @Test
+    void execute_patchCreditCardId_unknownOrNotOwned_throwsAndDoesNotSave() {
+        Expense existing = existingExpense();
+        when(expenseRepository.findById("expense-1", OWNER_ID)).thenReturn(Optional.of(existing));
+        when(findCreditCardByIdBoundary.findById("cc-missing", OWNER_ID))
+                .thenThrow(new CreditCardNotFoundException("cc-missing"));
+
+        PatchExpenseInput input = new PatchExpenseInput(
+                "expense-1", null, null, null, null, OWNER_ID, null, null, "cc-missing");
+
+        assertThatThrownBy(() -> useCase.execute(input))
+                .isInstanceOf(CreditCardNotFoundException.class);
+
+        verify(expenseRepository, never()).save(any());
+    }
+
+    @Test
+    void execute_noCreditCardIdProvided_doesNotTouchCreditCardOrValidate() {
+        Expense existing = existingExpense();
+        when(expenseRepository.findById("expense-1", OWNER_ID)).thenReturn(Optional.of(existing));
+        when(expenseRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        PatchExpenseInput input = new PatchExpenseInput(
+                "expense-1", "dinner", null, null, null, OWNER_ID, null, null, null);
+
+        ExpenseOutput output = useCase.execute(input);
+
+        assertThat(output.creditCardId()).isEqualTo(CREDIT_CARD_ID);
+        verify(findCreditCardByIdBoundary, never()).findById(any(), any());
     }
 
     private static Expense existingExpense() {

@@ -21,6 +21,10 @@ import java.util.Set;
  *
  * <p>{@code details}: {@code null} (absent from the JSON body) means "do not touch the
  * current details note".</p>
+ *
+ * <p>{@code creditCardId}: {@code null} (absent from the JSON body) means "do not touch the
+ * current credit card". The use case validates that the id exists and belongs to the
+ * authenticated owner before applying it.</p>
  */
 public record ExpensePatchRequestDto(
 
@@ -39,6 +43,8 @@ public record ExpensePatchRequestDto(
         Set<String> tagIds,
 
         @Size(max = 500)
-        String details
+        String details,
+
+        String creditCardId
 ) {
 }
