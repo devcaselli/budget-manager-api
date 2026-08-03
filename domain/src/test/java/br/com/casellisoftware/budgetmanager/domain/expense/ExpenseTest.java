@@ -188,7 +188,8 @@ class ExpenseTest {
         assertThat(patched.getName()).isEqualTo("dinner");
         assertThat(patched.getCost()).isEqualTo(Money.of("30.00"));
         assertThat(patched.getPurchaseDate()).isEqualTo(YESTERDAY);
-        assertThat(patched.getRemaining()).isEqualTo(Money.of("10.00"));
+        // paidAmount = 25.00 - 10.00 = 15.00 is preserved: new remaining = 30.00 - 15.00 = 15.00 (B1 fix).
+        assertThat(patched.getRemaining()).isEqualTo(Money.of("15.00"));
         assertThat(patched.getPaymentIds()).containsExactly("payment-1");
     }
 
@@ -424,6 +425,113 @@ class ExpenseTest {
         Expense patched = expense.patch(ExpensePatch.empty().withTagIds(Set.of("tag-1")));
 
         assertThat(patched).isSameAs(expense);
+    }
+
+    // ---------- B1 / D2: patch() cost/remaining invariant (bug fix — Omega Viewer Fase B) ----------
+
+    @Test
+    void patch_increasingCost_preservesPaidAmountAndIncreasesRemainingByDelta() {
+        // cost=100, remaining=40 -> paidAmount=60. New cost=150 -> remaining should be 90 (150-60).
+        Expense expense = new Expense(
+                "id-1", "wallet-1", CREDIT_CARD_ID, "lunch",
+                Money.of("100.00"), Money.of("40.00"), YESTERDAY, List.of("payment-1"), null
+        );
+
+        Expense patched = expense.patch(ExpensePatch.empty().withCost(Money.of("150.00")));
+
+        assertThat(patched.getCost()).isEqualTo(Money.of("150.00"));
+        assertThat(patched.getRemaining()).isEqualTo(Money.of("90.00"));
+        Money paidAmount = patched.getCost().subtract(patched.getRemaining());
+        assertThat(paidAmount).isEqualTo(Money.of("60.00"));
+    }
+
+    @Test
+    void patch_decreasingCostAboveOrEqualToPaidAmount_preservesPaidAmountAndDecreasesRemainingByDelta() {
+        // cost=100, remaining=40 -> paidAmount=60. New cost=70 -> remaining should be 10 (70-60).
+        Expense expense = new Expense(
+                "id-1", "wallet-1", CREDIT_CARD_ID, "lunch",
+                Money.of("100.00"), Money.of("40.00"), YESTERDAY, List.of("payment-1"), null
+        );
+
+        Expense patched = expense.patch(ExpensePatch.empty().withCost(Money.of("70.00")));
+
+        assertThat(patched.getCost()).isEqualTo(Money.of("70.00"));
+        assertThat(patched.getRemaining()).isEqualTo(Money.of("10.00"));
+    }
+
+    @Test
+    void patch_decreasingCostToExactlyPaidAmount_resultsInZeroRemaining() {
+        // cost=100, remaining=40 -> paidAmount=60. New cost=60 -> remaining should be 0.
+        Expense expense = new Expense(
+                "id-1", "wallet-1", CREDIT_CARD_ID, "lunch",
+                Money.of("100.00"), Money.of("40.00"), YESTERDAY, List.of("payment-1"), null
+        );
+
+        Expense patched = expense.patch(ExpensePatch.empty().withCost(Money.of("60.00")));
+
+        assertThat(patched.getRemaining()).isEqualTo(Money.zero());
+    }
+
+    @Test
+    void patch_decreasingCostBelowPaidAmount_throwsExpenseCostBelowPaidAmountException() {
+        // cost=100, remaining=40 -> paidAmount=60. New cost=50 < 60 must be rejected.
+        Expense expense = new Expense(
+                "id-1", "wallet-1", CREDIT_CARD_ID, "lunch",
+                Money.of("100.00"), Money.of("40.00"), YESTERDAY, List.of("payment-1"), null
+        );
+
+        assertThatThrownBy(() -> expense.patch(ExpensePatch.empty().withCost(Money.of("50.00"))))
+                .isInstanceOf(ExpenseCostBelowPaidAmountException.class)
+                .hasMessageContaining("50.00")
+                .hasMessageContaining("60.00");
+    }
+
+    @Test
+    void patch_costUnchanged_doesNotAffectRemaining() {
+        Expense expense = new Expense(
+                "id-1", "wallet-1", CREDIT_CARD_ID, "lunch",
+                Money.of("100.00"), Money.of("40.00"), YESTERDAY, List.of("payment-1"), null
+        );
+
+        Expense patched = expense.patch(ExpensePatch.empty().withName("dinner"));
+
+        assertThat(patched.getCost()).isEqualTo(Money.of("100.00"));
+        assertThat(patched.getRemaining()).isEqualTo(Money.of("40.00"));
+    }
+
+    @Test
+    void patch_costUnchangedButEqualToCurrentCost_isNoOpAndReturnsSameInstance() {
+        Expense expense = new Expense(
+                "id-1", "wallet-1", CREDIT_CARD_ID, "lunch",
+                Money.of("100.00"), Money.of("40.00"), YESTERDAY, List.of("payment-1"), null
+        );
+
+        Expense patched = expense.patch(ExpensePatch.empty().withCost(Money.of("100.00")));
+
+        assertThat(patched).isSameAs(expense);
+    }
+
+    @Test
+    void patch_fullyPaidExpense_decreasingCostBelowCurrentCost_throws() {
+        // remaining=0 means paidAmount == cost; any decrease must be rejected.
+        Expense expense = new Expense(
+                "id-1", "wallet-1", CREDIT_CARD_ID, "lunch",
+                Money.of("100.00"), Money.zero(), YESTERDAY, List.of("payment-1"), null
+        );
+
+        assertThatThrownBy(() -> expense.patch(ExpensePatch.empty().withCost(Money.of("99.00"))))
+                .isInstanceOf(ExpenseCostBelowPaidAmountException.class);
+    }
+
+    @Test
+    void patch_unpaidExpense_costCanBeReducedToAnyPositiveValue() {
+        // remaining == cost means paidAmount == 0; any reduced cost keeps remaining == new cost.
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", Money.of("100.00"), YESTERDAY, null);
+
+        Expense patched = expense.patch(ExpensePatch.empty().withCost(Money.of("1.00")));
+
+        assertThat(patched.getCost()).isEqualTo(Money.of("1.00"));
+        assertThat(patched.getRemaining()).isEqualTo(Money.of("1.00"));
     }
 
     @Test
