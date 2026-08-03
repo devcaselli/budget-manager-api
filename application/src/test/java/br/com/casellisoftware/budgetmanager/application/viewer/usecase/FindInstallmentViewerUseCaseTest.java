@@ -77,7 +77,7 @@ class FindInstallmentViewerUseCaseTest {
         assertThat(output.refs()).anySatisfy(ref -> {
             assertThat(ref.type()).isEqualTo(ViewerRefType.EXPENSE);
             assertThat(ref.id()).isEqualTo("child-exp-1");
-            assertThat(ref.label()).isEqualTo("Despesa deste mês");
+            assertThat(ref.label()).isEqualTo("Despesa da parcela");
         });
         // Two refs, both EXPENSE type, but distinct ids/labels -> never confusable as the same object.
         assertThat(output.refs().get(0).id()).isNotEqualTo(output.refs().get(1).id());

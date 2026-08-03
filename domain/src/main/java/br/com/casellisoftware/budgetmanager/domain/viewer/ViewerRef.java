@@ -9,9 +9,9 @@ import java.util.Objects;
  * to resolve what it is.
  *
  * <p>{@code label} is a short, human-readable, already-localized hint for the link (e.g.
- * "Despesa de origem" vs "Despesa deste mês" — see {@code FindInstallmentViewerUseCase},
+ * "Despesa de origem" vs "Despesa da parcela" — see {@code FindInstallmentViewerUseCase},
  * which must label its two Expense refs distinctly to avoid the frontend conflating the
- * source expense with the current month's child expense). It is display-only and never
+ * source expense with the installment's child expense). It is display-only and never
  * used for navigation logic; {@code type} + {@code id} are the only fields a caller should
  * dispatch on.</p>
  */

@@ -32,12 +32,17 @@ import java.util.Optional;
  *   was converted into this installment plan. It exists once, in the source month, and its
  *   {@code cost} is already installment-affected (see {@code SaveExpenseUseCase}'s installment
  *   flow) — it does not carry ongoing payments for this installment.</li>
- *   <li>{@code expenseRepository.findByInstallmentId(installmentId)} — the <b>current month's
- *   child expense</b>, regenerated each month this installment is active, which is what
- *   actually carries the {@code installmentValue} payment(s) for the current month.</li>
+ *   <li>{@code expenseRepository.findByInstallmentId(installmentId)} — the <b>installment's
+ *   child expense</b>. It is created exactly once, in the source month ({@code
+ *   InstallmentExpenseFactoryCollaborator}), NOT regenerated on a monthly schedule — there is no
+ *   scheduler that touches it. It is the single object that carries the {@code installmentValue}
+ *   payment(s) for whichever parcel is currently outstanding, and it is restored in-place (not
+ *   recreated) after a share revert ({@code InstallmentExpenseRestorer}). Since this same
+ *   document is what the viewer resolves regardless of which month the modal happens to be
+ *   opened in, its label must not imply "this month" — see the ref label below.</li>
  * </ul>
  * These are surfaced as two separate {@link ViewerRef}s with distinct labels ("Despesa de
- * origem" vs "Despesa deste mês") specifically so the frontend never renders them as if they
+ * origem" vs "Despesa da parcela") specifically so the frontend never renders them as if they
  * were the same object.</p>
  */
 public class FindInstallmentViewerUseCase implements FindInstallmentViewerBoundary {
@@ -103,7 +108,7 @@ public class FindInstallmentViewerUseCase implements FindInstallmentViewerBounda
             refs.add(new ViewerRef(ViewerRefType.EXPENSE, installment.getSourceExpenseId(), "Despesa de origem"));
         }
         childExpense.ifPresent(expense ->
-                refs.add(new ViewerRef(ViewerRefType.EXPENSE, expense.getId(), "Despesa deste mês")));
+                refs.add(new ViewerRef(ViewerRefType.EXPENSE, expense.getId(), "Despesa da parcela")));
         return refs;
     }
 }
