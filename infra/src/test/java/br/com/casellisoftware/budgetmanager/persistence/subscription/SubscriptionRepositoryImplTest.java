@@ -2,20 +2,25 @@ package br.com.casellisoftware.budgetmanager.persistence.subscription;
 
 import br.com.casellisoftware.budgetmanager.AbstractMongoIntegrationTest;
 import br.com.casellisoftware.budgetmanager.configs.MongoConfiguration;
-import br.com.casellisoftware.budgetmanager.configs.SharedBeanConfiguration;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionState;
 import br.com.casellisoftware.budgetmanager.persistence.subscription.mappers.SubscriptionPersistenceMapper;
+import br.com.casellisoftware.budgetmanager.support.MutableClock;
 import org.bson.Document;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.mongodb.core.MongoOperations;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.YearMonth;
 import java.util.Currency;
 import java.util.List;
@@ -25,9 +30,20 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@Import({SubscriptionRepositoryImpl.class, MongoConfiguration.class, SharedBeanConfiguration.class})
+@Import({SubscriptionRepositoryImpl.class, MongoConfiguration.class, SubscriptionRepositoryImplTest.ClockTestConfiguration.class})
 @ComponentScan(basePackageClasses = SubscriptionPersistenceMapper.class)
 class SubscriptionRepositoryImplTest extends AbstractMongoIntegrationTest {
+
+    @TestConfiguration
+    static class ClockTestConfiguration {
+        @Bean
+        Clock clock() {
+            // Must start strictly after "real now": createdAt is still stamped by
+            // Subscription.create()'s real-system-time deprecated overload, and
+            // save_onCreate_stampsUpdatedAtAtCreationTime asserts updatedAt >= createdAt.
+            return MutableClock.startingAt(Instant.now().plus(Duration.ofDays(365)));
+        }
+    }
 
     private static final Currency BRL = Currency.getInstance("BRL");
 
@@ -36,6 +52,9 @@ class SubscriptionRepositoryImplTest extends AbstractMongoIntegrationTest {
 
     @Autowired
     private MongoOperations mongoOperations;
+
+    @Autowired
+    private Clock clock;
 
     @Test
     void save_persistsSubscriptionWithEmbeddedVersionsAndYearMonthStrings() {
@@ -76,6 +95,40 @@ class SubscriptionRepositoryImplTest extends AbstractMongoIntegrationTest {
     @Test
     void findById_whenMissing_returnsEmpty() {
         assertThat(repository.findById("missing")).isEmpty();
+    }
+
+    // ---------- updatedAt stamping (Omega Viewer Task A6) ----------
+
+    @Test
+    void save_onCreate_stampsUpdatedAtAtCreationTime() {
+        // createdAt is stamped by Subscription.create() (real system time) and updatedAt
+        // by save()'s touch(Instant.now(clock)) using the test's fixed-start MutableClock —
+        // they are never bit-for-bit equal, but "last modified" on a brand-new aggregate
+        // must land at-or-after creation time.
+        Subscription saved = repository.save(
+                Subscription.create("Netflix", BRL, Money.of("55.90"), YearMonth.of(2026, 5),
+                        SubscriptionState.PRODUCTION, FlagEnum.NONE, "cc-test"));
+
+        assertThat(saved.getCreatedAt()).isNotNull();
+        assertThat(saved.getUpdatedAt()).isNotNull();
+        assertThat(saved.getUpdatedAt()).isAfterOrEqualTo(saved.getCreatedAt());
+    }
+
+    @Test
+    void save_onUpdate_advancesUpdatedAtToExactClockValue() {
+        Subscription created = repository.save(
+                Subscription.create("Netflix", BRL, Money.of("55.90"), YearMonth.of(2026, 5),
+                        SubscriptionState.PRODUCTION, FlagEnum.NONE, "cc-test"));
+
+        // Deterministic instead of Thread.sleep(...): advance the injected MutableClock by
+        // an exact amount, then assert the new updatedAt equals that exact instant.
+        ((MutableClock) clock).advance(Duration.ofSeconds(5));
+        Instant expectedUpdatedAt = clock.instant();
+        Subscription updated = repository.save(created.rename("Netflix Premium"));
+
+        assertThat(updated.getCreatedAt()).isEqualTo(created.getCreatedAt());
+        assertThat(updated.getUpdatedAt()).isEqualTo(expectedUpdatedAt);
+        assertThat(updated.getUpdatedAt()).isAfter(created.getUpdatedAt());
     }
 
     @Test
@@ -193,6 +246,44 @@ class SubscriptionRepositoryImplTest extends AbstractMongoIntegrationTest {
                 .get()
                 .extracting(Subscription::getTagIds)
                 .isEqualTo(java.util.Set.of());
+    }
+
+    // ---------- details persistence round-trip (Theme-1 review finding) ----------
+
+    @Test
+    void save_thenFindById_roundTripsDetails() {
+        Subscription withDetails = Subscription.create("Netflix", BRL, Money.of("55.90"), YearMonth.of(2026, 5),
+                SubscriptionState.PRODUCTION, FlagEnum.NONE, Subscription.LEGACY_OWNER_ID, "cc-test", "some details note");
+
+        Subscription saved = repository.save(withDetails);
+
+        assertThat(repository.findById(saved.getId()))
+                .isPresent()
+                .get()
+                .extracting(Subscription::getDetails)
+                .isEqualTo("some details note");
+    }
+
+    @Test
+    void findById_legacyDocumentWithoutCreatedAtOrUpdatedAt_rehydratesAsNull() {
+        // Locks in the assumption the backfill migration depends on: a legacy document with
+        // genuinely absent createdAt/updatedAt fields must deserialize to null, not throw and
+        // not silently default to some other value.
+        Subscription saved = repository.save(
+                Subscription.create("Netflix", BRL, Money.of("55.90"), YearMonth.of(2026, 5),
+                        SubscriptionState.PRODUCTION, FlagEnum.NONE, "cc-test"));
+
+        mongoOperations.getCollection("subscription")
+                .updateOne(new Document("_id", saved.getId()),
+                        new Document("$unset", new Document("createdAt", "").append("updatedAt", "")));
+
+        assertThat(repository.findById(saved.getId()))
+                .isPresent()
+                .get()
+                .satisfies(found -> {
+                    assertThat(found.getCreatedAt()).isNull();
+                    assertThat(found.getUpdatedAt()).isNull();
+                });
     }
 
     // ---------- findAllByIds (Improvement Shares Task 1: batch sourceName resolution) ----------

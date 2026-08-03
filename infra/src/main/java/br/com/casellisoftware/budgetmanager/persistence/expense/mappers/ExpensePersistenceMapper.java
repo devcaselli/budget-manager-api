@@ -52,7 +52,7 @@ public interface ExpensePersistenceMapper {
         } else {
             currency = Currency.getInstance(document.getCurrency());
         }
-        return new Expense(
+        return Expense.rebuild(
                 document.getId(),
                 document.getWalletId(),
                 document.getCreditCardId(),
@@ -66,7 +66,10 @@ public interface ExpensePersistenceMapper {
                 document.getInstallmentId(),
                 document.getOwnerId() == null ? Expense.LEGACY_OWNER_ID : document.getOwnerId(),
                 document.getSourcePendingId(),
-                document.getTagIds() == null ? Set.of() : document.getTagIds()
+                document.getTagIds() == null ? Set.of() : document.getTagIds(),
+                document.getDetails(),
+                document.getCreatedAt(),
+                document.getUpdatedAt()
         );
     }
 

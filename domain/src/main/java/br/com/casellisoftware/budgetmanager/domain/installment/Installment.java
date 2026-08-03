@@ -6,6 +6,7 @@ import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -36,7 +37,9 @@ public record Installment(
         boolean deleted,
         LocalDateTime deletedAt,
         FlagEnum flag,
-        Set<String> tagIds
+        Set<String> tagIds,
+        Instant createdAt,
+        Instant updatedAt
 ) implements FlagAware {
 
     public static final String LEGACY_OWNER_ID = "legacy";
@@ -67,6 +70,8 @@ public record Installment(
         );
     }
 
+    /** @deprecated use {@link #rebuild} for reconstruction or {@link #create} for new instances. */
+    @Deprecated
     public Installment(String id,
                        String description,
                        Money originalValue,
@@ -98,7 +103,9 @@ public record Installment(
                 deleted,
                 deletedAt,
                 flag,
-                Set.of()
+                Set.of(),
+                null,
+                null
         );
     }
 
@@ -203,6 +210,7 @@ public record Installment(
                 creditCardId, sourceExpenseId, sourceWalletId, sourceEffectiveMonth, flag, clock, ownerId, Set.of());
     }
 
+    /** Stamps {@code createdAt} to {@code now}; {@code updatedAt} starts {@code null}. */
     public static Installment create(String description,
                                      String details,
                                      Money originalValue,
@@ -218,6 +226,9 @@ public record Installment(
                                      String ownerId,
                                      Set<String> tagIds) {
         Objects.requireNonNull(clock, "clock must not be null");
+        // Uses the injected clock (not wall-clock time) for consistency with this aggregate's
+        // Clock-seam — same source of "now" as the createdAt stamp below, not an accidental
+        // side effect of the Clock refactor.
         if (purchaseDate.isAfter(LocalDate.now(clock))) {
             throw new IllegalArgumentException("purchaseDate must not be in the future");
         }
@@ -239,7 +250,9 @@ public record Installment(
                 false,
                 null,
                 flag,
-                tagIds
+                tagIds,
+                Instant.now(clock),
+                null
         );
     }
 
@@ -307,7 +320,9 @@ public record Installment(
                 deleted,
                 deletedAt,
                 flag,
-                Set.of()
+                Set.of(),
+                null,
+                null
         );
     }
 
@@ -349,6 +364,35 @@ public record Installment(
                                       FlagEnum flag,
                                       String ownerId,
                                       Set<String> tagIds) {
+        return rebuild(id, description, details, originalValue, installmentValue, installmentNumber, purchaseDate,
+                lastInstallmentDate, creditCardId, sourceExpenseId, sourceWalletId, sourceEffectiveMonth, deleted,
+                deletedAt, flag, ownerId, tagIds, null, null);
+    }
+
+    /**
+     * Reconstructs an {@code Installment} from persistence, preserving its original id and
+     * audit timestamps. Use this instead of the older overloads when {@code createdAt}/
+     * {@code updatedAt} are available (see the A5 task in the omega-viewer backlog).
+     */
+    public static Installment rebuild(String id,
+                                      String description,
+                                      String details,
+                                      Money originalValue,
+                                      Money installmentValue,
+                                      int installmentNumber,
+                                      LocalDate purchaseDate,
+                                      YearMonth lastInstallmentDate,
+                                      String creditCardId,
+                                      String sourceExpenseId,
+                                      String sourceWalletId,
+                                      YearMonth sourceEffectiveMonth,
+                                      boolean deleted,
+                                      LocalDateTime deletedAt,
+                                      FlagEnum flag,
+                                      String ownerId,
+                                      Set<String> tagIds,
+                                      Instant createdAt,
+                                      Instant updatedAt) {
         return new Installment(
                 id,
                 ownerId,
@@ -366,7 +410,9 @@ public record Installment(
                 deleted,
                 deletedAt,
                 flag,
-                tagIds
+                tagIds,
+                createdAt,
+                updatedAt
         );
     }
 
@@ -392,7 +438,9 @@ public record Installment(
                 true,
                 LocalDateTime.now(clock),
                 this.flag,
-                this.tagIds
+                this.tagIds,
+                this.createdAt,
+                this.updatedAt
         );
     }
 
@@ -452,7 +500,39 @@ public record Installment(
                 this.deleted,
                 this.deletedAt,
                 patch.flag().orElse(this.flag),
-                patch.tagIds().orElse(this.tagIds)
+                patch.tagIds().orElse(this.tagIds),
+                this.createdAt,
+                this.updatedAt
+        );
+    }
+
+    /**
+     * Returns a new {@code Installment} with {@code updatedAt} set to {@code timestamp}.
+     * Callers (repository implementations) are responsible for stamping this on save —
+     * see the A6 task in the omega-viewer backlog.
+     */
+    public Installment touch(Instant timestamp) {
+        Objects.requireNonNull(timestamp, "timestamp must not be null");
+        return new Installment(
+                this.id,
+                this.ownerId,
+                this.description,
+                this.details,
+                this.originalValue,
+                this.installmentValue,
+                this.installmentNumber,
+                this.purchaseDate,
+                this.lastInstallmentDate,
+                this.creditCardId,
+                this.sourceExpenseId,
+                this.sourceWalletId,
+                this.sourceEffectiveMonth,
+                this.deleted,
+                this.deletedAt,
+                this.flag,
+                this.tagIds,
+                this.createdAt,
+                timestamp
         );
     }
 
@@ -522,6 +602,14 @@ public record Installment(
 
     public Set<String> getTagIds() {
         return tagIds;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
     }
 
     @Override

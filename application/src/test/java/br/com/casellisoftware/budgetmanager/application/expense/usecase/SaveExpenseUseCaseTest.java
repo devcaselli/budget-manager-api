@@ -22,8 +22,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneOffset;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -53,11 +55,13 @@ class SaveExpenseUseCaseTest {
 
     @BeforeEach
     void setUp() {
+        Clock clock = Clock.fixed(LocalDate.of(2026, 5, 15).atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC);
         useCase = new SaveExpenseUseCase(
                 expenseRepository,
                 installmentRepository,
                 findWalletDomainByIdBoundary,
-                findCreditCardByIdBoundary
+                findCreditCardByIdBoundary,
+                clock
         );
     }
 

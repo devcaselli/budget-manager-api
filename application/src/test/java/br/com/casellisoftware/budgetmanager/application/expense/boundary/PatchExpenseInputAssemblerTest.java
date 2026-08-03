@@ -78,4 +78,26 @@ class PatchExpenseInputAssemblerTest {
         assertThat(patch.tagIds()).contains(Set.of());
         assertThat(patch.appliedFieldNames()).containsExactly("tagIds");
     }
+
+    @Test
+    void toPatch_whenDetailsPresent_mapsToDomainPatch() {
+        var input = new PatchExpenseInput(
+                "expense-1", null, null, null, FlagEnum.NONE, "owner-1", null, "updated details");
+
+        var patch = PatchExpenseInputAssembler.toPatch(input);
+
+        assertThat(patch.details()).contains("updated details");
+        assertThat(patch.appliedFieldNames()).containsExactly("details");
+    }
+
+    @Test
+    void toPatch_whenDetailsNull_doesNotTouchDetails() {
+        var input = new PatchExpenseInput(
+                "expense-1", null, null, null, FlagEnum.NONE, "owner-1", null, null);
+
+        var patch = PatchExpenseInputAssembler.toPatch(input);
+
+        assertThat(patch.details()).isEmpty();
+        assertThat(patch.appliedFieldNames()).isEmpty();
+    }
 }

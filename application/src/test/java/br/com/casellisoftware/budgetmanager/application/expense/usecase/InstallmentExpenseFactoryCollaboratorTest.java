@@ -15,8 +15,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.Currency;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -41,7 +43,8 @@ class InstallmentExpenseFactoryCollaboratorTest {
 
     @BeforeEach
     void setUp() {
-        collaborator = new InstallmentExpenseFactoryCollaborator(expenseRepository, installmentRepository);
+        Clock clock = Clock.fixed(LocalDate.of(2026, 5, 15).atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC);
+        collaborator = new InstallmentExpenseFactoryCollaborator(expenseRepository, installmentRepository, clock);
     }
 
     private void stubSaves() {

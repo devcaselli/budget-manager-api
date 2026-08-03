@@ -7,14 +7,20 @@ import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.persistence.installment.mappers.InstallmentPersistenceMapper;
+import br.com.casellisoftware.budgetmanager.support.MutableClock;
 import org.bson.Document;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.mongodb.core.MongoOperations;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
@@ -24,15 +30,30 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@Import({InstallmentRepositoryImpl.class, MongoConfiguration.class})
+@Import({InstallmentRepositoryImpl.class, MongoConfiguration.class, InstallmentRepositoryImplTest.ClockTestConfiguration.class})
 @ComponentScan(basePackageClasses = InstallmentPersistenceMapper.class)
 class InstallmentRepositoryImplTest extends AbstractMongoIntegrationTest {
+
+    @TestConfiguration
+    static class ClockTestConfiguration {
+        @Bean
+        Clock clock() {
+            // Must start strictly after "real now": createdAt is still stamped by
+            // Installment.create()'s real-system-time-defaulting overload (used by the
+            // installment(...) test helper), and save_onCreate_stampsUpdatedAtAtCreationTime
+            // asserts updatedAt >= createdAt.
+            return MutableClock.startingAt(Instant.now().plus(Duration.ofDays(365)));
+        }
+    }
 
     @Autowired
     private InstallmentRepositoryImpl repository;
 
     @Autowired
     private MongoOperations mongoOperations;
+
+    @Autowired
+    private Clock clock;
 
     private static Installment installment(String description,
                                            String creditCardId,
@@ -75,6 +96,39 @@ class InstallmentRepositoryImplTest extends AbstractMongoIntegrationTest {
         assertThat(document.get("sourceWalletId")).isEqualTo("w1");
         assertThat(document.get("sourceEffectiveMonth")).isEqualTo("2026-05");
         assertThat(document.get("deleted")).isEqualTo(false);
+    }
+
+    // ---------- updatedAt stamping (Omega Viewer Task A6) ----------
+
+    @Test
+    void save_onCreate_stampsUpdatedAtAtCreationTime() {
+        // createdAt is stamped by Installment.create() (real system time, via the deprecated
+        // Clock.systemDefaultZone()-defaulting overload used by the installment(...) test
+        // helper) and updatedAt by save()'s touch(Instant.now(clock)) using the test's
+        // fixed-start MutableClock — they are never bit-for-bit equal, but "last modified"
+        // on a brand-new aggregate must land at-or-after creation time.
+        Installment saved = repository.save(installment(
+                "Notebook", "cc1", "w1", YearMonth.of(2026, 5), 6, "6000.00", "1000.00"));
+
+        assertThat(saved.getCreatedAt()).isNotNull();
+        assertThat(saved.getUpdatedAt()).isNotNull();
+        assertThat(saved.getUpdatedAt()).isAfterOrEqualTo(saved.getCreatedAt());
+    }
+
+    @Test
+    void save_onUpdate_advancesUpdatedAtToExactClockValue() {
+        Installment created = repository.save(installment(
+                "Notebook", "cc1", "w1", YearMonth.of(2026, 5), 6, "6000.00", "1000.00"));
+
+        // Deterministic instead of Thread.sleep(...): advance the injected MutableClock by
+        // an exact amount, then assert the new updatedAt equals that exact instant.
+        ((MutableClock) clock).advance(Duration.ofSeconds(5));
+        Instant expectedUpdatedAt = clock.instant();
+        Installment updated = repository.save(created.delete(clock));
+
+        assertThat(updated.getCreatedAt()).isEqualTo(created.getCreatedAt());
+        assertThat(updated.getUpdatedAt()).isEqualTo(expectedUpdatedAt);
+        assertThat(updated.getUpdatedAt()).isAfter(created.getUpdatedAt());
     }
 
     @Test
@@ -392,6 +446,45 @@ class InstallmentRepositoryImplTest extends AbstractMongoIntegrationTest {
                 .get()
                 .extracting(Installment::getTagIds)
                 .isEqualTo(java.util.Set.of());
+    }
+
+    // ---------- details persistence round-trip (Theme-1 review finding) ----------
+
+    @Test
+    void save_thenFindById_roundTripsDetails() {
+        Installment withDetails = Installment.create(
+                "Notebook", "some details note", Money.of(new BigDecimal("6000.00")),
+                Money.of(new BigDecimal("1000.00")), 6, LocalDate.of(2026, 5, 10), "cc1", null, "w1",
+                YearMonth.of(2026, 5), FlagEnum.NONE, Clock.systemDefaultZone(), Installment.LEGACY_OWNER_ID);
+
+        Installment saved = repository.save(withDetails);
+
+        assertThat(repository.findById(saved.getId()))
+                .isPresent()
+                .get()
+                .extracting(Installment::getDetails)
+                .isEqualTo("some details note");
+    }
+
+    @Test
+    void findById_legacyDocumentWithoutCreatedAtOrUpdatedAt_rehydratesAsNull() {
+        // Locks in the assumption the backfill migration depends on: a legacy document with
+        // genuinely absent createdAt/updatedAt fields must deserialize to null, not throw and
+        // not silently default to some other value.
+        Installment saved = repository.save(installment(
+                "Notebook", "cc1", "w1", YearMonth.of(2026, 5), 6, "6000.00", "1000.00"));
+
+        mongoOperations.getCollection("installmentDocument")
+                .updateOne(new Document("_id", saved.getId()),
+                        new Document("$unset", new Document("createdAt", "").append("updatedAt", "")));
+
+        assertThat(repository.findById(saved.getId()))
+                .isPresent()
+                .get()
+                .satisfies(found -> {
+                    assertThat(found.getCreatedAt()).isNull();
+                    assertThat(found.getUpdatedAt()).isNull();
+                });
     }
 
     // ---------- findAllByIds (Improvement Shares Task 1: batch sourceName resolution) ----------

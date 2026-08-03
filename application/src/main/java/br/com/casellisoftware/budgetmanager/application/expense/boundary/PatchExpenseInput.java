@@ -15,6 +15,10 @@ import java.util.Set;
  *
  * <p>{@code tagIds}: {@code null} means "not provided" (existing tags untouched); a non-null
  * set — including empty — replaces the whole tag set.</p>
+ *
+ * <p>{@code details}: {@code null} means "not provided" (existing {@code details}
+ * untouched) — scalar no-op semantics, matching {@code name}/{@code cost}/
+ * {@code purchaseDate}/{@code flag}.</p>
  */
 public record PatchExpenseInput(
         String id,
@@ -23,17 +27,23 @@ public record PatchExpenseInput(
         LocalDate purchaseDate,
         FlagEnum flag,
         String ownerId,
-        Set<String> tagIds
+        Set<String> tagIds,
+        String details
 ) {
+    public PatchExpenseInput(String id, String name, BigDecimal cost, LocalDate purchaseDate, FlagEnum flag,
+                             String ownerId, Set<String> tagIds) {
+        this(id, name, cost, purchaseDate, flag, ownerId, tagIds, null);
+    }
+
     public PatchExpenseInput(String id, String name, BigDecimal cost, LocalDate purchaseDate, FlagEnum flag) {
-        this(id, name, cost, purchaseDate, flag, AuthenticatedUser.LEGACY_OWNER_ID, null);
+        this(id, name, cost, purchaseDate, flag, AuthenticatedUser.LEGACY_OWNER_ID, null, null);
     }
 
     public PatchExpenseInput(String id, String name, BigDecimal cost, LocalDate purchaseDate) {
-        this(id, name, cost, purchaseDate, FlagEnum.NONE, AuthenticatedUser.LEGACY_OWNER_ID, null);
+        this(id, name, cost, purchaseDate, FlagEnum.NONE, AuthenticatedUser.LEGACY_OWNER_ID, null, null);
     }
 
     public PatchExpenseInput withOwnerId(String ownerId) {
-        return new PatchExpenseInput(id, name, cost, purchaseDate, flag, ownerId, tagIds);
+        return new PatchExpenseInput(id, name, cost, purchaseDate, flag, ownerId, tagIds, details);
     }
 }

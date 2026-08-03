@@ -205,6 +205,36 @@ class PatchExpenseUseCaseTest {
         verify(tagRepository, never()).findExistingIds(any(), any());
     }
 
+    @Test
+    void execute_patchDetails_updatesDetails() {
+        Expense existing = existingExpense();
+        when(expenseRepository.findById("expense-1", OWNER_ID)).thenReturn(Optional.of(existing));
+        when(expenseRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        PatchExpenseInput input = new PatchExpenseInput(
+                "expense-1", null, null, null, null, OWNER_ID, null, "updated details");
+
+        ExpenseOutput output = useCase.execute(input);
+
+        assertThat(output.details()).isEqualTo("updated details");
+    }
+
+    @Test
+    void execute_patchDetailsExceedingMaxLength_rejectedAtPatchBoundary() {
+        Expense existing = existingExpense();
+        when(expenseRepository.findById("expense-1", OWNER_ID)).thenReturn(Optional.of(existing));
+
+        String tooLong = "x".repeat(Expense.MAX_DETAILS_LENGTH + 1);
+        PatchExpenseInput input = new PatchExpenseInput(
+                "expense-1", null, null, null, null, OWNER_ID, null, tooLong);
+
+        assertThatThrownBy(() -> useCase.execute(input))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(String.valueOf(Expense.MAX_DETAILS_LENGTH));
+
+        verify(expenseRepository, never()).save(any());
+    }
+
     private static Expense existingExpense() {
         return new Expense(
                 "expense-1",

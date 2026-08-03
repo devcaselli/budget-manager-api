@@ -13,6 +13,7 @@ import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.Objects;
@@ -39,11 +40,14 @@ public class InstallmentExpenseFactoryCollaborator {
 
     private final ExpenseRepository expenseRepository;
     private final InstallmentRepository installmentRepository;
+    private final Clock clock;
 
     public InstallmentExpenseFactoryCollaborator(ExpenseRepository expenseRepository,
-                                                  InstallmentRepository installmentRepository) {
+                                                  InstallmentRepository installmentRepository,
+                                                  Clock clock) {
         this.expenseRepository = Objects.requireNonNull(expenseRepository, "expenseRepository must not be null");
         this.installmentRepository = Objects.requireNonNull(installmentRepository, "installmentRepository must not be null");
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
     /**
@@ -91,14 +95,17 @@ public class InstallmentExpenseFactoryCollaborator {
                 true,
                 null,
                 ownerId,
-                sourcePendingId
+                sourcePendingId,
+                null,
+                clock
         ));
 
         Installment installment = InstallmentFactory.fromExpense(
                 sourceExpense,
                 installmentNumber,
                 effectiveMonth,
-                flag
+                flag,
+                clock
         );
         Installment savedInstallment = installmentRepository.save(installment);
 
@@ -112,7 +119,9 @@ public class InstallmentExpenseFactoryCollaborator {
                 false,
                 savedInstallment.getId(),
                 ownerId,
-                sourcePendingId
+                sourcePendingId,
+                null,
+                clock
         );
         Expense savedChildExpense = expenseRepository.save(childExpense);
 

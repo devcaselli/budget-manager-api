@@ -86,7 +86,9 @@ public class ConfirmSinglePendingReviewUseCase implements ConfirmSinglePendingRe
                     false,
                     null,
                     ownerId,
-                    review.getSourcePendingId()
+                    review.getSourcePendingId(),
+                    null,
+                    clock
             );
             expenseId = expenseRepository.save(expense).getId();
         } else {

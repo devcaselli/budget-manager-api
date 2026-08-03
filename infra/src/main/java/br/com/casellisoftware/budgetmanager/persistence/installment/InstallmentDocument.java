@@ -14,6 +14,7 @@ import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -78,6 +79,9 @@ public class InstallmentDocument {
 
     private Set<String> tagIds;
 
+    private Instant createdAt;
+    private Instant updatedAt;
+
     public InstallmentDocument(String id,
                                Long version,
                                String description,
@@ -96,6 +100,6 @@ public class InstallmentDocument {
                                FlagEnum flag) {
         this(id, br.com.casellisoftware.budgetmanager.domain.installment.Installment.LEGACY_OWNER_ID, version, description, null,
                 originalAmount, installmentAmount, currency, installmentNumber, purchaseDate, lastInstallmentDate,
-                creditCardId, sourceExpenseId, sourceWalletId, sourceEffectiveMonth, deleted, deletedAt, flag, null);
+                creditCardId, sourceExpenseId, sourceWalletId, sourceEffectiveMonth, deleted, deletedAt, flag, null, null, null);
     }
 }

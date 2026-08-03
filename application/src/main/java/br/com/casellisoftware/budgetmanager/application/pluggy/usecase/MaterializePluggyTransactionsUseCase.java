@@ -131,7 +131,9 @@ public class MaterializePluggyTransactionsUseCase implements MaterializePluggyTr
                     false,
                     null,
                     ownerId,
-                    tx.id()
+                    tx.id(),
+                    null,
+                    clock
             );
 
             expenseRepository.save(expense);

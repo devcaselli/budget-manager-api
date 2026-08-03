@@ -4,8 +4,10 @@ import br.com.casellisoftware.budgetmanager.domain.payment.Payment;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -219,6 +221,46 @@ class ExpenseTest {
     }
 
     @Test
+    void patch_updatesDetails() {
+        Expense expense = Expense.create("wallet-1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null, false, null,
+                "owner-1", null, "old details");
+
+        Expense patched = expense.patch(ExpensePatch.empty().withDetails("new details"));
+
+        assertThat(patched.getDetails()).isEqualTo("new details");
+    }
+
+    @Test
+    void patch_nullDetails_leavesExistingDetailsUntouched() {
+        Expense expense = Expense.create("wallet-1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null, false, null,
+                "owner-1", null, "keep me");
+
+        Expense patched = expense.patch(ExpensePatch.empty().withName("dinner"));
+
+        assertThat(patched.getDetails()).isEqualTo("keep me");
+    }
+
+    @Test
+    void patch_rejectsDetailsExceedingMaxLength() {
+        Expense expense = Expense.create("wallet-1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null);
+        String tooLong = "x".repeat(Expense.MAX_DETAILS_LENGTH + 1);
+
+        assertThatThrownBy(() -> expense.patch(ExpensePatch.empty().withDetails(tooLong)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(String.valueOf(Expense.MAX_DETAILS_LENGTH));
+    }
+
+    @Test
+    void patch_detailsUnchanged_returnsSameState() {
+        Expense expense = Expense.create("wallet-1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null, false, null,
+                "owner-1", null, "same");
+
+        Expense patched = expense.patch(ExpensePatch.empty().withDetails("same"));
+
+        assertThat(patched).isSameAs(expense);
+    }
+
+    @Test
     void constructor_allowsPartiallyPaidState() {
         Expense expense = new Expense("id-1", "w1", CREDIT_CARD_ID, "lunch", TEN, Money.of("3.00"), YESTERDAY, null, null);
 
@@ -404,5 +446,171 @@ class ExpenseTest {
         assertThat(expense.hide().getTagIds()).containsExactly("tag-1");
         assertThat(expense.restoreAmount(Money.of("50.00")).getTagIds()).containsExactly("tag-1");
         assertThat(expense.linkToInstallment("installment-1").getTagIds()).containsExactly("tag-1");
+    }
+
+    @Test
+    void create_stampsCreatedAtAndLeavesUpdatedAtNull() {
+        Instant before = Instant.now();
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null);
+        Instant after = Instant.now();
+
+        assertThat(expense.getCreatedAt()).isNotNull();
+        assertThat(expense.getCreatedAt()).isBetween(before, after);
+        assertThat(expense.getUpdatedAt()).isNull();
+        assertThat(expense.getDetails()).isNull();
+    }
+
+    @Test
+    void create_withClock_stampsCreatedAtToExactClockInstant() {
+        // Theme-1 review, MAJOR finding #3: create() must stamp createdAt from the injected
+        // Clock (like the rest of the project's Clock-seam precedent), not raw Instant.now().
+        // Exact equality against a fixed clock, no Thread.sleep needed.
+        Instant fixedInstant = Instant.parse("2026-06-15T10:00:00Z");
+        Clock fixedClock = Clock.fixed(fixedInstant, ZoneOffset.UTC);
+        LocalDate purchaseDateBeforeFixedClock = LocalDate.of(2026, 6, 1);
+
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, purchaseDateBeforeFixedClock, null,
+                false, null, "owner-1", null, "some details", fixedClock);
+
+        assertThat(expense.getCreatedAt()).isEqualTo(fixedInstant);
+        assertThat(expense.getUpdatedAt()).isNull();
+        assertThat(expense.getDetails()).isEqualTo("some details");
+    }
+
+    @Test
+    void create_withClock_rejectsNullClock() {
+        assertThatThrownBy(() -> Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null, false, null,
+                "owner-1", null, "some details", null))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void touch_setsUpdatedAtAndPreservesCreatedAt() {
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null);
+        Instant createdAt = expense.getCreatedAt();
+        Instant touchedAt = Instant.parse("2026-06-01T12:00:00Z");
+
+        Expense touched = expense.touch(touchedAt);
+
+        assertThat(touched.getUpdatedAt()).isEqualTo(touchedAt);
+        assertThat(touched.getCreatedAt()).isEqualTo(createdAt);
+    }
+
+    @Test
+    void touch_rejectsNullTimestamp() {
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null);
+
+        assertThatThrownBy(() -> expense.touch(null))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void patch_doesNotTouchUpdatedAt_stampingIsSaveOnlyResponsibility() {
+        // Documents the updatedAt ownership contract (Theme-1 review, MAJOR finding #2):
+        // patch() carries updatedAt forward unchanged, even when it patches other fields.
+        // The single stamping point is the repository's save() -> touch(Instant.now(clock)).
+        // A patched-but-not-yet-saved instance reporting its OLD updatedAt is correct, not a bug.
+        Instant originalUpdatedAt = Instant.parse("2026-01-01T00:00:00Z");
+        Expense expense = Expense.rebuild(
+                "expense-1", "wallet-1", CREDIT_CARD_ID, "lunch", TEN, TEN, YESTERDAY,
+                List.of(), null, false, null, "owner-1", null, Set.of(), null,
+                Instant.parse("2025-12-01T00:00:00Z"), originalUpdatedAt);
+
+        Expense patched = expense.patch(ExpensePatch.empty().withName("dinner").withDetails("new details"));
+
+        assertThat(patched.getName()).isEqualTo("dinner");
+        assertThat(patched.getDetails()).isEqualTo("new details");
+        assertThat(patched.getUpdatedAt()).isEqualTo(originalUpdatedAt);
+    }
+
+    @Test
+    void rebuild_reconstructsAllFieldsIncludingAuditFields() {
+        Instant createdAt = Instant.parse("2026-01-01T00:00:00Z");
+        Instant updatedAt = Instant.parse("2026-02-01T00:00:00Z");
+
+        Expense rebuilt = Expense.rebuild(
+                "expense-1",
+                "wallet-1",
+                CREDIT_CARD_ID,
+                "lunch",
+                TEN,
+                TEN,
+                YESTERDAY,
+                List.of("payment-1"),
+                null,
+                true,
+                "installment-1",
+                "owner-1",
+                "source-1",
+                Set.of("tag-1"),
+                "some details",
+                createdAt,
+                updatedAt
+        );
+
+        assertThat(rebuilt.getId()).isEqualTo("expense-1");
+        assertThat(rebuilt.getDetails()).isEqualTo("some details");
+        assertThat(rebuilt.getCreatedAt()).isEqualTo(createdAt);
+        assertThat(rebuilt.getUpdatedAt()).isEqualTo(updatedAt);
+        assertThat(rebuilt.getTagIds()).containsExactly("tag-1");
+        assertThat(rebuilt.isHidden()).isTrue();
+    }
+
+    @Test
+    void rebuild_rejectsDetailsExceedingMaxLength() {
+        String tooLong = "x".repeat(Expense.MAX_DETAILS_LENGTH + 1);
+
+        assertThatThrownBy(() -> Expense.rebuild(
+                "expense-1", "wallet-1", CREDIT_CARD_ID, "lunch", TEN, TEN, YESTERDAY,
+                List.of(), null, false, null, "owner-1", null, Set.of(), tooLong, null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(String.valueOf(Expense.MAX_DETAILS_LENGTH));
+    }
+
+    @Test
+    void rebuild_acceptsDetailsAtMaxLength() {
+        String atLimit = "x".repeat(Expense.MAX_DETAILS_LENGTH);
+
+        Expense rebuilt = Expense.rebuild(
+                "expense-1", "wallet-1", CREDIT_CARD_ID, "lunch", TEN, TEN, YESTERDAY,
+                List.of(), null, false, null, "owner-1", null, Set.of(), atLimit, null, null);
+
+        assertThat(rebuilt.getDetails()).isEqualTo(atLimit);
+    }
+
+    @Test
+    void rebuild_acceptsNullDetails() {
+        Expense rebuilt = Expense.rebuild(
+                "expense-1", "wallet-1", CREDIT_CARD_ID, "lunch", TEN, TEN, YESTERDAY,
+                List.of(), null, false, null, "owner-1", null, Set.of(), null, null, null);
+
+        assertThat(rebuilt.getDetails()).isNull();
+    }
+
+    @Test
+    void debit_credit_pay_hide_restoreAmount_linkToInstallment_preserveDetailsAndAuditFields() {
+        Instant createdAt = Instant.parse("2026-01-01T00:00:00Z");
+        Expense expense = Expense.rebuild(
+                "expense-1", "w1", CREDIT_CARD_ID, "lunch", Money.of("100.00"), Money.of("100.00"), YESTERDAY,
+                List.of(), null, false, null, "owner-1", null, Set.of(), "some details", createdAt, null);
+
+        assertThat(expense.debit(Money.of("10.00")).getDetails()).isEqualTo("some details");
+        assertThat(expense.debit(Money.of("10.00")).getCreatedAt()).isEqualTo(createdAt);
+        assertThat(expense.debit(Money.of("10.00")).credit(Money.of("10.00")).getDetails()).isEqualTo("some details");
+
+        Payment payment = Payment.rebuild(
+                "payment-1",
+                Money.of("5.00"),
+                Instant.parse("2026-04-21T10:00:00Z"),
+                "partial payment",
+                expense.getId(),
+                "w1",
+                "bullet-1"
+        );
+        assertThat(expense.pay(payment).getDetails()).isEqualTo("some details");
+        assertThat(expense.hide().getDetails()).isEqualTo("some details");
+        assertThat(expense.restoreAmount(Money.of("50.00")).getDetails()).isEqualTo("some details");
+        assertThat(expense.linkToInstallment("installment-1").getDetails()).isEqualTo("some details");
+        assertThat(expense.withTagIds(Set.of("tag-x")).getDetails()).isEqualTo("some details");
     }
 }

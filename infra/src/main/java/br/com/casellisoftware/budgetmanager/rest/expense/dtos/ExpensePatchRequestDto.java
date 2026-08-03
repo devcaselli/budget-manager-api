@@ -18,6 +18,9 @@ import java.util.Set;
  *
  * <p>{@code tagIds}: {@code null} (absent from the JSON body) means "do not touch the
  * current tags". An empty array clears all tags; a non-empty array replaces the whole set.</p>
+ *
+ * <p>{@code details}: {@code null} (absent from the JSON body) means "do not touch the
+ * current details note".</p>
  */
 public record ExpensePatchRequestDto(
 
@@ -33,6 +36,9 @@ public record ExpensePatchRequestDto(
 
         FlagEnum flag,
 
-        Set<String> tagIds
+        Set<String> tagIds,
+
+        @Size(max = 500)
+        String details
 ) {
 }

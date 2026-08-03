@@ -15,6 +15,8 @@ import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Repository;
 
 import java.util.Collection;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +30,7 @@ public class InstallmentRepositoryImpl implements InstallmentRepository {
     private final InstallmentMongoRepository installmentMongoRepository;
     private final InstallmentPersistenceMapper mapper;
     private final MongoTemplate mongoTemplate;
+    private final Clock clock;
 
     @Override
     public Installment save(Installment installment) {
@@ -35,8 +38,13 @@ public class InstallmentRepositoryImpl implements InstallmentRepository {
         Long version = installmentMongoRepository.findById(installment.getId())
                 .map(InstallmentDocument::getVersion)
                 .orElse(null);
+        // Stamp updatedAt unconditionally on every save (Omega Viewer Task A6) —
+        // on first save this is effectively creation time (a few µs after createdAt),
+        // which is correct: "last modified" includes creation. See
+        // Installment.touch(Instant) javadoc.
+        Installment touched = installment.touch(Instant.now(clock));
         InstallmentDocument saved = installmentMongoRepository.save(
-                mapper.toDocument(installment, version));
+                mapper.toDocument(touched, version));
         return mapper.toDomain(saved);
     }
 

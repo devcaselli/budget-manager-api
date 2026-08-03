@@ -11,6 +11,7 @@ import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
+import java.time.Instant;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Set;
@@ -48,6 +49,10 @@ public class SubscriptionDocument {
 
     private Set<String> tagIds;
 
+    private String details;
+    private Instant createdAt;
+    private Instant updatedAt;
+
     public SubscriptionDocument(String id,
                                 Long version,
                                 String description,
@@ -58,7 +63,7 @@ public class SubscriptionDocument {
                                 YearMonth endMonth,
                                 List<SubscriptionVersionDocument> versions) {
         this(id, br.com.casellisoftware.budgetmanager.domain.subscription.Subscription.LEGACY_OWNER_ID, version,
-                description, currency, state, flag, startMonth, endMonth, versions, null, null);
+                description, currency, state, flag, startMonth, endMonth, versions, null, null, null, null, null);
     }
 
     public SubscriptionDocument(String id,
@@ -72,6 +77,6 @@ public class SubscriptionDocument {
                                 YearMonth endMonth,
                                 List<SubscriptionVersionDocument> versions,
                                 String creditCardId) {
-        this(id, ownerId, version, description, currency, state, flag, startMonth, endMonth, versions, creditCardId, null);
+        this(id, ownerId, version, description, currency, state, flag, startMonth, endMonth, versions, creditCardId, null, null, null, null);
     }
 }

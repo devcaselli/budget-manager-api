@@ -14,6 +14,7 @@ import br.com.casellisoftware.budgetmanager.domain.wallet.Wallet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Clock;
 import java.util.Objects;
 
 public class SaveExpenseUseCase implements SaveExpenseBoundary {
@@ -24,26 +25,31 @@ public class SaveExpenseUseCase implements SaveExpenseBoundary {
     private final InstallmentExpenseSaver installmentExpenseSaver;
     private final FindWalletDomainByIdBoundary findWalletDomainByIdBoundary;
     private final FindCreditCardByIdBoundary findCreditCardByIdBoundary;
+    private final Clock clock;
 
     public SaveExpenseUseCase(ExpenseRepository expenseRepository,
                               InstallmentExpenseSaver installmentExpenseSaver,
                               FindWalletDomainByIdBoundary findWalletDomainByIdBoundary,
-                              FindCreditCardByIdBoundary findCreditCardByIdBoundary) {
+                              FindCreditCardByIdBoundary findCreditCardByIdBoundary,
+                              Clock clock) {
         this.expenseRepository = Objects.requireNonNull(expenseRepository);
         this.installmentExpenseSaver = Objects.requireNonNull(installmentExpenseSaver);
         this.findWalletDomainByIdBoundary = Objects.requireNonNull(findWalletDomainByIdBoundary);
         this.findCreditCardByIdBoundary = Objects.requireNonNull(findCreditCardByIdBoundary);
+        this.clock = Objects.requireNonNull(clock);
     }
 
     public SaveExpenseUseCase(ExpenseRepository expenseRepository,
                               InstallmentRepository installmentRepository,
                               FindWalletDomainByIdBoundary findWalletDomainByIdBoundary,
-                              FindCreditCardByIdBoundary findCreditCardByIdBoundary) {
+                              FindCreditCardByIdBoundary findCreditCardByIdBoundary,
+                              Clock clock) {
         this(
                 expenseRepository,
-                new InstallmentExpenseSaver(new InstallmentExpenseFactoryCollaborator(expenseRepository, installmentRepository)),
+                new InstallmentExpenseSaver(new InstallmentExpenseFactoryCollaborator(expenseRepository, installmentRepository, clock)),
                 findWalletDomainByIdBoundary,
-                findCreditCardByIdBoundary
+                findCreditCardByIdBoundary,
+                clock
         );
     }
 
@@ -68,7 +74,10 @@ public class SaveExpenseUseCase implements SaveExpenseBoundary {
                 input.flag(),
                 false,
                 null,
-                input.ownerId()
+                input.ownerId(),
+                null,
+                null,
+                clock
         );
 
         Expense saved = this.expenseRepository.save(expense);
