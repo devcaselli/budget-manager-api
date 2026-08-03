@@ -1,12 +1,16 @@
 package br.com.casellisoftware.budgetmanager.rest.viewer.mappers;
 
 import br.com.casellisoftware.budgetmanager.application.viewer.usecase.ExpenseViewerOutput;
+import br.com.casellisoftware.budgetmanager.application.viewer.usecase.InstallmentViewerOutput;
 import br.com.casellisoftware.budgetmanager.application.viewer.usecase.PaymentTraceLine;
 import br.com.casellisoftware.budgetmanager.application.viewer.usecase.TagLabel;
 import br.com.casellisoftware.budgetmanager.configs.mapstruct.ProjectMapper;
+import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentProgressCalculator.InstallmentProgress;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.viewer.ViewerRef;
 import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.ExpenseViewerResponseDto;
+import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.InstallmentProgressDto;
+import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.InstallmentViewerResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.PaymentTraceLineDto;
 import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.TagLabelDto;
 import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.ViewerRefDto;
@@ -29,7 +33,11 @@ public interface ViewerRestMapper {
 
     ExpenseViewerResponseDto expenseViewerOutputToDto(ExpenseViewerOutput output);
 
+    InstallmentViewerResponseDto installmentViewerOutputToDto(InstallmentViewerOutput output);
+
     PaymentTraceLineDto toDto(PaymentTraceLine line);
+
+    InstallmentProgressDto toDto(InstallmentProgress progress);
 
     TagLabelDto toDto(TagLabel tagLabel);
 

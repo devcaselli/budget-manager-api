@@ -1,0 +1,109 @@
+package br.com.casellisoftware.budgetmanager.application.viewer.usecase;
+
+import br.com.casellisoftware.budgetmanager.application.viewer.boundary.FindInstallmentViewerBoundary;
+import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
+import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
+import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
+import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentProgressCalculator;
+import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentProgressCalculator.InstallmentProgress;
+import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
+import br.com.casellisoftware.budgetmanager.domain.viewer.ViewerRef;
+import br.com.casellisoftware.budgetmanager.domain.viewer.ViewerRefType;
+
+import java.time.Clock;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Builds the Omega Viewer's Installment detail screen: the installment's own fields, its
+ * parcel progress ({@link InstallmentProgressCalculator}), and its payment trace — resolved
+ * via the <b>current month's child expense</b>, not the installment itself, since installments
+ * never carry payments directly (only the per-month {@link Expense} they generate does).
+ *
+ * <p><b>The known child-expense duplication, and why the two refs are labeled distinctly:</b>
+ * a from-expense installment has two different {@link Expense} objects that both relate to it,
+ * and conflating them in the UI would be a real bug, not a cosmetic one:
+ * <ul>
+ *   <li>{@link Installment#getSourceExpenseId()} — the <b>original purchase</b> expense that
+ *   was converted into this installment plan. It exists once, in the source month, and its
+ *   {@code cost} is already installment-affected (see {@code SaveExpenseUseCase}'s installment
+ *   flow) — it does not carry ongoing payments for this installment.</li>
+ *   <li>{@code expenseRepository.findByInstallmentId(installmentId)} — the <b>current month's
+ *   child expense</b>, regenerated each month this installment is active, which is what
+ *   actually carries the {@code installmentValue} payment(s) for the current month.</li>
+ * </ul>
+ * These are surfaced as two separate {@link ViewerRef}s with distinct labels ("Despesa de
+ * origem" vs "Despesa deste mês") specifically so the frontend never renders them as if they
+ * were the same object.</p>
+ */
+public class FindInstallmentViewerUseCase implements FindInstallmentViewerBoundary {
+
+    private final InstallmentRepository installmentRepository;
+    private final ExpenseRepository expenseRepository;
+    private final PaymentTraceResolver paymentTraceResolver;
+    private final Clock clock;
+
+    public FindInstallmentViewerUseCase(InstallmentRepository installmentRepository,
+                                        ExpenseRepository expenseRepository,
+                                        PaymentTraceResolver paymentTraceResolver,
+                                        Clock clock) {
+        this.installmentRepository = Objects.requireNonNull(installmentRepository, "installmentRepository must not be null");
+        this.expenseRepository = Objects.requireNonNull(expenseRepository, "expenseRepository must not be null");
+        this.paymentTraceResolver = Objects.requireNonNull(paymentTraceResolver, "paymentTraceResolver must not be null");
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    }
+
+    @Override
+    public InstallmentViewerOutput execute(String installmentId, String ownerId) {
+        Objects.requireNonNull(installmentId, "installmentId must not be null");
+        Objects.requireNonNull(ownerId, "ownerId must not be null");
+
+        Installment installment = installmentRepository.findById(installmentId, ownerId)
+                .orElseThrow(() -> new InstallmentNotFoundException(installmentId));
+
+        InstallmentProgress progress = InstallmentProgressCalculator.calculate(installment, YearMonth.now(clock));
+
+        Optional<Expense> childExpense = expenseRepository.findByInstallmentId(installmentId, ownerId);
+        List<PaymentTraceLine> paymentTrace = childExpense
+                .map(expense -> paymentTraceResolver.resolve(expense.getId(), ownerId))
+                .orElseGet(List::of);
+
+        List<ViewerRef> refs = buildRefs(installment, childExpense);
+
+        return new InstallmentViewerOutput(
+                installment.getId(),
+                installment.getDescription(),
+                installment.getDetails(),
+                installment.getOriginalValue().amount(),
+                installment.getInstallmentValue().amount(),
+                installment.getOriginalValue().currency().getCurrencyCode(),
+                installment.getInstallmentNumber(),
+                installment.getPurchaseDate(),
+                installment.getLastInstallmentDate(),
+                installment.getCreditCardId(),
+                installment.getSourceEffectiveMonth(),
+                installment.isDeleted(),
+                installment.getDeletedAt(),
+                installment.getFlag(),
+                installment.getCreatedAt(),
+                installment.getUpdatedAt(),
+                progress,
+                paymentTrace,
+                refs
+        );
+    }
+
+    private List<ViewerRef> buildRefs(Installment installment, Optional<Expense> childExpense) {
+        List<ViewerRef> refs = new ArrayList<>();
+        if (installment.getSourceExpenseId() != null) {
+            refs.add(new ViewerRef(ViewerRefType.EXPENSE, installment.getSourceExpenseId(), "Despesa de origem"));
+        }
+        childExpense.ifPresent(expense ->
+                refs.add(new ViewerRef(ViewerRefType.EXPENSE, expense.getId(), "Despesa deste mês")));
+        return refs;
+    }
+}

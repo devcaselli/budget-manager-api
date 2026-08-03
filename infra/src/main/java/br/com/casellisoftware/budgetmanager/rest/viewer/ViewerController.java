@@ -2,8 +2,11 @@ package br.com.casellisoftware.budgetmanager.rest.viewer;
 
 import br.com.casellisoftware.budgetmanager.application.shared.AuthenticatedUser;
 import br.com.casellisoftware.budgetmanager.application.viewer.boundary.FindExpenseViewerBoundary;
+import br.com.casellisoftware.budgetmanager.application.viewer.boundary.FindInstallmentViewerBoundary;
 import br.com.casellisoftware.budgetmanager.application.viewer.usecase.ExpenseViewerOutput;
+import br.com.casellisoftware.budgetmanager.application.viewer.usecase.InstallmentViewerOutput;
 import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.ExpenseViewerResponseDto;
+import br.com.casellisoftware.budgetmanager.rest.viewer.dtos.InstallmentViewerResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.viewer.mappers.ViewerRestMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -31,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class ViewerController {
 
     private final FindExpenseViewerBoundary findExpenseViewerBoundary;
+    private final FindInstallmentViewerBoundary findInstallmentViewerBoundary;
     private final ViewerRestMapper mapper;
 
     @GetMapping("/expenses/{id}")
@@ -38,5 +42,12 @@ public class ViewerController {
                                                                        AuthenticatedUser authenticatedUser) {
         ExpenseViewerOutput output = findExpenseViewerBoundary.execute(id, authenticatedUser.ownerId());
         return ResponseEntity.ok(mapper.expenseViewerOutputToDto(output));
+    }
+
+    @GetMapping("/installments/{id}")
+    public ResponseEntity<InstallmentViewerResponseDto> findInstallmentViewer(@PathVariable String id,
+                                                                               AuthenticatedUser authenticatedUser) {
+        InstallmentViewerOutput output = findInstallmentViewerBoundary.execute(id, authenticatedUser.ownerId());
+        return ResponseEntity.ok(mapper.installmentViewerOutputToDto(output));
     }
 }

@@ -1,16 +1,21 @@
 package br.com.casellisoftware.budgetmanager.configs;
 
 import br.com.casellisoftware.budgetmanager.application.viewer.boundary.FindExpenseViewerBoundary;
+import br.com.casellisoftware.budgetmanager.application.viewer.boundary.FindInstallmentViewerBoundary;
 import br.com.casellisoftware.budgetmanager.application.viewer.usecase.FindExpenseViewerUseCase;
+import br.com.casellisoftware.budgetmanager.application.viewer.usecase.FindInstallmentViewerUseCase;
 import br.com.casellisoftware.budgetmanager.application.viewer.usecase.PaymentTraceResolver;
 import br.com.casellisoftware.budgetmanager.application.viewer.usecase.TagLabelResolver;
 import br.com.casellisoftware.budgetmanager.domain.bullet.BulletRepository;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
+import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.payment.PaymentRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
 import br.com.casellisoftware.budgetmanager.domain.tag.TagRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+
+import java.time.Clock;
 
 /**
  * Bean wiring for the Omega Viewer read-model slice (Tema 6).
@@ -45,5 +50,13 @@ public class ViewerBeanConfiguration {
                                                                 PaymentTraceResolver paymentTraceResolver,
                                                                 TagLabelResolver tagLabelResolver) {
         return new FindExpenseViewerUseCase(expenseRepository, paymentTraceResolver, tagLabelResolver);
+    }
+
+    @Bean
+    public FindInstallmentViewerBoundary findInstallmentViewerBoundary(InstallmentRepository installmentRepository,
+                                                                        ExpenseRepository expenseRepository,
+                                                                        PaymentTraceResolver paymentTraceResolver,
+                                                                        Clock clock) {
+        return new FindInstallmentViewerUseCase(installmentRepository, expenseRepository, paymentTraceResolver, clock);
     }
 }
