@@ -473,8 +473,10 @@ public final class Expense implements FlagAware {
     }
 
     /**
-     * Applies an explicit partial update. Financial state derived from payments
-     * ({@code remaining} and {@code paymentIds}) is intentionally not patchable.
+     * Applies an explicit partial update. {@code paymentIds} is intentionally not
+     * patchable. {@code remaining} is not directly patchable either, but when {@code cost}
+     * changes it is shifted by the same delta so the already-paid amount
+     * ({@code cost - remaining}) is preserved — see {@link ExpenseCostBelowPaidAmountException}.
      *
      * <p><b>{@code updatedAt} contract:</b> {@code patch()} deliberately does NOT touch
      * {@code updatedAt} — it carries the current value forward unchanged. Stamping
@@ -509,12 +511,19 @@ public final class Expense implements FlagAware {
             return this;
         }
 
-        return copyWith(patchedName, patchedCost, patchedPurchaseDate, patchedFlag, patchedTagIds, patchedDetails);
+        Money paidAmount = this.cost.subtract(this.remaining);
+        if (paidAmount.isGreaterThan(patchedCost)) {
+            throw new ExpenseCostBelowPaidAmountException(patchedCost, paidAmount);
+        }
+        Money patchedRemaining = patchedCost.subtract(paidAmount);
+
+        return copyWith(patchedName, patchedCost, patchedRemaining, patchedPurchaseDate, patchedFlag, patchedTagIds,
+                patchedDetails);
     }
 
-    private Expense copyWith(String name, Money cost, LocalDate purchaseDate, FlagEnum flag, Set<String> tagIds,
-                              String details) {
-        return new Expense(this.id, this.walletId, this.creditCardId, name, cost, this.remaining,
+    private Expense copyWith(String name, Money cost, Money remaining, LocalDate purchaseDate, FlagEnum flag,
+                              Set<String> tagIds, String details) {
+        return new Expense(this.id, this.walletId, this.creditCardId, name, cost, remaining,
                 purchaseDate, this.paymentIds, flag, this.hidden, this.installmentId, this.ownerId,
                 this.sourcePendingId, tagIds, details, this.createdAt, this.updatedAt);
     }
