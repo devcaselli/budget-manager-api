@@ -501,13 +501,15 @@ public final class Expense implements FlagAware {
         FlagEnum patchedFlag = patch.flag().orElse(this.flag);
         Set<String> patchedTagIds = patch.tagIds().orElse(this.tagIds);
         String patchedDetails = patch.details().orElse(this.details);
+        String patchedCreditCardId = patch.creditCardId().orElse(this.creditCardId);
 
         if (Objects.equals(this.name, patchedName)
                 && Objects.equals(this.cost, patchedCost)
                 && Objects.equals(this.purchaseDate, patchedPurchaseDate)
                 && Objects.equals(this.flag, patchedFlag)
                 && Objects.equals(this.tagIds, patchedTagIds)
-                && Objects.equals(this.details, patchedDetails)) {
+                && Objects.equals(this.details, patchedDetails)
+                && Objects.equals(this.creditCardId, patchedCreditCardId)) {
             return this;
         }
 
@@ -518,12 +520,12 @@ public final class Expense implements FlagAware {
         Money patchedRemaining = patchedCost.subtract(paidAmount);
 
         return copyWith(patchedName, patchedCost, patchedRemaining, patchedPurchaseDate, patchedFlag, patchedTagIds,
-                patchedDetails);
+                patchedDetails, patchedCreditCardId);
     }
 
     private Expense copyWith(String name, Money cost, Money remaining, LocalDate purchaseDate, FlagEnum flag,
-                              Set<String> tagIds, String details) {
-        return new Expense(this.id, this.walletId, this.creditCardId, name, cost, remaining,
+                              Set<String> tagIds, String details, String creditCardId) {
+        return new Expense(this.id, this.walletId, creditCardId, name, cost, remaining,
                 purchaseDate, this.paymentIds, flag, this.hidden, this.installmentId, this.ownerId,
                 this.sourcePendingId, tagIds, details, this.createdAt, this.updatedAt);
     }

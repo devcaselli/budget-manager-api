@@ -22,7 +22,8 @@ public record ExpensePatch(
         Optional<LocalDate> purchaseDate,
         Optional<FlagEnum> flag,
         Optional<Set<String>> tagIds,
-        Optional<String> details
+        Optional<String> details,
+        Optional<String> creditCardId
 ) {
     public ExpensePatch(Optional<String> name,
                         Optional<Money> cost,
@@ -45,6 +46,15 @@ public record ExpensePatch(
         this(name, cost, purchaseDate, flag, tagIds, Optional.empty());
     }
 
+    public ExpensePatch(Optional<String> name,
+                        Optional<Money> cost,
+                        Optional<LocalDate> purchaseDate,
+                        Optional<FlagEnum> flag,
+                        Optional<Set<String>> tagIds,
+                        Optional<String> details) {
+        this(name, cost, purchaseDate, flag, tagIds, details, Optional.empty());
+    }
+
     public ExpensePatch {
         Objects.requireNonNull(name, "name must not be null");
         Objects.requireNonNull(cost, "cost must not be null");
@@ -52,29 +62,30 @@ public record ExpensePatch(
         Objects.requireNonNull(flag, "flag must not be null");
         Objects.requireNonNull(tagIds, "tagIds must not be null");
         Objects.requireNonNull(details, "details must not be null");
+        Objects.requireNonNull(creditCardId, "creditCardId must not be null");
     }
 
     public static ExpensePatch empty() {
         return new ExpensePatch(Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-                Optional.empty(), Optional.empty());
+                Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     public ExpensePatch withName(String name) {
-        return name == null ? this : new ExpensePatch(Optional.of(name), cost, purchaseDate, flag, tagIds, details);
+        return name == null ? this : new ExpensePatch(Optional.of(name), cost, purchaseDate, flag, tagIds, details, creditCardId);
     }
 
     public ExpensePatch withCost(Money cost) {
-        return cost == null ? this : new ExpensePatch(name, Optional.of(cost), purchaseDate, flag, tagIds, details);
+        return cost == null ? this : new ExpensePatch(name, Optional.of(cost), purchaseDate, flag, tagIds, details, creditCardId);
     }
 
     public ExpensePatch withPurchaseDate(LocalDate purchaseDate) {
-        return purchaseDate == null ? this : new ExpensePatch(name, cost, Optional.of(purchaseDate), flag, tagIds, details);
+        return purchaseDate == null ? this : new ExpensePatch(name, cost, Optional.of(purchaseDate), flag, tagIds, details, creditCardId);
     }
 
     public ExpensePatch withFlag(FlagEnum flag) {
         return flag == null || flag == FlagEnum.NONE
                 ? this
-                : new ExpensePatch(name, cost, purchaseDate, Optional.of(flag), tagIds, details);
+                : new ExpensePatch(name, cost, purchaseDate, Optional.of(flag), tagIds, details, creditCardId);
     }
 
     /**
@@ -82,7 +93,7 @@ public record ExpensePatch(
      * — including an empty set — replaces the whole tag set (see class Javadoc).
      */
     public ExpensePatch withTagIds(Set<String> tagIds) {
-        return tagIds == null ? this : new ExpensePatch(name, cost, purchaseDate, flag, Optional.of(Set.copyOf(tagIds)), details);
+        return tagIds == null ? this : new ExpensePatch(name, cost, purchaseDate, flag, Optional.of(Set.copyOf(tagIds)), details, creditCardId);
     }
 
     /**
@@ -90,12 +101,22 @@ public record ExpensePatch(
      * no-op semantics, matching {@code name}/{@code cost}/{@code purchaseDate}/{@code flag}.
      */
     public ExpensePatch withDetails(String details) {
-        return details == null ? this : new ExpensePatch(name, cost, purchaseDate, flag, tagIds, Optional.of(details));
+        return details == null ? this : new ExpensePatch(name, cost, purchaseDate, flag, tagIds, Optional.of(details), creditCardId);
+    }
+
+    /**
+     * {@code null} means "not provided" (existing {@code creditCardId} untouched) — scalar
+     * no-op semantics, matching {@code name}/{@code cost}/{@code purchaseDate}/{@code flag}/
+     * {@code details}. Ownership/existence validation of the id happens at the use-case
+     * layer, not here — this record only carries intent.
+     */
+    public ExpensePatch withCreditCardId(String creditCardId) {
+        return creditCardId == null ? this : new ExpensePatch(name, cost, purchaseDate, flag, tagIds, details, Optional.of(creditCardId));
     }
 
     public boolean isEmpty() {
         return name.isEmpty() && cost.isEmpty() && purchaseDate.isEmpty() && flag.isEmpty() && tagIds.isEmpty()
-                && details.isEmpty();
+                && details.isEmpty() && creditCardId.isEmpty();
     }
 
     public List<String> appliedFieldNames() {
@@ -106,6 +127,7 @@ public record ExpensePatch(
         flag.ifPresent(ignored -> fields.add("flag"));
         tagIds.ifPresent(ignored -> fields.add("tagIds"));
         details.ifPresent(ignored -> fields.add("details"));
+        creditCardId.ifPresent(ignored -> fields.add("creditCardId"));
         return List.copyOf(fields);
     }
 }

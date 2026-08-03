@@ -93,4 +93,21 @@ class ExpensePatchTest {
         assertThat(patch.details()).contains("some notes");
         assertThat(patch.appliedFieldNames()).containsExactly("details");
     }
+
+    @Test
+    void withCreditCardId_null_isNoOp() {
+        ExpensePatch patch = ExpensePatch.empty().withCreditCardId(null);
+
+        assertThat(patch.isEmpty()).isTrue();
+        assertThat(patch.creditCardId()).isEmpty();
+    }
+
+    @Test
+    void withCreditCardId_nonNull_isApplied() {
+        ExpensePatch patch = ExpensePatch.empty().withCreditCardId("cc-2");
+
+        assertThat(patch.isEmpty()).isFalse();
+        assertThat(patch.creditCardId()).contains("cc-2");
+        assertThat(patch.appliedFieldNames()).containsExactly("creditCardId");
+    }
 }

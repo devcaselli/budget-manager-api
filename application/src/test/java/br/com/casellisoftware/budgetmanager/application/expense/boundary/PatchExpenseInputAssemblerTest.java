@@ -100,4 +100,26 @@ class PatchExpenseInputAssemblerTest {
         assertThat(patch.details()).isEmpty();
         assertThat(patch.appliedFieldNames()).isEmpty();
     }
+
+    @Test
+    void toPatch_whenCreditCardIdPresent_mapsToDomainPatch() {
+        var input = new PatchExpenseInput(
+                "expense-1", null, null, null, FlagEnum.NONE, "owner-1", null, null, "cc-2");
+
+        var patch = PatchExpenseInputAssembler.toPatch(input);
+
+        assertThat(patch.creditCardId()).contains("cc-2");
+        assertThat(patch.appliedFieldNames()).containsExactly("creditCardId");
+    }
+
+    @Test
+    void toPatch_whenCreditCardIdNull_doesNotTouchCreditCardId() {
+        var input = new PatchExpenseInput(
+                "expense-1", null, null, null, FlagEnum.NONE, "owner-1", null, null, null);
+
+        var patch = PatchExpenseInputAssembler.toPatch(input);
+
+        assertThat(patch.creditCardId()).isEmpty();
+        assertThat(patch.appliedFieldNames()).isEmpty();
+    }
 }

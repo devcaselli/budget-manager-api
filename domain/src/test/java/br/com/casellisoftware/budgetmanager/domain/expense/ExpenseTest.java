@@ -262,6 +262,33 @@ class ExpenseTest {
     }
 
     @Test
+    void patch_updatesCreditCardId() {
+        Expense expense = Expense.create("wallet-1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null);
+
+        Expense patched = expense.patch(ExpensePatch.empty().withCreditCardId("cc-2"));
+
+        assertThat(patched.getCreditCardId()).isEqualTo("cc-2");
+    }
+
+    @Test
+    void patch_nullCreditCardId_leavesExistingCreditCardIdUntouched() {
+        Expense expense = Expense.create("wallet-1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null);
+
+        Expense patched = expense.patch(ExpensePatch.empty().withName("dinner"));
+
+        assertThat(patched.getCreditCardId()).isEqualTo(CREDIT_CARD_ID);
+    }
+
+    @Test
+    void patch_creditCardIdUnchanged_returnsSameState() {
+        Expense expense = Expense.create("wallet-1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null);
+
+        Expense patched = expense.patch(ExpensePatch.empty().withCreditCardId(CREDIT_CARD_ID));
+
+        assertThat(patched).isSameAs(expense);
+    }
+
+    @Test
     void constructor_allowsPartiallyPaidState() {
         Expense expense = new Expense("id-1", "w1", CREDIT_CARD_ID, "lunch", TEN, Money.of("3.00"), YESTERDAY, null, null);
 
