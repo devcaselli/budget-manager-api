@@ -10,6 +10,8 @@ public interface ShareMongoRepository extends MongoRepository<ShareDocument, Str
 
     Optional<ShareDocument> findByIdAndOwnerId(String id, String ownerId);
 
+    List<ShareDocument> findAllByIdInAndOwnerId(Collection<String> ids, String ownerId);
+
     Optional<ShareDocument> findBySourceTypeAndSourceIdAndStatusAndOwnerId(
             String sourceType, String sourceId, String status, String ownerId);
 
