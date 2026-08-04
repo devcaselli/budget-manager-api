@@ -97,7 +97,9 @@ public class ExpenseRepositoryImpl implements ExpenseRepository {
         }
 
         long totalElements = mongoTemplate.count(query, ExpenseDocument.class);
-        Query pagedQuery = Query.of(query).with(PageRequest.of(page, size));
+        Query pagedQuery = Query.of(query)
+                .with(PageRequest.of(page, size))
+                .with(Sort.by(Sort.Direction.ASC, "purchaseDate", "id"));
 
         List<Expense> expenses = mongoTemplate.find(pagedQuery, ExpenseDocument.class).stream()
                 .map(mapper::toDomain)
@@ -124,7 +126,9 @@ public class ExpenseRepositoryImpl implements ExpenseRepository {
         }
 
         long totalElements = mongoTemplate.count(query, ExpenseDocument.class);
-        Query pagedQuery = Query.of(query).with(PageRequest.of(page, size));
+        Query pagedQuery = Query.of(query)
+                .with(PageRequest.of(page, size))
+                .with(Sort.by(Sort.Direction.ASC, "purchaseDate", "id"));
 
         List<Expense> expenses = mongoTemplate.find(pagedQuery, ExpenseDocument.class).stream()
                 .map(mapper::toDomain)
