@@ -36,6 +36,17 @@ import java.util.Set;
                 def = "{'ownerId': 1, 'walletId': 1, 'purchaseDate': 1, '_id': 1}"
         ),
         @CompoundIndex(name = "expense_owner_credit_card_idx", def = "{'ownerId': 1, 'creditCardId': 1}"),
+        // Supports findByCreditCardId's deterministic pagination sort (purchaseDate ASC, id ASC
+        // tiebreaker), added for the same reason and same shape as
+        // expense_owner_wallet_purchase_idx above — see ExpenseRepositoryImpl#findByCreditCardId.
+        // Without this, the added Sort would fall back to an in-memory sort (32MB cap risk).
+        // Prefixes expense_owner_credit_card_idx above, which is a candidate for future removal
+        // once this index is confirmed serving traffic in production (not dropped automatically
+        // — see migration file for the same note).
+        @CompoundIndex(
+                name = "expense_owner_credit_card_purchase_idx",
+                def = "{'ownerId': 1, 'creditCardId': 1, 'purchaseDate': 1, '_id': 1}"
+        ),
         @CompoundIndex(name = "expense_owner_installment_idx", def = "{'ownerId': 1, 'installmentId': 1}"),
         @CompoundIndex(name = "expense_owner_purchase_date_idx", def = "{'ownerId': 1, 'purchaseDate': 1}"),
         // Partial unique index for deduplication: only enforced when sourcePendingId is present
