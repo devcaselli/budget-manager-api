@@ -97,7 +97,9 @@ public class ExpenseRepositoryImpl implements ExpenseRepository {
         }
 
         long totalElements = mongoTemplate.count(query, ExpenseDocument.class);
-        Query pagedQuery = Query.of(query).with(PageRequest.of(page, size));
+        Query pagedQuery = Query.of(query)
+                .with(PageRequest.of(page, size))
+                .with(Sort.by(Sort.Direction.ASC, "purchaseDate", "id"));
 
         List<Expense> expenses = mongoTemplate.find(pagedQuery, ExpenseDocument.class).stream()
                 .map(mapper::toDomain)
@@ -124,7 +126,9 @@ public class ExpenseRepositoryImpl implements ExpenseRepository {
         }
 
         long totalElements = mongoTemplate.count(query, ExpenseDocument.class);
-        Query pagedQuery = Query.of(query).with(PageRequest.of(page, size));
+        Query pagedQuery = Query.of(query)
+                .with(PageRequest.of(page, size))
+                .with(Sort.by(Sort.Direction.ASC, "purchaseDate", "id"));
 
         List<Expense> expenses = mongoTemplate.find(pagedQuery, ExpenseDocument.class).stream()
                 .map(mapper::toDomain)
@@ -191,7 +195,9 @@ public class ExpenseRepositoryImpl implements ExpenseRepository {
         Query baseQuery = new Query(criteria);
         long totalElements = mongoTemplate.count(baseQuery, ExpenseDocument.class);
 
-        Query pageQuery = Query.of(baseQuery).with(PageRequest.of(page, size));
+        Query pageQuery = Query.of(baseQuery)
+                .with(PageRequest.of(page, size))
+                .with(Sort.by(Sort.Direction.ASC, "purchaseDate", "id"));
         List<Expense> expenses = mongoTemplate.find(pageQuery, ExpenseDocument.class).stream()
                 .map(mapper::toDomain)
                 .toList();
@@ -215,7 +221,9 @@ public class ExpenseRepositoryImpl implements ExpenseRepository {
         Query baseQuery = new Query(criteria);
         long totalElements = mongoTemplate.count(baseQuery, ExpenseDocument.class);
 
-        Query pageQuery = Query.of(baseQuery).with(PageRequest.of(page, size));
+        Query pageQuery = Query.of(baseQuery)
+                .with(PageRequest.of(page, size))
+                .with(Sort.by(Sort.Direction.ASC, "purchaseDate", "id"));
         List<Expense> expenses = mongoTemplate.find(pageQuery, ExpenseDocument.class).stream()
                 .map(mapper::toDomain)
                 .toList();

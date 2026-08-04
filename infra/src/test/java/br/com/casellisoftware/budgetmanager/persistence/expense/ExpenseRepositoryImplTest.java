@@ -7,14 +7,19 @@ import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.persistence.expense.mappers.ExpensePersistenceMapper;
 import br.com.casellisoftware.budgetmanager.support.MutableClock;
+import br.com.casellisoftware.budgetmanager.persistence.expense.mappers.ExpensePersistenceMapper;
 import org.bson.Document;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.mongodb.core.MongoOperations;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -48,6 +53,15 @@ class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
 
     @Autowired
     private MongoOperations mongoOperations;
+
+    @Autowired
+    private MongoTemplate mongoTemplate;
+
+    @Autowired
+    private ExpenseMongoRepository expenseMongoRepository;
+
+    @Autowired
+    private ExpensePersistenceMapper mapper;
 
     @Autowired
     private Clock clock;
@@ -447,5 +461,155 @@ class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
                 PURCHASE_DATE, null, true, null, ownerId, "pend-dup-3"));
 
         assertThat(second.getId()).isNotBlank();
+    }
+
+    // ---------- findByWalletId / findByCreditCardId deterministic pagination (bug fix regression) ----------
+    //
+    // Production bug: findByWalletId paginated with PageRequest but no Sort, relying on
+    // MongoDB's "natural" storage order. That order is not guaranteed stable and can change
+    // after any document rewrite (e.g. delete+reinsert, chunk migration), silently dropping
+    // items from later pages. A wallet with 111 non-hidden expenses lost its last 11 entries
+    // this way. Fixed by adding Sort.by(ASC, "purchaseDate", "id") to both findByWalletId
+    // overloads (and, following the same bug class, to both findByCreditCardId overloads),
+    // backed by compound indexes covering the sort.
+    //
+    // IMPORTANT — why these tests assert on the emitted Query's Sort instead of on observed
+    // result order: an earlier version of this suite tried to prove the fix by mutating a
+    // document mid-pagination and asserting page order stayed stable. That test PASSED even
+    // with the Sort removed from production code, because WiredTiger (MongoDB's storage
+    // engine) stores documents in a _id-ordered B-tree, not an append-only heap — an in-place
+    // update (what Expense.debit()+save() does) never changes natural scan order. Only a
+    // delete+insert of the same _id does. So a mid-collection update proves nothing about the
+    // Sort's presence. The only test that genuinely fails if the Sort is removed is one that
+    // inspects the Sort actually attached to the Query handed to MongoTemplate.find(...).
+    // (Verified manually: removing `.with(Sort.by(...))` from ExpenseRepositoryImpl and
+    // rerunning failed exactly the *_sortsByPurchaseDateThenId tests below, and nothing else.)
+
+    private static final int REGRESSION_EXPENSE_COUNT = 25;
+    private static final int REGRESSION_PAGE_SIZE = 10;
+
+    private static final Query EXPECTED_PAGINATION_SORT_QUERY =
+            new Query().with(org.springframework.data.domain.Sort.by(
+                    org.springframework.data.domain.Sort.Direction.ASC, "purchaseDate", "id"));
+
+    /**
+     * Builds a second ExpenseRepositoryImpl instance, identical to the Spring-managed
+     * {@link #repository} bean but backed by a Mockito spy of the real {@link #mongoTemplate}
+     * bean, so the {@code Query} passed to {@code find(...)} can be captured without ever
+     * touching the shared MongoOperations bean (which would leak the spy into other tests
+     * sharing this DataMongoTest context).
+     */
+    private ExpenseRepositoryImpl newSpiedRepository(MongoTemplate spiedTemplate) {
+        return new ExpenseRepositoryImpl(expenseMongoRepository, mapper, spiedTemplate, clock);
+    }
+
+    @Test
+    void findByWalletId_pagingThroughAllPages_returnsExactSetWithoutDuplicatesOrGaps_whenAllSharePurchaseDate() {
+        // Additive value beyond the Sort-contract test below: proves no duplicates/gaps occur
+        // when paging through a full result set with a shared purchaseDate (id tiebreaker is
+        // the only thing disambiguating order). Does NOT by itself prove the Sort is applied —
+        // see findByWalletId_appliesDeterministicSort_toEmittedQuery for that guarantee.
+        String ownerId = "owner-paging-1";
+        String walletId = "wallet-paging-1";
+        LocalDate samePurchaseDate = LocalDate.now();
+
+        List<String> insertedIds = new java.util.ArrayList<>();
+        for (int i = 0; i < REGRESSION_EXPENSE_COUNT; i++) {
+            Expense saved = repository.save(Expense.create(walletId, CREDIT_CARD_ID, "expense-" + i,
+                    Money.of("10.00"), samePurchaseDate, null, false, null, ownerId));
+            insertedIds.add(saved.getId());
+        }
+
+        List<String> collectedIds = collectAllIdsAcrossPages(walletId, ownerId);
+
+        assertThat(collectedIds)
+                .hasSize(REGRESSION_EXPENSE_COUNT)
+                .containsExactlyInAnyOrderElementsOf(insertedIds);
+        assertThat(collectedIds).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void findByWalletId_appliesDeterministicSort_toEmittedQuery() {
+        MongoTemplate spiedTemplate = Mockito.spy(mongoTemplate);
+        ExpenseRepositoryImpl spiedRepository = newSpiedRepository(spiedTemplate);
+
+        spiedRepository.save(Expense.create("wallet-sort-1", CREDIT_CARD_ID, "expense",
+                Money.of("10.00"), LocalDate.now(), null, false, null, "owner-sort-1"));
+
+        ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
+        spiedRepository.findByWalletId("wallet-sort-1", 0, 10, false);
+        Mockito.verify(spiedTemplate).find(queryCaptor.capture(), Mockito.eq(ExpenseDocument.class));
+
+        assertThat(queryCaptor.getValue().getSortObject()).isEqualTo(EXPECTED_PAGINATION_SORT_QUERY.getSortObject());
+    }
+
+    @Test
+    void findByWalletId_withOwnerId_appliesDeterministicSort_toEmittedQuery() {
+        MongoTemplate spiedTemplate = Mockito.spy(mongoTemplate);
+        ExpenseRepositoryImpl spiedRepository = newSpiedRepository(spiedTemplate);
+
+        spiedRepository.save(Expense.create("wallet-sort-2", CREDIT_CARD_ID, "expense",
+                Money.of("10.00"), LocalDate.now(), null, false, null, "owner-sort-2"));
+
+        ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
+        spiedRepository.findByWalletId("wallet-sort-2", 0, 10, false, "owner-sort-2");
+        Mockito.verify(spiedTemplate).find(queryCaptor.capture(), Mockito.eq(ExpenseDocument.class));
+
+        assertThat(queryCaptor.getValue().getSortObject()).isEqualTo(EXPECTED_PAGINATION_SORT_QUERY.getSortObject());
+    }
+
+    @Test
+    void findByCreditCardId_appliesDeterministicSort_toEmittedQuery() {
+        MongoTemplate spiedTemplate = Mockito.spy(mongoTemplate);
+        ExpenseRepositoryImpl spiedRepository = newSpiedRepository(spiedTemplate);
+
+        spiedRepository.save(Expense.create("wallet-sort-3", "cc-sort-1", "expense",
+                Money.of("10.00"), LocalDate.now(), null));
+
+        ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
+        spiedRepository.findByCreditCardId(
+                "cc-sort-1",
+                new br.com.casellisoftware.budgetmanager.domain.expense.ExpenseByCreditCardFilter(null, null),
+                0,
+                10
+        );
+        Mockito.verify(spiedTemplate).find(queryCaptor.capture(), Mockito.eq(ExpenseDocument.class));
+
+        assertThat(queryCaptor.getValue().getSortObject()).isEqualTo(EXPECTED_PAGINATION_SORT_QUERY.getSortObject());
+    }
+
+    @Test
+    void findByCreditCardId_withOwnerId_appliesDeterministicSort_toEmittedQuery() {
+        MongoTemplate spiedTemplate = Mockito.spy(mongoTemplate);
+        ExpenseRepositoryImpl spiedRepository = newSpiedRepository(spiedTemplate);
+
+        spiedRepository.save(Expense.create("wallet-sort-4", "cc-sort-2", "expense",
+                Money.of("10.00"), LocalDate.now(), null, false, null, "owner-sort-4"));
+
+        ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
+        spiedRepository.findByCreditCardId(
+                "cc-sort-2",
+                new br.com.casellisoftware.budgetmanager.domain.expense.ExpenseByCreditCardFilter(null, null),
+                0,
+                10,
+                "owner-sort-4"
+        );
+        Mockito.verify(spiedTemplate).find(queryCaptor.capture(), Mockito.eq(ExpenseDocument.class));
+
+        assertThat(queryCaptor.getValue().getSortObject()).isEqualTo(EXPECTED_PAGINATION_SORT_QUERY.getSortObject());
+    }
+
+    private List<String> collectAllIdsAcrossPages(String walletId, String ownerId) {
+        List<String> collectedIds = new java.util.ArrayList<>();
+        int page = 0;
+        while (true) {
+            PageResult<Expense> result = repository.findByWalletId(walletId, page, REGRESSION_PAGE_SIZE, false, ownerId);
+            result.content().forEach(expense -> collectedIds.add(expense.getId()));
+            if (page + 1 >= result.totalPages()) {
+                break;
+            }
+            page++;
+        }
+        return collectedIds;
     }
 }
