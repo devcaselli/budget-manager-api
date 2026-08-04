@@ -448,4 +448,89 @@ class ExpenseRepositoryImplTest extends AbstractMongoIntegrationTest {
 
         assertThat(second.getId()).isNotBlank();
     }
+
+    // ---------- findByWalletId deterministic pagination (bug fix regression) ----------
+    //
+    // Production bug: findByWalletId paginated with PageRequest but no Sort, relying on
+    // MongoDB's "natural" storage order. That order is not guaranteed stable and can change
+    // after any document rewrite, silently dropping items from later pages. A wallet with 111
+    // non-hidden expenses lost its last 11 entries after an unrelated update touched storage
+    // order. Fixed by adding Sort.by(ASC, "purchaseDate", "id") to both findByWalletId
+    // overloads, backed by the expense_owner_wallet_purchase_idx compound index.
+    //
+    // These tests use same-purchaseDate expenses so id is the ONLY thing disambiguating order
+    // (proving the tiebreaker works), and a mid-collection rewrite between pagination runs (
+    // proving the fix survives the exact storage-order-change scenario that caused the bug).
+
+    private static final int REGRESSION_EXPENSE_COUNT = 25;
+    private static final int REGRESSION_PAGE_SIZE = 10;
+
+    @Test
+    void findByWalletId_pagingThroughAllPages_returnsExactSetWithoutDuplicatesOrGaps_whenAllSharePurchaseDate() {
+        String ownerId = "owner-paging-1";
+        String walletId = "wallet-paging-1";
+        LocalDate samePurchaseDate = LocalDate.now();
+
+        List<String> insertedIds = new java.util.ArrayList<>();
+        for (int i = 0; i < REGRESSION_EXPENSE_COUNT; i++) {
+            Expense saved = repository.save(Expense.create(walletId, CREDIT_CARD_ID, "expense-" + i,
+                    Money.of("10.00"), samePurchaseDate, null, false, null, ownerId));
+            insertedIds.add(saved.getId());
+        }
+
+        List<String> collectedIds = collectAllIdsAcrossPages(walletId, ownerId);
+
+        assertThat(collectedIds)
+                .hasSize(REGRESSION_EXPENSE_COUNT)
+                .containsExactlyInAnyOrderElementsOf(insertedIds);
+        assertThat(collectedIds).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void findByWalletId_pagingAfterMidCollectionRewrite_stillReturnsExactSetInSameRelativeOrder() {
+        String ownerId = "owner-paging-2";
+        String walletId = "wallet-paging-2";
+        LocalDate samePurchaseDate = LocalDate.now();
+
+        List<String> insertedIds = new java.util.ArrayList<>();
+        for (int i = 0; i < REGRESSION_EXPENSE_COUNT; i++) {
+            Expense saved = repository.save(Expense.create(walletId, CREDIT_CARD_ID, "expense-" + i,
+                    Money.of("10.00"), samePurchaseDate, null, false, null, ownerId));
+            insertedIds.add(saved.getId());
+        }
+
+        List<String> firstRunIds = collectAllIdsAcrossPages(walletId, ownerId);
+
+        // Simulate the real bug scenario: rewrite a document from the middle of the collection
+        // (not first, not last). Under MongoDB's unstable natural order, an update can relocate
+        // the document's physical storage position, corrupting a Sort-less pagination's ordering.
+        Expense middleExpense = repository.findById(insertedIds.get(REGRESSION_EXPENSE_COUNT / 2))
+                .orElseThrow();
+        repository.save(middleExpense.debit(Money.of("1.00")));
+
+        List<String> secondRunIds = collectAllIdsAcrossPages(walletId, ownerId);
+
+        assertThat(secondRunIds)
+                .hasSize(REGRESSION_EXPENSE_COUNT)
+                .containsExactlyInAnyOrderElementsOf(insertedIds);
+        assertThat(secondRunIds).doesNotHaveDuplicates();
+        // The Sort is a total order (purchaseDate, id) independent of storage position, so the
+        // relative ordering between the two pagination runs must be identical even though the
+        // rewritten document's physical storage location changed in between.
+        assertThat(secondRunIds).containsExactlyElementsOf(firstRunIds);
+    }
+
+    private List<String> collectAllIdsAcrossPages(String walletId, String ownerId) {
+        List<String> collectedIds = new java.util.ArrayList<>();
+        int page = 0;
+        while (true) {
+            PageResult<Expense> result = repository.findByWalletId(walletId, page, REGRESSION_PAGE_SIZE, false, ownerId);
+            result.content().forEach(expense -> collectedIds.add(expense.getId()));
+            if (page + 1 >= result.totalPages()) {
+                break;
+            }
+            page++;
+        }
+        return collectedIds;
+    }
 }
