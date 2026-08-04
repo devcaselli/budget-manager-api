@@ -26,6 +26,15 @@ import java.util.Set;
 @NoArgsConstructor(access = AccessLevel.PUBLIC)
 @CompoundIndexes({
         @CompoundIndex(name = "expense_owner_wallet_idx", def = "{'ownerId': 1, 'walletId': 1}"),
+        // Supports findByWalletId's deterministic pagination sort (purchaseDate ASC, id ASC
+        // tiebreaker) added to fix silent truncation of paginated results beyond page 0 — see
+        // ExpenseRepositoryImpl#findByWalletId. Prefixes expense_owner_wallet_idx above, which
+        // is a candidate for future removal once this index is confirmed serving traffic in
+        // production (not dropped automatically — see migration file for the same note).
+        @CompoundIndex(
+                name = "expense_owner_wallet_purchase_idx",
+                def = "{'ownerId': 1, 'walletId': 1, 'purchaseDate': 1, '_id': 1}"
+        ),
         @CompoundIndex(name = "expense_owner_credit_card_idx", def = "{'ownerId': 1, 'creditCardId': 1}"),
         @CompoundIndex(name = "expense_owner_installment_idx", def = "{'ownerId': 1, 'installmentId': 1}"),
         @CompoundIndex(name = "expense_owner_purchase_date_idx", def = "{'ownerId': 1, 'purchaseDate': 1}"),
