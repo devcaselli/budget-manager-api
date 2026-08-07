@@ -1,7 +1,11 @@
 package br.com.casellisoftware.budgetmanager.rest.payment;
 
+import br.com.casellisoftware.budgetmanager.application.payment.boundary.FindPaymentByIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.FindPaymentsByWalletIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.PaymentOutput;
+import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
+import br.com.casellisoftware.budgetmanager.domain.payment.PaymentKind;
+import br.com.casellisoftware.budgetmanager.domain.payment.PaymentNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletNotFoundException;
@@ -37,12 +41,54 @@ class PaymentQueryControllerTest {
     private static final String UUID_REGEX =
             "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
     private static final String PROBLEM_JSON = MediaType.APPLICATION_PROBLEM_JSON_VALUE;
+    private static final Instant PAYMENT_DATE = Instant.parse("2026-04-10T12:00:00Z");
 
     @Autowired
     private MockMvc mockMvc;
 
     @MockitoBean
     private FindPaymentsByWalletIdBoundary findPaymentsByWalletIdBoundary;
+
+    @MockitoBean
+    private FindPaymentByIdBoundary findPaymentByIdBoundary;
+
+    @Test
+    void findById_existingPayment_returns200WithBody() throws Exception {
+        PaymentOutput output = new PaymentOutput(
+                "payment-1",
+                Money.of("10.50"),
+                PAYMENT_DATE,
+                "coffee",
+                "expense-1",
+                "wallet-1",
+                "bullet-1",
+                FlagEnum.NONE,
+                PaymentKind.NORMAL,
+                null,
+                null,
+                false,
+                null
+        );
+
+        when(findPaymentByIdBoundary.execute(eq("payment-1"), any())).thenReturn(output);
+
+        mockMvc.perform(get(PAYMENTS_PATH + "/payment-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("payment-1"))
+                .andExpect(jsonPath("$.amount").value(10.50))
+                .andExpect(jsonPath("$.bulletId").value("bullet-1"));
+    }
+
+    @Test
+    void findById_missingPayment_returns404() throws Exception {
+        when(findPaymentByIdBoundary.execute(eq("missing"), any()))
+                .thenThrow(new PaymentNotFoundException("missing"));
+
+        mockMvc.perform(get(PAYMENTS_PATH + "/missing"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)));
+    }
 
     @Test
     void findByWalletId_happyPath_returns200WithPagedBody() throws Exception {

@@ -1,5 +1,7 @@
 package br.com.casellisoftware.budgetmanager.rest.payment;
 
+import br.com.casellisoftware.budgetmanager.application.payment.boundary.FindPaymentByIdBoundary;
+import br.com.casellisoftware.budgetmanager.application.payment.boundary.FindPaymentsByWalletIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.PayExpenseBoundary;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.PayExpenseInput;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.PaymentOutput;
@@ -35,13 +37,14 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = PaymentController.class)
+@WebMvcTest(controllers = {PaymentController.class, PaymentQueryController.class})
 @Import(GlobalExceptionHandler.class)
 class PaymentControllerTest {
 
@@ -65,6 +68,12 @@ class PaymentControllerTest {
 
     @MockitoBean
     private PaymentRestMapper mapper;
+
+    @MockitoBean
+    private FindPaymentByIdBoundary findPaymentByIdBoundary;
+
+    @MockitoBean
+    private FindPaymentsByWalletIdBoundary findPaymentsByWalletIdBoundary;
 
     @Test
     void pay_validPayload_returns201WithLocation() throws Exception {
@@ -100,6 +109,79 @@ class PaymentControllerTest {
         ArgumentCaptor<PayExpenseInput> captor = ArgumentCaptor.forClass(PayExpenseInput.class);
         verify(payExpenseBoundary).execute(captor.capture());
         assertThat(captor.getValue()).isEqualTo(input);
+    }
+
+    @Test
+    void pay_validPayload_locationHeaderResolvesToRealPaymentResource() throws Exception {
+        PayRequestDto request = validRequest();
+        PayExpenseInput input = new PayExpenseInput(
+                Money.of("10.50"),
+                PAYMENT_DATE,
+                "coffee",
+                "expense-1",
+                "wallet-1",
+                "bullet-1"
+        );
+        PaymentOutput createOutput = new PaymentOutput(
+                "payment-1",
+                Money.of("10.50"),
+                PAYMENT_DATE,
+                "coffee",
+                "expense-1",
+                "wallet-1",
+                "bullet-1"
+        );
+        PaymentOutput fetchOutput = new PaymentOutput(
+                "payment-1",
+                Money.of("10.50"),
+                PAYMENT_DATE,
+                "coffee",
+                "expense-1",
+                "wallet-1",
+                "bullet-1",
+                FlagEnum.NONE,
+                PaymentKind.NORMAL,
+                null,
+                null,
+                false,
+                null
+        );
+        PaymentResponseDto fetchResponseDto = new PaymentResponseDto(
+                "payment-1",
+                new BigDecimal("10.50"),
+                "BRL",
+                PAYMENT_DATE,
+                "coffee",
+                "expense-1",
+                "wallet-1",
+                "bullet-1",
+                FlagEnum.NONE,
+                PaymentKind.NORMAL,
+                null,
+                null,
+                false,
+                null
+        );
+
+        when(mapper.toPayExpenseInput(any(PayRequestDto.class), any())).thenReturn(input);
+        when(payExpenseBoundary.execute(input)).thenReturn(createOutput);
+        when(findPaymentByIdBoundary.execute(eq("payment-1"), any())).thenReturn(fetchOutput);
+        when(mapper.toResponse(fetchOutput)).thenReturn(fetchResponseDto);
+
+        String location = mockMvc.perform(post(PAY_PATH)
+                        .param("walletId", "wallet-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getHeader("Location");
+
+        String path = java.net.URI.create(location).getPath();
+
+        mockMvc.perform(get(path))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("payment-1"));
     }
 
     @Test
@@ -212,6 +294,58 @@ class PaymentControllerTest {
                 .andExpect(jsonPath("$.reversedPaymentId").value("payment-1"));
 
         verify(revertPaymentBoundary).execute(eq("payment-1"), any());
+    }
+
+    @Test
+    void revert_validPayment_locationHeaderResolvesToRealPaymentResource() throws Exception {
+        PaymentOutput revertOutput = new PaymentOutput(
+                "reversal-1",
+                Money.of("10.50"),
+                PAYMENT_DATE,
+                "reverted payment payment-1",
+                "expense-1",
+                "wallet-1",
+                "bullet-1",
+                FlagEnum.NONE,
+                PaymentKind.NORMAL,
+                null,
+                null,
+                true,
+                "payment-1"
+        );
+        PaymentResponseDto revertResponseDto = new PaymentResponseDto(
+                "reversal-1",
+                new BigDecimal("10.50"),
+                "BRL",
+                PAYMENT_DATE,
+                "reverted payment payment-1",
+                "expense-1",
+                "wallet-1",
+                "bullet-1",
+                FlagEnum.NONE,
+                PaymentKind.NORMAL,
+                null,
+                null,
+                true,
+                "payment-1"
+        );
+        when(revertPaymentBoundary.execute(eq("payment-1"), any())).thenReturn(revertOutput);
+        when(mapper.toResponse(revertOutput)).thenReturn(revertResponseDto);
+        when(findPaymentByIdBoundary.execute(eq("reversal-1"), any())).thenReturn(revertOutput);
+
+        String location = mockMvc.perform(post("/payments/payment-1/revert"))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getHeader("Location");
+
+        String path = java.net.URI.create(location).getPath();
+
+        mockMvc.perform(get(path))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("reversal-1"))
+                .andExpect(jsonPath("$.reversal").value(true))
+                .andExpect(jsonPath("$.reversedPaymentId").value("payment-1"));
     }
 
     @Test

@@ -66,6 +66,9 @@ public class RevertPaymentUseCase implements RevertPaymentBoundary {
         if (paymentRepository.findByReversedPaymentId(paymentId, ownerId).isPresent()) {
             throw new PaymentNotRevertableException(paymentId, PaymentNotRevertableException.Reason.ALREADY_REVERTED);
         }
+        if (payment.getBulletId() == null) {
+            throw new PaymentNotRevertableException(paymentId, PaymentNotRevertableException.Reason.NO_BULLET);
+        }
 
         Expense expense = expenseRepository.findById(payment.getExpenseId(), ownerId)
                 .orElseThrow(() -> new ExpenseNotFoundException(payment.getExpenseId()));
@@ -80,7 +83,7 @@ public class RevertPaymentUseCase implements RevertPaymentBoundary {
         );
 
         Payment savedReversal = paymentRepository.save(reversal);
-        expenseRepository.save(expense.credit(payment.getAmount()));
+        expenseRepository.save(expense.creditAndRemovePayment(payment.getAmount(), payment.getId()));
         bulletRepository.save(bullet.credit(payment.getAmount()));
 
         log.info("Payment reverted: paymentId={} reversalId={} ownerId={} amount={}",

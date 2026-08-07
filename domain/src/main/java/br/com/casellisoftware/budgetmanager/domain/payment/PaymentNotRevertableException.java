@@ -13,7 +13,16 @@ public class PaymentNotRevertableException extends RuntimeException {
         /** A reversal payment cannot itself be reverted. */
         ALREADY_A_REVERSAL,
         /** The payment already has a reversal recorded against it. */
-        ALREADY_REVERTED
+        ALREADY_REVERTED,
+        /**
+         * A {@code kind=NORMAL} payment was found with no {@code bulletId}. No known
+         * production flow produces this combination today (see {@code RevertPaymentUseCase}
+         * for the invariants relied upon), but the guarantee is emergent across several
+         * classes rather than enforced by the domain — this reason exists so the revert
+         * flow fails loud and explicit if that ever changes, instead of crediting nothing
+         * silently.
+         */
+        NO_BULLET
     }
 
     private final Reason reason;
@@ -31,6 +40,8 @@ public class PaymentNotRevertableException extends RuntimeException {
                     + " is a shared payment and must be reverted via the share revert flow (POST /shares/{id}/revert), not directly.";
             case ALREADY_A_REVERSAL -> "Payment " + paymentId + " is itself a reversal and cannot be reverted.";
             case ALREADY_REVERTED -> "Payment " + paymentId + " has already been reverted.";
+            case NO_BULLET -> "Payment " + paymentId
+                    + " has kind=NORMAL but no bulletId and cannot be reverted through the direct revert flow.";
         };
     }
 

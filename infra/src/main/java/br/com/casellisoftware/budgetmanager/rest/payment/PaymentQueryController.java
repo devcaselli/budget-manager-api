@@ -1,5 +1,6 @@
 package br.com.casellisoftware.budgetmanager.rest.payment;
 
+import br.com.casellisoftware.budgetmanager.application.payment.boundary.FindPaymentByIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.FindPaymentsByWalletIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.PaymentOutput;
 import br.com.casellisoftware.budgetmanager.application.shared.AuthenticatedUser;
@@ -26,6 +27,14 @@ import java.util.List;
 public class PaymentQueryController {
 
     private final FindPaymentsByWalletIdBoundary findPaymentsByWalletIdBoundary;
+    private final FindPaymentByIdBoundary findPaymentByIdBoundary;
+
+    @GetMapping("/{id}")
+    public ResponseEntity<PaymentResponseDto> findById(@PathVariable String id,
+                                                        AuthenticatedUser authenticatedUser) {
+        PaymentOutput output = findPaymentByIdBoundary.execute(id, authenticatedUser.ownerId());
+        return ResponseEntity.ok(toResponse(output));
+    }
 
     @GetMapping("/wallet/{walletId}")
     public ResponseEntity<PagedPaymentResponseDto> findByWalletId(

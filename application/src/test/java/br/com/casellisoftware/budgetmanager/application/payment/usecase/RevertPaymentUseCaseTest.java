@@ -110,6 +110,78 @@ class RevertPaymentUseCaseTest {
     }
 
     @Test
+    void execute_normalUnrevertedPayment_removesRevertedPaymentIdFromExpense() {
+        useCase = newUseCase();
+
+        Payment original = Payment.rebuild(
+                "payment-1",
+                Money.of("30.00"),
+                Instant.parse("2026-04-22T10:00:00Z"),
+                "lunch",
+                "expense-1",
+                "wallet-1",
+                "bullet-1",
+                FlagEnum.NONE,
+                OWNER_ID
+        );
+        Expense expense = new Expense("expense-1", "wallet-1", CREDIT_CARD_ID, "Lunch",
+                Money.of("100.00"), Money.of("70.00"), LocalDate.of(2026, 4, 22),
+                java.util.List.of("payment-0", "payment-1"), FlagEnum.NONE, OWNER_ID);
+        Bullet bullet = new Bullet("bullet-1", OWNER_ID, "Food",
+                Money.of("80.00"), Money.of("50.00"), "wallet-1", FlagEnum.NONE);
+
+        when(paymentRepository.findById("payment-1", OWNER_ID)).thenReturn(Optional.of(original));
+        when(paymentRepository.findByReversedPaymentId("payment-1", OWNER_ID)).thenReturn(Optional.empty());
+        when(expenseRepository.findById("expense-1", OWNER_ID)).thenReturn(Optional.of(expense));
+        when(bulletRepository.findById("bullet-1", OWNER_ID)).thenReturn(Optional.of(bullet));
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        useCase.execute("payment-1", OWNER_ID);
+
+        ArgumentCaptor<Expense> expenseCaptor = ArgumentCaptor.forClass(Expense.class);
+        verify(expenseRepository).save(expenseCaptor.capture());
+
+        assertThat(expenseCaptor.getValue().getPaymentIds()).containsExactly("payment-0");
+        assertThat(expenseCaptor.getValue().getRemaining()).isEqualTo(Money.of("100.00"));
+    }
+
+    @Test
+    void execute_bulletIdNull_isRejected() {
+        useCase = newUseCase();
+        // Synthetic state: kind=NORMAL with bulletId=null is unreachable through any known
+        // production flow (see RevertPaymentUseCase javadoc / code review), but this canary
+        // proves the explicit guard fires instead of silently reaching the bullet lookup.
+        Payment original = Payment.rebuild(
+                "payment-1",
+                Money.of("30.00"),
+                Instant.parse("2026-04-22T10:00:00Z"),
+                "lunch",
+                "expense-1",
+                "wallet-1",
+                null,
+                FlagEnum.NONE,
+                OWNER_ID,
+                br.com.casellisoftware.budgetmanager.domain.payment.PaymentKind.NORMAL,
+                null,
+                null,
+                false,
+                null
+        );
+
+        when(paymentRepository.findById("payment-1", OWNER_ID)).thenReturn(Optional.of(original));
+        when(paymentRepository.findByReversedPaymentId("payment-1", OWNER_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> useCase.execute("payment-1", OWNER_ID))
+                .isInstanceOf(PaymentNotRevertableException.class)
+                .satisfies(ex -> assertThat(((PaymentNotRevertableException) ex).getReason())
+                        .isEqualTo(PaymentNotRevertableException.Reason.NO_BULLET));
+
+        verify(expenseRepository, never()).findById(any(), any());
+        verify(bulletRepository, never()).findById(any(), any());
+        verify(paymentRepository, never()).save(any(Payment.class));
+    }
+
+    @Test
     void execute_paymentNotFound_throwsPaymentNotFoundException() {
         useCase = newUseCase();
         when(paymentRepository.findById("missing", OWNER_ID)).thenReturn(Optional.empty());
