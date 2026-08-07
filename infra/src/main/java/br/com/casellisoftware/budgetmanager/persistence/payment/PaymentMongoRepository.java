@@ -17,4 +17,5 @@ public interface PaymentMongoRepository extends MongoRepository<PaymentDocument,
     List<PaymentDocument> findAllByExpenseIdAndOwnerId(String expenseId, String ownerId);
     boolean existsByBulletId(String bulletId);
     boolean existsByBulletIdAndOwnerId(String bulletId, String ownerId);
+    Optional<PaymentDocument> findByReversedPaymentIdAndOwnerId(String reversedPaymentId, String ownerId);
 }

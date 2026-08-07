@@ -43,4 +43,11 @@ public interface PaymentRepository {
 
     boolean existsByBulletId(String bulletId);
     boolean existsByBulletId(String bulletId, String ownerId);
+
+    /**
+     * Finds the reversal payment (if any) that targets the given original
+     * payment id, scoped to the owner. Used to guard against reverting the
+     * same payment more than once.
+     */
+    Optional<Payment> findByReversedPaymentId(String id, String ownerId);
 }

@@ -113,4 +113,9 @@ public class PaymentRepositoryImpl implements PaymentRepository {
     public boolean existsByBulletId(String bulletId, String ownerId) {
         return this.paymentMongoRepository.existsByBulletIdAndOwnerId(bulletId, ownerId);
     }
+
+    @Override
+    public Optional<Payment> findByReversedPaymentId(String id, String ownerId) {
+        return this.paymentMongoRepository.findByReversedPaymentIdAndOwnerId(id, ownerId).map(mapper::toDomain);
+    }
 }

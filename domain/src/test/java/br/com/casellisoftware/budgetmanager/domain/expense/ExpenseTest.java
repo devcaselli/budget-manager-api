@@ -370,6 +370,76 @@ class ExpenseTest {
     }
 
     @Test
+    void creditAndRemovePayment_increasesRemainingAndRemovesPaymentId() {
+        Expense expense = new Expense(
+                "expense-1",
+                "wallet-1",
+                CREDIT_CARD_ID,
+                "lunch",
+                Money.of("50.00"),
+                Money.of("20.00"),
+                TODAY,
+                List.of("payment-0", "payment-1"),
+                null
+        );
+
+        Expense credited = expense.creditAndRemovePayment(Money.of("30.00"), "payment-1");
+
+        assertThat(credited.getRemaining()).isEqualTo(Money.of("50.00"));
+        assertThat(credited.getPaymentIds()).containsExactly("payment-0");
+        assertThat(expense.getPaymentIds()).containsExactly("payment-0", "payment-1");
+    }
+
+    @Test
+    void creditAndRemovePayment_paymentIdNotPresent_leavesPaymentIdsUnchanged() {
+        Expense expense = new Expense(
+                "expense-1",
+                "wallet-1",
+                CREDIT_CARD_ID,
+                "lunch",
+                Money.of("50.00"),
+                Money.of("20.00"),
+                TODAY,
+                List.of("payment-0"),
+                null
+        );
+
+        Expense credited = expense.creditAndRemovePayment(Money.of("10.00"), "payment-unknown");
+
+        assertThat(credited.getRemaining()).isEqualTo(Money.of("30.00"));
+        assertThat(credited.getPaymentIds()).containsExactly("payment-0");
+    }
+
+    @Test
+    void creditAndRemovePayment_rejectsAmountThatOverflowsCost() {
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", Money.of("10.00"), YESTERDAY, null)
+                .pay(Payment.rebuild("payment-1", Money.of("3.00"), Instant.parse("2026-04-21T10:00:00Z"),
+                        "partial", "expense-1", "wallet-1", "bullet-1"));
+
+        assertThatThrownBy(() -> expense.creditAndRemovePayment(Money.of("5.00"), "payment-1"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("credit overflows expense cost");
+    }
+
+    @Test
+    void creditAndRemovePayment_rejectsNullAmount() {
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null);
+
+        assertThatThrownBy(() -> expense.creditAndRemovePayment(null, "payment-1"))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("amount");
+    }
+
+    @Test
+    void creditAndRemovePayment_rejectsNullPaymentId() {
+        Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", TEN, YESTERDAY, null);
+
+        assertThatThrownBy(() -> expense.creditAndRemovePayment(Money.of("1.00"), null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("revertedPaymentId");
+    }
+
+    @Test
     void debitAndCredit_areSymmetric() {
         Expense expense = Expense.create("w1", CREDIT_CARD_ID, "lunch", Money.of("100.00"), YESTERDAY, null);
 

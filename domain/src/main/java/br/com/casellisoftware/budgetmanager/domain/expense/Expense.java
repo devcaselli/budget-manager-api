@@ -457,6 +457,41 @@ public final class Expense implements FlagAware {
     }
 
     /**
+     * Returns a new {@code Expense} with {@code remaining} increased by {@code amount}
+     * and {@code revertedPaymentId} removed from {@code paymentIds}. Caps at {@code cost}
+     * via the same overflow guard as {@link #credit(Money)}.
+     *
+     * <p>Symmetric inverse of {@link #pay(Payment)} for the direct (non-shared) revert
+     * flow: {@code pay()} atomically debits {@code remaining} and appends the payment id,
+     * so its inverse must atomically credit {@code remaining} and remove that same id —
+     * otherwise a reverted payment keeps appearing in {@code paymentIds} (which leaks into
+     * the API via {@code ExpenseOutputAssembler}) even though it is no longer a valid
+     * payment of this expense.</p>
+     *
+     * <p>Deliberately a distinct method from {@link #credit(Money)} rather than a change to
+     * its signature: {@code credit()} is also used by {@code RevertShareUseCase}, which
+     * reverts N payments against one expense and has its own (separately tracked) reasoning
+     * about {@code paymentIds} — this method only changes behavior for the direct
+     * revert-payment flow.</p>
+     */
+    public Expense creditAndRemovePayment(Money amount, String revertedPaymentId) {
+        Objects.requireNonNull(amount, "amount must not be null");
+        Objects.requireNonNull(revertedPaymentId, "revertedPaymentId must not be null");
+
+        Money newRemaining = this.remaining.creditBy(amount);
+        if (newRemaining.isGreaterThan(this.cost)) {
+            throw new IllegalArgumentException(
+                    "credit overflows expense cost: " + newRemaining.amount() + " > " + this.cost.amount());
+        }
+        List<String> updatedIds = new ArrayList<>(this.paymentIds);
+        updatedIds.remove(revertedPaymentId);
+
+        return new Expense(this.id, this.walletId, this.creditCardId, this.name, this.cost, newRemaining,
+                this.purchaseDate, updatedIds, this.flag, this.hidden, this.installmentId, this.ownerId,
+                this.sourcePendingId, this.tagIds, this.details, this.createdAt, this.updatedAt);
+    }
+
+    /**
      * Returns a new {@code Expense} with {@code payment.getId()} appended to
      * {@code paymentIds} and {@code remaining} debited by {@code payment.getAmount()}.
      */
