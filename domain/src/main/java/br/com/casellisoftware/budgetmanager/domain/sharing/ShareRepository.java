@@ -11,6 +11,20 @@ public interface ShareRepository {
 
     Optional<Share> findById(String id, String ownerId);
 
+    /**
+     * Batch lookup of shares by their own {@link Share#getId()} (not {@code sourceId}),
+     * scoped to {@code ownerId}. Returns a map keyed by id so callers can resolve each
+     * share in O(1) without issuing N queries — used by
+     * {@code br.com.casellisoftware.budgetmanager.application.viewer.usecase.PaymentTraceResolver}
+     * to batch-resolve {@code Payment.shareId} references. Mirrors
+     * {@link br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository#findAllByIds}.
+     *
+     * @param ids     the share ids to fetch; empty collection returns empty map
+     * @param ownerId owner scope
+     * @return map of id -> Share; ids not found or not owned are absent
+     */
+    Map<String, Share> findAllByIds(Collection<String> ids, String ownerId);
+
     Optional<Share> findActiveBySourceId(ShareSourceType type, String sourceId, String ownerId);
 
     /**

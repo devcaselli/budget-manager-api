@@ -37,6 +37,16 @@ public class ShareRepositoryImpl implements ShareRepository {
     }
 
     @Override
+    public Map<String, Share> findAllByIds(Collection<String> ids, String ownerId) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        return shareMongoRepository.findAllByIdInAndOwnerId(ids, ownerId).stream()
+                .map(mapper::toDomain)
+                .collect(Collectors.toMap(Share::getId, Function.identity()));
+    }
+
+    @Override
     public Optional<Share> findActiveBySourceId(ShareSourceType type, String sourceId, String ownerId) {
         return shareMongoRepository.findBySourceTypeAndSourceIdAndStatusAndOwnerId(
                         type.name(), sourceId, ShareStatus.ACTIVE.name(), ownerId)

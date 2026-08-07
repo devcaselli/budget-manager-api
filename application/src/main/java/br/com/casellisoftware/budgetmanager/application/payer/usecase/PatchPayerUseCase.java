@@ -64,6 +64,11 @@ public class PatchPayerUseCase implements PatchPayerBoundary {
         }
 
         @Override
+        public Map<String, Share> findAllByIds(Collection<String> ids, String ownerId) {
+            return Map.of();
+        }
+
+        @Override
         public Optional<Share> findActiveBySourceId(ShareSourceType type, String sourceId, String ownerId) {
             return Optional.empty();
         }
