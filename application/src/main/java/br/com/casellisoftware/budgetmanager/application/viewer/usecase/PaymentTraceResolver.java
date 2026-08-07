@@ -96,7 +96,8 @@ public class PaymentTraceResolver {
                 bullet == null ? null : bullet.getDescription(),
                 payment.isReversal(),
                 reversedPaymentIds.contains(payment.getId()),
-                resolvePayerIds(payment, sharesById)
+                resolvePayerIds(payment, sharesById),
+                payment.getKind()
         );
     }
 

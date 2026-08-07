@@ -1,5 +1,7 @@
 package br.com.casellisoftware.budgetmanager.rest.viewer.dtos;
 
+import br.com.casellisoftware.budgetmanager.domain.payment.PaymentKind;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -12,6 +14,7 @@ public record PaymentTraceLineDto(
         String bulletDescription,
         boolean reversal,
         boolean reversed,
-        List<String> payerIds
+        List<String> payerIds,
+        PaymentKind kind
 ) {
 }

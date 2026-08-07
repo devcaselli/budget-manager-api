@@ -1,5 +1,6 @@
 package br.com.casellisoftware.budgetmanager.application.viewer.usecase;
 
+import br.com.casellisoftware.budgetmanager.domain.payment.PaymentKind;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 
 import java.time.Instant;
@@ -27,6 +28,11 @@ import java.util.List;
  *                            {@code payerId} is absent but {@code shareId} is set and every
  *                            quota payer on that share is reported since the specific payer
  *                            cannot be disambiguated from the payment alone
+ * @param kind                the payment's {@link PaymentKind} ({@code NORMAL} or
+ *                            {@code SHARED}) — exposed so the Viewer frontend can decide
+ *                            client-side whether the reversal action should be enabled,
+ *                            since {@code SHARED} (payer-quota) payments are not reversible
+ *                            and previously only surfaced that as a 422 after the user clicked
  */
 public record PaymentTraceLine(
         String id,
@@ -36,7 +42,8 @@ public record PaymentTraceLine(
         String bulletDescription,
         boolean reversal,
         boolean reversed,
-        List<String> payerIds
+        List<String> payerIds,
+        PaymentKind kind
 ) {
     public PaymentTraceLine {
         payerIds = payerIds == null ? List.of() : List.copyOf(payerIds);

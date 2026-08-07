@@ -4,6 +4,7 @@ import br.com.casellisoftware.budgetmanager.domain.bullet.Bullet;
 import br.com.casellisoftware.budgetmanager.domain.bullet.BulletRepository;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.payment.Payment;
+import br.com.casellisoftware.budgetmanager.domain.payment.PaymentKind;
 import br.com.casellisoftware.budgetmanager.domain.payment.PaymentRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.Share;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota;
@@ -53,6 +54,31 @@ class PaymentTraceResolverTest {
         assertThat(lines).isEmpty();
         verify(bulletRepository, never()).findAllByIds(anyList(), any());
         verify(shareRepository, never()).findAllByIds(any(), any());
+    }
+
+    @Test
+    void resolve_sharedPayment_exposesKindSharedForViewerReversalGating() {
+        PaymentTraceResolver underTest = newResolver();
+        Payment payment = Payment.createShared(
+                Money.of(new BigDecimal("50.00")),
+                Instant.parse("2026-06-01T10:00:00Z"),
+                "quota",
+                "exp-1",
+                "wallet-1",
+                null,
+                "payer-1",
+                "share-1",
+                FlagEnum.NONE,
+                "owner-1"
+        );
+        when(paymentRepository.findAllByExpenseId("exp-1", "owner-1")).thenReturn(List.of(payment));
+        when(bulletRepository.findAllByIds(List.of(), "owner-1")).thenReturn(List.of());
+        when(shareRepository.findAllByIds(java.util.Set.of(), "owner-1")).thenReturn(Map.of());
+
+        List<PaymentTraceLine> lines = underTest.resolve("exp-1", "owner-1");
+
+        assertThat(lines).hasSize(1);
+        assertThat(lines.get(0).kind()).isEqualTo(PaymentKind.SHARED);
     }
 
     @Test
@@ -110,6 +136,7 @@ class PaymentTraceResolverTest {
         assertThat(line.payerIds()).isEmpty();
         assertThat(line.bulletId()).isEqualTo("bullet-1");
         assertThat(line.bulletDescription()).isEqualTo("Groceries");
+        assertThat(line.kind()).isEqualTo(PaymentKind.NORMAL);
     }
 
     @Test
