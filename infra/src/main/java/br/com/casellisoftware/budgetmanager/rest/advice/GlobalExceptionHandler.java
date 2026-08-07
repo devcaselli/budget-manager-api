@@ -17,6 +17,7 @@ import br.com.casellisoftware.budgetmanager.domain.installment.InvalidStandalone
 import br.com.casellisoftware.budgetmanager.domain.payment.AmountExceedsRemainingException;
 import br.com.casellisoftware.budgetmanager.domain.payment.CurrencyMismatchException;
 import br.com.casellisoftware.budgetmanager.domain.payment.PaymentNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.payment.PaymentNotRevertableException;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.payment.WalletMismatchException;
 import br.com.casellisoftware.budgetmanager.domain.payer.PayerLifecycleChangeNotAllowedException;
@@ -273,6 +274,19 @@ public class GlobalExceptionHandler {
         problem.setTitle("Payment not found");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
         return problemResponse(HttpStatus.NOT_FOUND, problem);
+    }
+
+    @ExceptionHandler(PaymentNotRevertableException.class)
+    public ResponseEntity<ProblemDetail> handlePaymentNotRevertable(PaymentNotRevertableException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.UNPROCESSABLE_ENTITY,
+                ex.getMessage()
+        );
+        problem.setTitle("Payment not revertable");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        problem.setProperty("reason", ex.getReason().name());
+        problem.setProperty("paymentId", ex.getPaymentId());
+        return problemResponse(HttpStatus.UNPROCESSABLE_ENTITY, problem);
     }
 
     @ExceptionHandler(CreditCardNotFoundException.class)

@@ -3,10 +3,16 @@ package br.com.casellisoftware.budgetmanager.rest.payment;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.PayExpenseBoundary;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.PayExpenseInput;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.PaymentOutput;
+import br.com.casellisoftware.budgetmanager.application.payment.boundary.RevertPaymentBoundary;
+import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
+import br.com.casellisoftware.budgetmanager.domain.payment.PaymentKind;
+import br.com.casellisoftware.budgetmanager.domain.payment.PaymentNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.payment.PaymentNotRevertableException;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler;
 import br.com.casellisoftware.budgetmanager.rest.payment.dtos.PayRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.payment.dtos.PaymentRequestDto;
+import br.com.casellisoftware.budgetmanager.rest.payment.dtos.PaymentResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.payment.mappers.PaymentRestMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -25,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -52,6 +59,9 @@ class PaymentControllerTest {
 
     @MockitoBean
     private PayExpenseBoundary payExpenseBoundary;
+
+    @MockitoBean
+    private RevertPaymentBoundary revertPaymentBoundary;
 
     @MockitoBean
     private PaymentRestMapper mapper;
@@ -155,6 +165,99 @@ class PaymentControllerTest {
                 .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)));
 
         verify(payExpenseBoundary, never()).execute(any());
+    }
+
+    @Test
+    void revert_validPayment_returns201WithBodyAndLocation() throws Exception {
+        PaymentOutput output = new PaymentOutput(
+                "reversal-1",
+                Money.of("10.50"),
+                PAYMENT_DATE,
+                "reverted payment payment-1",
+                "expense-1",
+                "wallet-1",
+                "bullet-1",
+                FlagEnum.NONE,
+                PaymentKind.NORMAL,
+                null,
+                null,
+                true,
+                "payment-1"
+        );
+        PaymentResponseDto responseDto = new PaymentResponseDto(
+                "reversal-1",
+                new BigDecimal("10.50"),
+                "BRL",
+                PAYMENT_DATE,
+                "reverted payment payment-1",
+                "expense-1",
+                "wallet-1",
+                "bullet-1",
+                FlagEnum.NONE,
+                PaymentKind.NORMAL,
+                null,
+                null,
+                true,
+                "payment-1"
+        );
+
+        when(revertPaymentBoundary.execute(eq("payment-1"), any())).thenReturn(output);
+        when(mapper.toResponse(output)).thenReturn(responseDto);
+
+        mockMvc.perform(post("/payments/payment-1/revert"))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Location", "http://localhost/payments/reversal-1"))
+                .andExpect(jsonPath("$.id").value("reversal-1"))
+                .andExpect(jsonPath("$.reversal").value(true))
+                .andExpect(jsonPath("$.reversedPaymentId").value("payment-1"));
+
+        verify(revertPaymentBoundary).execute(eq("payment-1"), any());
+    }
+
+    @Test
+    void revert_paymentNotFound_returns404() throws Exception {
+        when(revertPaymentBoundary.execute(eq("missing"), any()))
+                .thenThrow(new PaymentNotFoundException("missing"));
+
+        mockMvc.perform(post("/payments/missing/revert"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)));
+    }
+
+    @Test
+    void revert_sharedPayment_returns422() throws Exception {
+        when(revertPaymentBoundary.execute(eq("payment-1"), any()))
+                .thenThrow(new PaymentNotRevertableException("payment-1", PaymentNotRevertableException.Reason.SHARED_PAYMENT));
+
+        mockMvc.perform(post("/payments/payment-1/revert"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.reason").value("SHARED_PAYMENT"))
+                .andExpect(jsonPath("$.paymentId").value("payment-1"))
+                .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)));
+    }
+
+    @Test
+    void revert_alreadyReverted_returns422() throws Exception {
+        when(revertPaymentBoundary.execute(eq("payment-1"), any()))
+                .thenThrow(new PaymentNotRevertableException("payment-1", PaymentNotRevertableException.Reason.ALREADY_REVERTED));
+
+        mockMvc.perform(post("/payments/payment-1/revert"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.reason").value("ALREADY_REVERTED"));
+    }
+
+    @Test
+    void revert_alreadyAReversal_returns422() throws Exception {
+        when(revertPaymentBoundary.execute(eq("reversal-1"), any()))
+                .thenThrow(new PaymentNotRevertableException("reversal-1", PaymentNotRevertableException.Reason.ALREADY_A_REVERSAL));
+
+        mockMvc.perform(post("/payments/reversal-1/revert"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.reason").value("ALREADY_A_REVERSAL"));
     }
 
     private static PayRequestDto validRequest() {

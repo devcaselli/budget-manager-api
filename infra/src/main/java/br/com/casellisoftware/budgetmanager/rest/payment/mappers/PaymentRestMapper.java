@@ -1,9 +1,11 @@
 package br.com.casellisoftware.budgetmanager.rest.payment.mappers;
 
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.PayExpenseInput;
+import br.com.casellisoftware.budgetmanager.application.payment.boundary.PaymentOutput;
 import br.com.casellisoftware.budgetmanager.configs.mapstruct.ProjectMapper;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.rest.payment.dtos.PayRequestDto;
+import br.com.casellisoftware.budgetmanager.rest.payment.dtos.PaymentResponseDto;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 
@@ -34,5 +36,24 @@ public interface PaymentRestMapper {
     default Money toMoney(PayRequestDto request) {
         Currency currency = Currency.getInstance(request.payment().currency());
         return Money.of(request.payment().amount(), currency);
+    }
+
+    default PaymentResponseDto toResponse(PaymentOutput output) {
+        return new PaymentResponseDto(
+                output.id(),
+                output.amount().amount(),
+                output.amount().currency().getCurrencyCode(),
+                output.paymentDate(),
+                output.details(),
+                output.expenseId(),
+                output.walletId(),
+                output.bulletId(),
+                output.flag(),
+                output.kind(),
+                output.payerId(),
+                output.shareId(),
+                output.reversal(),
+                output.reversedPaymentId()
+        );
     }
 }
