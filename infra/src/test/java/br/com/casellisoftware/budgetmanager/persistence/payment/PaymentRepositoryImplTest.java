@@ -135,6 +135,36 @@ class PaymentRepositoryImplTest extends AbstractMongoIntegrationTest {
         assertThat(repository.findById(second.getId())).isEmpty();
     }
 
+    @Test
+    void findByReversedPaymentId_whenReversalExists_returnsIt() {
+        Payment original = repository.save(newPayment("10.00", "wallet-1", "expense-1", "bullet-1", "owner-1"));
+        Payment reversal = repository.save(
+                Payment.createReversal(original, PAYMENT_DATE, "reversal details", "owner-1")
+        );
+
+        Optional<Payment> result = repository.findByReversedPaymentId(original.getId(), "owner-1");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().getId()).isEqualTo(reversal.getId());
+        assertThat(result.get().isReversal()).isTrue();
+        assertThat(result.get().getReversedPaymentId()).isEqualTo(original.getId());
+    }
+
+    @Test
+    void findByReversedPaymentId_whenNoReversalExists_returnsEmpty() {
+        Payment original = repository.save(newPayment("10.00", "wallet-1", "expense-1", "bullet-1", "owner-1"));
+
+        assertThat(repository.findByReversedPaymentId(original.getId(), "owner-1")).isEmpty();
+    }
+
+    @Test
+    void findByReversedPaymentId_isScopedToOwner() {
+        Payment original = repository.save(newPayment("10.00", "wallet-1", "expense-1", "bullet-1", "owner-1"));
+        repository.save(Payment.createReversal(original, PAYMENT_DATE, "reversal details", "owner-1"));
+
+        assertThat(repository.findByReversedPaymentId(original.getId(), "owner-2")).isEmpty();
+    }
+
     private static Payment newPayment(String amount, String walletId, String expenseId, String bulletId) {
         return newPayment(amount, walletId, expenseId, bulletId, Payment.LEGACY_OWNER_ID);
     }
