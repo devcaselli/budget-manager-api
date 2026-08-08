@@ -48,8 +48,9 @@ class PaymentTraceResolverTest {
     void resolve_noPayments_returnsEmptyAndSkipsBatchLookups() {
         PaymentTraceResolver underTest = newResolver();
         when(paymentRepository.findAllByExpenseId("exp-1", "owner-1")).thenReturn(List.of());
+        when(paymentRepository.findAllByShareIds(List.of(), "owner-1")).thenReturn(List.of());
 
-        List<PaymentTraceLine> lines = underTest.resolve("exp-1", "owner-1");
+        List<PaymentTraceLine> lines = underTest.resolve("exp-1", List.of(), "owner-1");
 
         assertThat(lines).isEmpty();
         verify(bulletRepository, never()).findAllByIds(anyList(), any());
@@ -72,10 +73,11 @@ class PaymentTraceResolverTest {
                 "owner-1"
         );
         when(paymentRepository.findAllByExpenseId("exp-1", "owner-1")).thenReturn(List.of(payment));
+        when(paymentRepository.findAllByShareIds(List.of(), "owner-1")).thenReturn(List.of());
         when(bulletRepository.findAllByIds(List.of(), "owner-1")).thenReturn(List.of());
         when(shareRepository.findAllByIds(java.util.Set.of(), "owner-1")).thenReturn(Map.of());
 
-        List<PaymentTraceLine> lines = underTest.resolve("exp-1", "owner-1");
+        List<PaymentTraceLine> lines = underTest.resolve("exp-1", List.of(), "owner-1");
 
         assertThat(lines).hasSize(1);
         assertThat(lines.get(0).kind()).isEqualTo(PaymentKind.SHARED);
@@ -97,10 +99,11 @@ class PaymentTraceResolverTest {
                 "owner-1"
         );
         when(paymentRepository.findAllByExpenseId("exp-1", "owner-1")).thenReturn(List.of(payment));
+        when(paymentRepository.findAllByShareIds(List.of(), "owner-1")).thenReturn(List.of());
         when(bulletRepository.findAllByIds(List.of(), "owner-1")).thenReturn(List.of());
         when(shareRepository.findAllByIds(java.util.Set.of(), "owner-1")).thenReturn(Map.of());
 
-        List<PaymentTraceLine> lines = underTest.resolve("exp-1", "owner-1");
+        List<PaymentTraceLine> lines = underTest.resolve("exp-1", List.of(), "owner-1");
 
         assertThat(lines).hasSize(1);
         PaymentTraceLine line = lines.get(0);
@@ -125,11 +128,12 @@ class PaymentTraceResolverTest {
                 "owner-1"
         );
         when(paymentRepository.findAllByExpenseId("exp-1", "owner-1")).thenReturn(List.of(payment));
+        when(paymentRepository.findAllByShareIds(List.of(), "owner-1")).thenReturn(List.of());
         Bullet bullet = Bullet.rebuild("bullet-1", "Groceries", Money.of("500.00"), Money.of("400.00"), "wallet-1");
         when(bulletRepository.findAllByIds(List.of("bullet-1"), "owner-1")).thenReturn(List.of(bullet));
         when(shareRepository.findAllByIds(java.util.Set.of(), "owner-1")).thenReturn(Map.of());
 
-        List<PaymentTraceLine> lines = underTest.resolve("exp-1", "owner-1");
+        List<PaymentTraceLine> lines = underTest.resolve("exp-1", List.of(), "owner-1");
 
         assertThat(lines).hasSize(1);
         PaymentTraceLine line = lines.get(0);
@@ -160,6 +164,7 @@ class PaymentTraceResolverTest {
                 null
         );
         when(paymentRepository.findAllByExpenseId("exp-1", "owner-1")).thenReturn(List.of(payment));
+        when(paymentRepository.findAllByShareIds(List.of(), "owner-1")).thenReturn(List.of());
         when(bulletRepository.findAllByIds(List.of(), "owner-1")).thenReturn(List.of());
 
         Share share = new Share(
@@ -183,7 +188,7 @@ class PaymentTraceResolverTest {
         );
         when(shareRepository.findAllByIds(java.util.Set.of("share-1"), "owner-1")).thenReturn(Map.of("share-1", share));
 
-        List<PaymentTraceLine> lines = underTest.resolve("exp-1", "owner-1");
+        List<PaymentTraceLine> lines = underTest.resolve("exp-1", List.of(), "owner-1");
 
         assertThat(lines).hasSize(1);
         assertThat(lines.get(0).payerIds()).containsExactlyInAnyOrder("payer-a", "payer-b");
@@ -209,11 +214,12 @@ class PaymentTraceResolverTest {
                 "owner-1"
         );
         when(paymentRepository.findAllByExpenseId("exp-1", "owner-1")).thenReturn(List.of(original, reversal));
+        when(paymentRepository.findAllByShareIds(List.of(), "owner-1")).thenReturn(List.of());
         Bullet bullet = Bullet.rebuild("bullet-1", "Groceries", Money.of("500.00"), Money.of("400.00"), "wallet-1");
         when(bulletRepository.findAllByIds(List.of("bullet-1"), "owner-1")).thenReturn(List.of(bullet));
         when(shareRepository.findAllByIds(java.util.Set.of(), "owner-1")).thenReturn(Map.of());
 
-        List<PaymentTraceLine> lines = underTest.resolve("exp-1", "owner-1");
+        List<PaymentTraceLine> lines = underTest.resolve("exp-1", List.of(), "owner-1");
 
         assertThat(lines).hasSize(2);
         PaymentTraceLine originalLine = lines.stream().filter(l -> l.id().equals(original.getId())).findFirst().orElseThrow();
@@ -230,12 +236,174 @@ class PaymentTraceResolverTest {
         Payment p1 = Payment.create(Money.of("10.00"), Instant.parse("2026-06-01T10:00:00Z"), "a", "exp-1", "wallet-1", "bullet-1", FlagEnum.NONE, "owner-1");
         Payment p2 = Payment.create(Money.of("20.00"), Instant.parse("2026-06-02T10:00:00Z"), "b", "exp-1", "wallet-1", "bullet-2", FlagEnum.NONE, "owner-1");
         when(paymentRepository.findAllByExpenseId("exp-1", "owner-1")).thenReturn(List.of(p1, p2));
+        when(paymentRepository.findAllByShareIds(List.of(), "owner-1")).thenReturn(List.of());
         when(bulletRepository.findAllByIds(anyList(), any())).thenReturn(List.of());
         when(shareRepository.findAllByIds(any(), any())).thenReturn(Map.of());
 
-        underTest.resolve("exp-1", "owner-1");
+        underTest.resolve("exp-1", List.of(), "owner-1");
 
         verify(bulletRepository, times(1)).findAllByIds(anyList(), any());
         verify(shareRepository, times(1)).findAllByIds(any(), any());
+        verify(paymentRepository, times(1)).findAllByExpenseId("exp-1", "owner-1");
+        verify(paymentRepository, times(1)).findAllByShareIds(List.of(), "owner-1");
+    }
+
+    // --- T3 union/dedupe coverage: share-sourced payer payments with no expenseId ---
+
+    @Test
+    void resolve_shareOnlyPayment_withoutExpenseId_isIncludedViaShareIdsQuery() {
+        PaymentTraceResolver underTest = newResolver();
+        // Non-EXPENSE-sourced share -> payer payment created with expenseId=null (intentional,
+        // SaveShareUseCase.resolveExpenseIdForPayment). Only discoverable via shareId.
+        Payment orphanPayment = Payment.createShared(
+                Money.of(new BigDecimal("25.00")),
+                Instant.parse("2026-06-01T10:00:00Z"),
+                "installment-sourced share payment",
+                null,
+                "wallet-1",
+                null,
+                "payer-1",
+                "share-9",
+                FlagEnum.NONE,
+                "owner-1"
+        );
+        when(paymentRepository.findAllByExpenseId("exp-1", "owner-1")).thenReturn(List.of());
+        when(paymentRepository.findAllByShareIds(List.of("share-9"), "owner-1")).thenReturn(List.of(orphanPayment));
+        when(bulletRepository.findAllByIds(List.of(), "owner-1")).thenReturn(List.of());
+        when(shareRepository.findAllByIds(java.util.Set.of(), "owner-1")).thenReturn(Map.of());
+
+        List<PaymentTraceLine> lines = underTest.resolve("exp-1", List.of("share-9"), "owner-1");
+
+        assertThat(lines).hasSize(1);
+        assertThat(lines.get(0).id()).isEqualTo(orphanPayment.getId());
+        assertThat(lines.get(0).payerIds()).containsExactly("payer-1");
+    }
+
+    @Test
+    void resolve_paymentInBothResults_isNotDuplicated() {
+        PaymentTraceResolver underTest = newResolver();
+        // EXPENSE-sourced share stamps both expenseId and shareId -> appears in both batch results.
+        Payment bothPayment = Payment.createShared(
+                Money.of(new BigDecimal("40.00")),
+                Instant.parse("2026-06-01T10:00:00Z"),
+                "expense-sourced share payment",
+                "exp-1",
+                "wallet-1",
+                null,
+                "payer-1",
+                "share-1",
+                FlagEnum.NONE,
+                "owner-1"
+        );
+        when(paymentRepository.findAllByExpenseId("exp-1", "owner-1")).thenReturn(List.of(bothPayment));
+        when(paymentRepository.findAllByShareIds(List.of("share-1"), "owner-1")).thenReturn(List.of(bothPayment));
+        when(bulletRepository.findAllByIds(List.of(), "owner-1")).thenReturn(List.of());
+        when(shareRepository.findAllByIds(java.util.Set.of(), "owner-1")).thenReturn(Map.of());
+
+        List<PaymentTraceLine> lines = underTest.resolve("exp-1", List.of("share-1"), "owner-1");
+
+        assertThat(lines).hasSize(1);
+        assertThat(lines.get(0).id()).isEqualTo(bothPayment.getId());
+    }
+
+    @Test
+    void resolve_mixedOwnerAndSharePayments_returnsBoth() {
+        PaymentTraceResolver underTest = newResolver();
+        Payment ownerPayment = Payment.create(
+                Money.of(new BigDecimal("100.00")),
+                Instant.parse("2026-06-01T10:00:00Z"),
+                "owner direct payment",
+                "exp-1",
+                "wallet-1",
+                "bullet-1",
+                FlagEnum.NONE,
+                "owner-1"
+        );
+        Payment sharePayment = Payment.createShared(
+                Money.of(new BigDecimal("25.00")),
+                Instant.parse("2026-06-02T10:00:00Z"),
+                "share payment without expenseId",
+                null,
+                "wallet-1",
+                null,
+                "payer-1",
+                "share-9",
+                FlagEnum.NONE,
+                "owner-1"
+        );
+        when(paymentRepository.findAllByExpenseId("exp-1", "owner-1")).thenReturn(List.of(ownerPayment));
+        when(paymentRepository.findAllByShareIds(List.of("share-9"), "owner-1")).thenReturn(List.of(sharePayment));
+        Bullet bullet = Bullet.rebuild("bullet-1", "Groceries", Money.of("500.00"), Money.of("400.00"), "wallet-1");
+        when(bulletRepository.findAllByIds(List.of("bullet-1"), "owner-1")).thenReturn(List.of(bullet));
+        when(shareRepository.findAllByIds(java.util.Set.of(), "owner-1")).thenReturn(Map.of());
+
+        List<PaymentTraceLine> lines = underTest.resolve("exp-1", List.of("share-9"), "owner-1");
+
+        assertThat(lines)
+                .extracting(PaymentTraceLine::id)
+                .containsExactlyInAnyOrder(ownerPayment.getId(), sharePayment.getId());
+    }
+
+    @Test
+    void resolve_emptyShareIds_doesNotBreakAndPassesEmptyCollectionThrough() {
+        PaymentTraceResolver underTest = newResolver();
+        when(paymentRepository.findAllByExpenseId("exp-1", "owner-1")).thenReturn(List.of());
+        when(paymentRepository.findAllByShareIds(List.of(), "owner-1")).thenReturn(List.of());
+
+        List<PaymentTraceLine> lines = underTest.resolve("exp-1", List.of(), "owner-1");
+
+        assertThat(lines).isEmpty();
+        verify(paymentRepository, times(1)).findAllByShareIds(List.of(), "owner-1");
+    }
+
+    // --- M1 fix coverage: null expenseId (standalone Installment, no child expense) ---
+
+    @Test
+    void resolve_nullExpenseId_skipsExpenseQueryAndResolvesPurelyFromShareIds() {
+        PaymentTraceResolver underTest = newResolver();
+        // Standalone installment sharing: no child expense id exists to query by.
+        Payment shareOnlyPayment = Payment.createShared(
+                Money.of(new BigDecimal("30.00")),
+                Instant.parse("2026-06-01T10:00:00Z"),
+                "standalone installment share payment",
+                null,
+                "wallet-1",
+                null,
+                "payer-1",
+                "share-42",
+                FlagEnum.NONE,
+                "owner-1"
+        );
+        when(paymentRepository.findAllByShareIds(List.of("share-42"), "owner-1")).thenReturn(List.of(shareOnlyPayment));
+        when(bulletRepository.findAllByIds(List.of(), "owner-1")).thenReturn(List.of());
+        when(shareRepository.findAllByIds(java.util.Set.of(), "owner-1")).thenReturn(Map.of());
+
+        List<PaymentTraceLine> lines = underTest.resolve(null, List.of("share-42"), "owner-1");
+
+        assertThat(lines).hasSize(1);
+        assertThat(lines.get(0).id()).isEqualTo(shareOnlyPayment.getId());
+        assertThat(lines.get(0).payerIds()).containsExactly("payer-1");
+        verify(paymentRepository, never()).findAllByExpenseId(any(), any());
+    }
+
+    @Test
+    void resolve_nullExpenseIdAndEmptyShareIds_returnsEmptyWithoutAnyExpenseOrShareLookup() {
+        PaymentTraceResolver underTest = newResolver();
+        when(paymentRepository.findAllByShareIds(List.of(), "owner-1")).thenReturn(List.of());
+
+        List<PaymentTraceLine> lines = underTest.resolve(null, List.of(), "owner-1");
+
+        assertThat(lines).isEmpty();
+        verify(paymentRepository, never()).findAllByExpenseId(any(), any());
+        verify(bulletRepository, never()).findAllByIds(anyList(), any());
+        verify(shareRepository, never()).findAllByIds(any(), any());
+    }
+
+    @Test
+    void resolve_nullShareIds_throwsNullPointerException() {
+        PaymentTraceResolver underTest = newResolver();
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> underTest.resolve("exp-1", null, "owner-1"))
+                .isInstanceOf(NullPointerException.class);
     }
 }

@@ -10,6 +10,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -95,6 +96,16 @@ public class PaymentRepositoryImpl implements PaymentRepository {
     @Override
     public List<Payment> findAllByExpenseId(String expenseId, String ownerId) {
         return this.paymentMongoRepository.findAllByExpenseIdAndOwnerId(expenseId, ownerId)
+                .stream().map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<Payment> findAllByShareIds(Collection<String> shareIds, String ownerId) {
+        if (shareIds == null || shareIds.isEmpty()) {
+            return List.of();
+        }
+        return this.paymentMongoRepository.findAllByShareIdInAndOwnerId(shareIds, ownerId)
                 .stream().map(mapper::toDomain)
                 .toList();
     }
