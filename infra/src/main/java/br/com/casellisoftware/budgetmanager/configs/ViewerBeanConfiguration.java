@@ -49,17 +49,19 @@ public class ViewerBeanConfiguration {
 
     @Bean
     public FindExpenseViewerBoundary findExpenseViewerBoundary(ExpenseRepository expenseRepository,
+                                                                ShareRepository shareRepository,
                                                                 PaymentTraceResolver paymentTraceResolver,
                                                                 TagLabelResolver tagLabelResolver) {
-        return new FindExpenseViewerUseCase(expenseRepository, paymentTraceResolver, tagLabelResolver);
+        return new FindExpenseViewerUseCase(expenseRepository, shareRepository, paymentTraceResolver, tagLabelResolver);
     }
 
     @Bean
     public FindInstallmentViewerBoundary findInstallmentViewerBoundary(InstallmentRepository installmentRepository,
                                                                         ExpenseRepository expenseRepository,
+                                                                        ShareRepository shareRepository,
                                                                         PaymentTraceResolver paymentTraceResolver,
                                                                         Clock clock) {
-        return new FindInstallmentViewerUseCase(installmentRepository, expenseRepository, paymentTraceResolver, clock);
+        return new FindInstallmentViewerUseCase(installmentRepository, expenseRepository, shareRepository, paymentTraceResolver, clock);
     }
 
     @Bean

@@ -8,6 +8,9 @@ import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentNotFou
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentProgressCalculator;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentProgressCalculator.InstallmentProgress;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
+import br.com.casellisoftware.budgetmanager.domain.sharing.Share;
+import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
+import br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType;
 import br.com.casellisoftware.budgetmanager.domain.viewer.ViewerRef;
 import br.com.casellisoftware.budgetmanager.domain.viewer.ViewerRefType;
 
@@ -44,20 +47,30 @@ import java.util.Optional;
  * These are surfaced as two separate {@link ViewerRef}s with distinct labels ("Despesa de
  * origem" vs "Despesa da parcela") specifically so the frontend never renders them as if they
  * were the same object.</p>
+ *
+ * <p><b>Share resolution:</b> resolves the installment's active {@code INSTALLMENT}-sourced
+ * Share (keyed by {@code installmentId} — this is how {@code ShareTargetResolver} redirects
+ * shares onto the installment itself, not its child expense) and passes its id to
+ * {@link PaymentTraceResolver} alongside the child expense id, so payer payments that carry
+ * {@code shareId} but no {@code expenseId} are included. Only the active share is considered —
+ * reverted shares are out of scope for this trace.</p>
  */
 public class FindInstallmentViewerUseCase implements FindInstallmentViewerBoundary {
 
     private final InstallmentRepository installmentRepository;
     private final ExpenseRepository expenseRepository;
+    private final ShareRepository shareRepository;
     private final PaymentTraceResolver paymentTraceResolver;
     private final Clock clock;
 
     public FindInstallmentViewerUseCase(InstallmentRepository installmentRepository,
                                         ExpenseRepository expenseRepository,
+                                        ShareRepository shareRepository,
                                         PaymentTraceResolver paymentTraceResolver,
                                         Clock clock) {
         this.installmentRepository = Objects.requireNonNull(installmentRepository, "installmentRepository must not be null");
         this.expenseRepository = Objects.requireNonNull(expenseRepository, "expenseRepository must not be null");
+        this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
         this.paymentTraceResolver = Objects.requireNonNull(paymentTraceResolver, "paymentTraceResolver must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
@@ -74,7 +87,12 @@ public class FindInstallmentViewerUseCase implements FindInstallmentViewerBounda
 
         Optional<Expense> childExpense = expenseRepository.findByInstallmentId(installmentId, ownerId);
         List<PaymentTraceLine> paymentTrace = childExpense
-                .map(expense -> paymentTraceResolver.resolve(expense.getId(), ownerId))
+                .map(expense -> {
+                    Optional<Share> activeShare = shareRepository.findActiveBySourceId(
+                            ShareSourceType.INSTALLMENT, installmentId, ownerId);
+                    List<String> shareIds = activeShare.map(Share::getId).map(List::of).orElseGet(List::of);
+                    return paymentTraceResolver.resolve(expense.getId(), shareIds, ownerId);
+                })
                 .orElseGet(List::of);
 
         List<ViewerRef> refs = buildRefs(installment, childExpense);

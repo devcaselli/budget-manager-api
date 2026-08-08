@@ -6,6 +6,11 @@ import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
+import br.com.casellisoftware.budgetmanager.domain.sharing.Share;
+import br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota;
+import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
+import br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType;
+import br.com.casellisoftware.budgetmanager.domain.sharing.ShareStatus;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.viewer.ViewerRefType;
 import org.junit.jupiter.api.Test;
@@ -38,10 +43,12 @@ class FindInstallmentViewerUseCaseTest {
     @Mock
     private ExpenseRepository expenseRepository;
     @Mock
+    private ShareRepository shareRepository;
+    @Mock
     private PaymentTraceResolver paymentTraceResolver;
 
     private FindInstallmentViewerUseCase useCase() {
-        return new FindInstallmentViewerUseCase(installmentRepository, expenseRepository, paymentTraceResolver, FIXED_CLOCK);
+        return new FindInstallmentViewerUseCase(installmentRepository, expenseRepository, shareRepository, paymentTraceResolver, FIXED_CLOCK);
     }
 
     @Test
@@ -64,7 +71,8 @@ class FindInstallmentViewerUseCaseTest {
                 "inst-1", "owner-1", null, java.util.Set.of(), null, null, null
         );
         when(expenseRepository.findByInstallmentId("inst-1", "owner-1")).thenReturn(Optional.of(childExpense));
-        when(paymentTraceResolver.resolve("child-exp-1", "owner-1")).thenReturn(List.of());
+        when(shareRepository.findActiveBySourceId(ShareSourceType.INSTALLMENT, "inst-1", "owner-1")).thenReturn(Optional.empty());
+        when(paymentTraceResolver.resolve("child-exp-1", List.of(), "owner-1")).thenReturn(List.of());
 
         InstallmentViewerOutput output = useCase().execute("inst-1", "owner-1");
 
@@ -82,8 +90,44 @@ class FindInstallmentViewerUseCaseTest {
         // Two refs, both EXPENSE type, but distinct ids/labels -> never confusable as the same object.
         assertThat(output.refs().get(0).id()).isNotEqualTo(output.refs().get(1).id());
 
-        verify(paymentTraceResolver).resolve("child-exp-1", "owner-1");
-        verify(paymentTraceResolver, never()).resolve("inst-1", "owner-1");
+        verify(paymentTraceResolver).resolve("child-exp-1", List.of(), "owner-1");
+        verify(paymentTraceResolver, never()).resolve("inst-1", List.of(), "owner-1");
+    }
+
+    @Test
+    void execute_activeShareOnInstallment_passesShareIdToPaymentTraceResolver() {
+        Installment installment = fromExpenseInstallment();
+        when(installmentRepository.findById("inst-1", "owner-1")).thenReturn(Optional.of(installment));
+
+        Expense childExpense = Expense.rebuild(
+                "child-exp-1", "wallet-1", "cc-1", "Notebook",
+                Money.of(new BigDecimal("1000.00")), Money.of(new BigDecimal("1000.00")),
+                LocalDate.of(2026, 6, 1), List.of(), FlagEnum.NONE, false,
+                "inst-1", "owner-1", null, java.util.Set.of(), null, null, null
+        );
+        Share share = new Share(
+                "share-77",
+                "owner-1",
+                "wallet-1",
+                ShareSourceType.INSTALLMENT,
+                "inst-1",
+                Money.of("1000.00"),
+                Money.of("1000.00"),
+                new BigDecimal("0.5"),
+                List.of(new ShareQuota("payer-a", new BigDecimal("0.5"), List.of())),
+                ShareStatus.ACTIVE,
+                List.of(),
+                Instant.parse("2026-05-10T09:00:00Z"),
+                null,
+                null
+        );
+        when(expenseRepository.findByInstallmentId("inst-1", "owner-1")).thenReturn(Optional.of(childExpense));
+        when(shareRepository.findActiveBySourceId(ShareSourceType.INSTALLMENT, "inst-1", "owner-1")).thenReturn(Optional.of(share));
+        when(paymentTraceResolver.resolve("child-exp-1", List.of("share-77"), "owner-1")).thenReturn(List.of());
+
+        useCase().execute("inst-1", "owner-1");
+
+        verify(paymentTraceResolver).resolve("child-exp-1", List.of("share-77"), "owner-1");
     }
 
     @Test
@@ -97,7 +141,10 @@ class FindInstallmentViewerUseCaseTest {
         assertThat(output.paymentTrace()).isEmpty();
         assertThat(output.refs()).hasSize(1);
         assertThat(output.refs().get(0).label()).isEqualTo("Despesa de origem");
-        verify(paymentTraceResolver, never()).resolve(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        verify(paymentTraceResolver, never()).resolve(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        verify(shareRepository, never()).findActiveBySourceId(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
