@@ -165,6 +165,55 @@ class PaymentRepositoryImplTest extends AbstractMongoIntegrationTest {
         assertThat(repository.findByReversedPaymentId(original.getId(), "owner-2")).isEmpty();
     }
 
+    @Test
+    void findAllByShareIds_emptyCollection_returnsEmptyWithoutQuerying() {
+        assertThat(repository.findAllByShareIds(List.of(), "owner-1")).isEmpty();
+    }
+
+    @Test
+    void findAllByShareIds_returnsOnlyPaymentsForGivenShareIdsAndOwner() {
+        Payment shareOnePayment = repository.save(newSharedPayment("10.00", "wallet-1", "share-1", "owner-1"));
+        Payment shareTwoPayment = repository.save(newSharedPayment("20.00", "wallet-1", "share-2", "owner-1"));
+        Payment otherSharePayment = repository.save(newSharedPayment("30.00", "wallet-1", "share-3", "owner-1"));
+
+        List<Payment> result = repository.findAllByShareIds(List.of("share-1", "share-2"), "owner-1");
+
+        assertThat(result)
+                .extracting(Payment::getId)
+                .containsExactlyInAnyOrder(shareOnePayment.getId(), shareTwoPayment.getId())
+                .doesNotContain(otherSharePayment.getId());
+    }
+
+    @Test
+    void findAllByShareIds_isScopedToOwner_evenWhenShareIdMatches() {
+        repository.save(newSharedPayment("10.00", "wallet-1", "share-1", "owner-1"));
+
+        assertThat(repository.findAllByShareIds(List.of("share-1"), "owner-2")).isEmpty();
+    }
+
+    @Test
+    void findAllByShareIds_findsPaymentsWithNullExpenseId() {
+        Payment orphanPayment = repository.save(
+                Payment.createShared(
+                        Money.of("15.00"),
+                        PAYMENT_DATE,
+                        "payer payment, non-EXPENSE-sourced share",
+                        null,
+                        "wallet-1",
+                        null,
+                        "payer-1",
+                        "share-orphan",
+                        FlagEnum.NONE,
+                        "owner-1"
+                )
+        );
+
+        List<Payment> result = repository.findAllByShareIds(List.of("share-orphan"), "owner-1");
+
+        assertThat(result).extracting(Payment::getId).containsExactly(orphanPayment.getId());
+        assertThat(result.get(0).getExpenseId()).isNull();
+    }
+
     private static Payment newPayment(String amount, String walletId, String expenseId, String bulletId) {
         return newPayment(amount, walletId, expenseId, bulletId, Payment.LEGACY_OWNER_ID);
     }
@@ -177,6 +226,21 @@ class PaymentRepositoryImplTest extends AbstractMongoIntegrationTest {
                 expenseId,
                 walletId,
                 bulletId,
+                FlagEnum.NONE,
+                ownerId
+        );
+    }
+
+    private static Payment newSharedPayment(String amount, String walletId, String shareId, String ownerId) {
+        return Payment.createShared(
+                Money.of(amount),
+                PAYMENT_DATE,
+                "share payment",
+                "expense-1",
+                walletId,
+                null,
+                "payer-1",
+                shareId,
                 FlagEnum.NONE,
                 ownerId
         );

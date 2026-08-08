@@ -2,6 +2,7 @@ package br.com.casellisoftware.budgetmanager.domain.payment;
 
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -38,6 +39,22 @@ public interface PaymentRepository {
 
     List<Payment> findAllByExpenseId(String expenseId);
     List<Payment> findAllByExpenseId(String expenseId, String ownerId);
+
+    /**
+     * Batch lookup of payments referencing any of the given {@link Payment#getShareId()}
+     * values, scoped to {@code ownerId}. Used by {@code
+     * br.com.casellisoftware.budgetmanager.application.viewer.usecase.PaymentTraceResolver}
+     * to surface share-sourced payer payments that carry {@code shareId} but no
+     * {@code expenseId} (see {@code SaveShareUseCase.resolveExpenseIdForPayment} — payer
+     * payments only get {@code expenseId} stamped when the Share is EXPENSE-sourced).
+     *
+     * @param shareIds the share ids to fetch payments for; empty collection returns an
+     *                 empty list without issuing a query (adapters must guard this, never
+     *                 emit a Mongo {@code $in: []})
+     * @param ownerId  owner scope
+     * @return payments referencing any of the given shareIds, owner-scoped
+     */
+    List<Payment> findAllByShareIds(Collection<String> shareIds, String ownerId);
 
     void deleteAllById(List<String> ids);
 
