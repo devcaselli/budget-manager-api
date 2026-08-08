@@ -51,6 +51,16 @@ import java.util.stream.Collectors;
  * ({@link BulletRepository#findAllByIds} / {@link ShareRepository#findAllByIds}) — never a
  * per-payment lookup in a loop. This is called out explicitly in the Omega Viewer plan as the
  * feature's single largest N+1 risk.</p>
+ *
+ * <p><b>{@code expenseId} is nullable</b> — a standalone Installment (no per-month child
+ * expense; see {@code FindInstallmentViewerUseCase}) has no expense id to look payments up by,
+ * yet can still carry a Share and share-sourced payer payments. When {@code expenseId} is
+ * {@code null}, the {@code findAllByExpenseId} query is skipped entirely (never issued with a
+ * null id) and the trace is resolved purely from {@code shareIds} — the same empty-guard
+ * discipline already applied to {@code shareIds} on the other side of the union. At least one
+ * of {@code expenseId}/{@code shareIds} is expected to be present in practice, but neither is
+ * required to be: both sides degrade independently to "no query, no results" instead of a
+ * failure.</p>
  */
 public class PaymentTraceResolver {
 
@@ -67,12 +77,13 @@ public class PaymentTraceResolver {
     }
 
     public List<PaymentTraceLine> resolve(String expenseId, Collection<String> shareIds, String ownerId) {
-        Objects.requireNonNull(expenseId, "expenseId must not be null");
+        Objects.requireNonNull(shareIds, "shareIds must not be null");
         Objects.requireNonNull(ownerId, "ownerId must not be null");
 
-        List<Payment> byExpense = paymentRepository.findAllByExpenseId(expenseId, ownerId);
-        List<Payment> byShare = paymentRepository.findAllByShareIds(
-                shareIds == null ? List.of() : shareIds, ownerId);
+        List<Payment> byExpense = expenseId == null
+                ? List.of()
+                : paymentRepository.findAllByExpenseId(expenseId, ownerId);
+        List<Payment> byShare = paymentRepository.findAllByShareIds(shareIds, ownerId);
 
         Map<String, Payment> paymentsById = new LinkedHashMap<>();
         for (Payment payment : byExpense) {

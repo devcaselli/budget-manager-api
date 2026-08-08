@@ -355,4 +355,55 @@ class PaymentTraceResolverTest {
         assertThat(lines).isEmpty();
         verify(paymentRepository, times(1)).findAllByShareIds(List.of(), "owner-1");
     }
+
+    // --- M1 fix coverage: null expenseId (standalone Installment, no child expense) ---
+
+    @Test
+    void resolve_nullExpenseId_skipsExpenseQueryAndResolvesPurelyFromShareIds() {
+        PaymentTraceResolver underTest = newResolver();
+        // Standalone installment sharing: no child expense id exists to query by.
+        Payment shareOnlyPayment = Payment.createShared(
+                Money.of(new BigDecimal("30.00")),
+                Instant.parse("2026-06-01T10:00:00Z"),
+                "standalone installment share payment",
+                null,
+                "wallet-1",
+                null,
+                "payer-1",
+                "share-42",
+                FlagEnum.NONE,
+                "owner-1"
+        );
+        when(paymentRepository.findAllByShareIds(List.of("share-42"), "owner-1")).thenReturn(List.of(shareOnlyPayment));
+        when(bulletRepository.findAllByIds(List.of(), "owner-1")).thenReturn(List.of());
+        when(shareRepository.findAllByIds(java.util.Set.of(), "owner-1")).thenReturn(Map.of());
+
+        List<PaymentTraceLine> lines = underTest.resolve(null, List.of("share-42"), "owner-1");
+
+        assertThat(lines).hasSize(1);
+        assertThat(lines.get(0).id()).isEqualTo(shareOnlyPayment.getId());
+        assertThat(lines.get(0).payerIds()).containsExactly("payer-1");
+        verify(paymentRepository, never()).findAllByExpenseId(any(), any());
+    }
+
+    @Test
+    void resolve_nullExpenseIdAndEmptyShareIds_returnsEmptyWithoutAnyExpenseOrShareLookup() {
+        PaymentTraceResolver underTest = newResolver();
+        when(paymentRepository.findAllByShareIds(List.of(), "owner-1")).thenReturn(List.of());
+
+        List<PaymentTraceLine> lines = underTest.resolve(null, List.of(), "owner-1");
+
+        assertThat(lines).isEmpty();
+        verify(paymentRepository, never()).findAllByExpenseId(any(), any());
+        verify(bulletRepository, never()).findAllByIds(anyList(), any());
+        verify(shareRepository, never()).findAllByIds(any(), any());
+    }
+
+    @Test
+    void resolve_nullShareIds_throwsNullPointerException() {
+        PaymentTraceResolver underTest = newResolver();
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> underTest.resolve("exp-1", null, "owner-1"))
+                .isInstanceOf(NullPointerException.class);
+    }
 }

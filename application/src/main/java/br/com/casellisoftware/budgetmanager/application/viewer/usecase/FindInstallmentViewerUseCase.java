@@ -54,6 +54,16 @@ import java.util.Optional;
  * {@link PaymentTraceResolver} alongside the child expense id, so payer payments that carry
  * {@code shareId} but no {@code expenseId} are included. Only the active share is considered —
  * reverted shares are out of scope for this trace.</p>
+ *
+ * <p><b>Standalone installments (no child expense) can still be shared.</b> The share lookup
+ * is resolved unconditionally — <i>outside</i> any branch keyed on the child expense's
+ * presence — because {@code shareRepository.findActiveBySourceId} is keyed by
+ * {@code installmentId} directly and never depends on the child expense existing.
+ * {@code SaveShareUseCase} explicitly supports sharing a standalone installment (it just skips
+ * the child-expense cascade for that case), so a standalone installment can carry a Share and
+ * share-sourced payer payments with no {@code expenseId} to find them by. The child expense id
+ * passed to {@link PaymentTraceResolver} is {@code null} in that case — the resolver is
+ * null-{@code expenseId}-safe by contract and resolves purely from the share id(s).</p>
  */
 public class FindInstallmentViewerUseCase implements FindInstallmentViewerBoundary {
 
@@ -86,14 +96,12 @@ public class FindInstallmentViewerUseCase implements FindInstallmentViewerBounda
         InstallmentProgress progress = InstallmentProgressCalculator.calculate(installment, YearMonth.now(clock));
 
         Optional<Expense> childExpense = expenseRepository.findByInstallmentId(installmentId, ownerId);
-        List<PaymentTraceLine> paymentTrace = childExpense
-                .map(expense -> {
-                    Optional<Share> activeShare = shareRepository.findActiveBySourceId(
-                            ShareSourceType.INSTALLMENT, installmentId, ownerId);
-                    List<String> shareIds = activeShare.map(Share::getId).map(List::of).orElseGet(List::of);
-                    return paymentTraceResolver.resolve(expense.getId(), shareIds, ownerId);
-                })
-                .orElseGet(List::of);
+
+        Optional<Share> activeShare = shareRepository.findActiveBySourceId(
+                ShareSourceType.INSTALLMENT, installmentId, ownerId);
+        List<String> shareIds = activeShare.map(Share::getId).map(List::of).orElseGet(List::of);
+        String childExpenseId = childExpense.map(Expense::getId).orElse(null);
+        List<PaymentTraceLine> paymentTrace = paymentTraceResolver.resolve(childExpenseId, shareIds, ownerId);
 
         List<ViewerRef> refs = buildRefs(installment, childExpense);
 
