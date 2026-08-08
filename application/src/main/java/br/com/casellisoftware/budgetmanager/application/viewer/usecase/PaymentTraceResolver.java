@@ -8,7 +8,9 @@ import br.com.casellisoftware.budgetmanager.domain.sharing.Share;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
 
+import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -21,6 +23,16 @@ import java.util.stream.Collectors;
  * per {@link Payment} against the expense, with {@code bulletId} resolved to its description,
  * reversal status, and payer(s) resolved.
  *
+ * <p><b>Why two payment sources are unioned:</b> {@code SaveShareUseCase} only stamps
+ * {@code expenseId} on a payer's payment when the Share is {@code EXPENSE}-sourced. For
+ * {@code INSTALLMENT}/{@code SUBSCRIPTION}-sourced shares, the payer payment is created with
+ * {@code expenseId=null} (intentional — see {@code SaveShareUseCase.resolveExpenseIdForPayment}
+ * and the {@code RevertShareUseCase} invariant that {@code expenseAccumulator == null} exactly
+ * when {@code expenseIdForPayment == null}). Those payments are only discoverable via their
+ * {@link Payment#getShareId()}, not their (absent) {@code expenseId}. Callers therefore pass in
+ * the id(s) of the active Share(s) covering the item being viewed, in addition to the expense id,
+ * so both payment shapes are surfaced.</p>
+ *
  * <p><b>Payer resolution:</b> {@link Payment#getPayerId()} directly when set (the common case
  * for shared-quota payments — see {@code SaveShareUseCase.resolvePayerId}, which always stamps
  * {@code payerId} on the payments it creates). When {@code payerId} is absent but
@@ -28,10 +40,14 @@ import java.util.stream.Collectors;
  * quotas is reported, since the specific payer cannot be disambiguated from the payment alone.
  * A payment with neither set is a direct owner payment — no payer.</p>
  *
- * <p><b>Batch-only — this collaborator's entire reason for existing.</b> A single
- * {@link PaymentRepository#findAllByExpenseId} fetches every payment for the expense, then
- * every {@code bulletId}/{@code shareId} referenced across that whole list is collected into
- * a distinct id set and resolved with exactly one batch call each
+ * <p><b>Batch-only — this collaborator's entire reason for existing.</b> Exactly two batch
+ * queries fetch every payment relevant to the item: {@link PaymentRepository#findAllByExpenseId}
+ * for expense-carried payments, and {@link PaymentRepository#findAllByShareIds} for
+ * share-sourced payer payments that lack an {@code expenseId}. The two result lists are unioned
+ * and deduped by {@link Payment#getId()} — a payment can appear in both (an EXPENSE-sourced
+ * share stamps both {@code expenseId} and {@code shareId}) but must not be reported twice. Then
+ * every {@code bulletId}/{@code shareId} referenced across the unioned list is collected into a
+ * distinct id set and resolved with exactly one batch call each
  * ({@link BulletRepository#findAllByIds} / {@link ShareRepository#findAllByIds}) — never a
  * per-payment lookup in a loop. This is called out explicitly in the Omega Viewer plan as the
  * feature's single largest N+1 risk.</p>
@@ -50,24 +66,35 @@ public class PaymentTraceResolver {
         this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
     }
 
-    public List<PaymentTraceLine> resolve(String expenseId, String ownerId) {
+    public List<PaymentTraceLine> resolve(String expenseId, Collection<String> shareIds, String ownerId) {
         Objects.requireNonNull(expenseId, "expenseId must not be null");
         Objects.requireNonNull(ownerId, "ownerId must not be null");
 
-        List<Payment> payments = paymentRepository.findAllByExpenseId(expenseId, ownerId);
+        List<Payment> byExpense = paymentRepository.findAllByExpenseId(expenseId, ownerId);
+        List<Payment> byShare = paymentRepository.findAllByShareIds(
+                shareIds == null ? List.of() : shareIds, ownerId);
+
+        Map<String, Payment> paymentsById = new LinkedHashMap<>();
+        for (Payment payment : byExpense) {
+            paymentsById.put(payment.getId(), payment);
+        }
+        for (Payment payment : byShare) {
+            paymentsById.putIfAbsent(payment.getId(), payment);
+        }
+        List<Payment> payments = List.copyOf(paymentsById.values());
         if (payments.isEmpty()) {
             return List.of();
         }
 
         Set<String> bulletIds = new HashSet<>();
-        Set<String> shareIds = new HashSet<>();
+        Set<String> payerFallbackShareIds = new HashSet<>();
         Set<String> reversedPaymentIds = new HashSet<>();
         for (Payment payment : payments) {
             if (payment.getBulletId() != null) {
                 bulletIds.add(payment.getBulletId());
             }
             if (payment.getPayerId() == null && payment.getShareId() != null) {
-                shareIds.add(payment.getShareId());
+                payerFallbackShareIds.add(payment.getShareId());
             }
             if (payment.isReversal() && payment.getReversedPaymentId() != null) {
                 reversedPaymentIds.add(payment.getReversedPaymentId());
@@ -76,7 +103,7 @@ public class PaymentTraceResolver {
 
         Map<String, Bullet> bulletsById = bulletRepository.findAllByIds(List.copyOf(bulletIds), ownerId).stream()
                 .collect(Collectors.toMap(Bullet::getId, Function.identity()));
-        Map<String, Share> sharesById = shareRepository.findAllByIds(shareIds, ownerId);
+        Map<String, Share> sharesById = shareRepository.findAllByIds(payerFallbackShareIds, ownerId);
 
         return payments.stream()
                 .map(payment -> toLine(payment, bulletsById, sharesById, reversedPaymentIds))
