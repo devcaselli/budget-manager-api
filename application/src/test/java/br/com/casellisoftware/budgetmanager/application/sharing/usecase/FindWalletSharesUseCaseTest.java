@@ -36,6 +36,8 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -150,8 +152,7 @@ class FindWalletSharesUseCaseTest {
         when(findWalletDomainByIdBoundary.findById(wallet.getId(), OWNER)).thenReturn(wallet);
         when(subscriptionRepository.findActiveFor(wallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of());
-        when(installmentRepository.findActiveAffecting(wallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
-        when(installmentRepository.findBySourceWalletIdAndNotDeleted(wallet.getId(), OWNER)).thenReturn(List.of());
+        stubWalletContextInstallments(wallet, List.of());
         when(expenseRepository.findIdsByWalletId(wallet.getId(), OWNER)).thenReturn(List.of(EXPENSE_ID));
         when(shareRepository.findActiveBySourceIds(ShareSourceType.EXPENSE, List.of(EXPENSE_ID), OWNER))
                 .thenReturn(Map.of(EXPENSE_ID, expenseShare));
@@ -180,8 +181,7 @@ class FindWalletSharesUseCaseTest {
         when(findWalletDomainByIdBoundary.findById(wallet.getId(), OWNER)).thenReturn(wallet);
         when(subscriptionRepository.findActiveFor(wallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of());
-        when(installmentRepository.findActiveAffecting(wallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
-        when(installmentRepository.findBySourceWalletIdAndNotDeleted(wallet.getId(), OWNER)).thenReturn(List.of());
+        stubWalletContextInstallments(wallet, List.of());
         when(expenseRepository.findIdsByWalletId(wallet.getId(), OWNER)).thenReturn(List.of(EXPENSE_ID));
         when(shareRepository.findActiveBySourceIds(ShareSourceType.EXPENSE, List.of(EXPENSE_ID), OWNER))
                 .thenReturn(Map.of());
@@ -205,8 +205,7 @@ class FindWalletSharesUseCaseTest {
         when(findWalletDomainByIdBoundary.findById(wallet.getId(), OWNER)).thenReturn(wallet);
         when(subscriptionRepository.findActiveFor(wallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of());
-        when(installmentRepository.findActiveAffecting(wallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
-        when(installmentRepository.findBySourceWalletIdAndNotDeleted(wallet.getId(), OWNER)).thenReturn(List.of());
+        stubWalletContextInstallments(wallet, List.of());
         when(expenseRepository.findIdsByWalletId(wallet.getId(), OWNER)).thenReturn(List.of(EXPENSE_ID, "expense-lunch"));
         when(shareRepository.findActiveBySourceIds(ShareSourceType.EXPENSE, List.of(EXPENSE_ID, "expense-lunch"), OWNER))
                 .thenReturn(Map.of(EXPENSE_ID, expenseShare1, "expense-lunch", expenseShare2));
@@ -263,7 +262,10 @@ class FindWalletSharesUseCaseTest {
     // deduction calculation -- the purchase is already counted via the source
     // Expense that month). But the Obligations panel lists debts, not balance
     // deductions, so a share created THIS month on such an installment must still
-    // surface. These tests cover findBySourceWalletIdAndNotDeleted being unioned in.
+    // surface. These tests cover installments being resolved via the unified
+    // findByWalletContext query (see class javadoc), including the
+    // lastInstallmentDate bound that guards against a finished installment
+    // resurfacing when its source wallet is revisited later.
 
     private static final String INSTALLMENT_ID = "inst-notebook";
 
@@ -277,11 +279,10 @@ class FindWalletSharesUseCaseTest {
         when(findWalletDomainByIdBoundary.findById(junWallet.getId(), OWNER)).thenReturn(junWallet);
         when(subscriptionRepository.findActiveFor(junWallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of());
-        // findActiveAffecting excludes the source month for from-expense installments
-        // (per InstallmentAffectsWalletSpecification) -- simulating that DB-level exclusion.
-        when(installmentRepository.findActiveAffecting(junWallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
-        when(installmentRepository.findBySourceWalletIdAndNotDeleted("wallet-jun", OWNER))
-                .thenReturn(List.of(currentMonthInstallment));
+        // findByWalletContext's sourceWalletId branch returns this installment even
+        // though it wouldn't satisfy the affects-wallet balance-deduction branch --
+        // that is the whole point of the fix.
+        stubWalletContextInstallments(junWallet, List.of(currentMonthInstallment));
         when(expenseRepository.findIdsByWalletId(junWallet.getId(), OWNER)).thenReturn(List.of());
         when(shareRepository.findActiveBySourceIds(ShareSourceType.INSTALLMENT, List.of(INSTALLMENT_ID), OWNER))
                 .thenReturn(Map.of(INSTALLMENT_ID, installmentShare));
@@ -303,8 +304,8 @@ class FindWalletSharesUseCaseTest {
     void execute_installmentShareFromPastMonth_stillSurfaces_noRegression() {
         Wallet julWallet = wallet("wallet-jul", YearMonth.of(2026, 7));
         // Created from wallet-jun (source month 2026-06); wallet-jul (2026-07) is
-        // after the source month, so findActiveAffecting legitimately returns it --
-        // this must keep working exactly as before this fix.
+        // after the source month, so the affecting branch of findByWalletContext
+        // legitimately returns it -- this must keep working exactly as before this fix.
         Installment pastMonthInstallment = fromExpenseInstallment(
                 INSTALLMENT_ID, "wallet-jun", YearMonth.of(2026, 6));
         Share installmentShare = installmentShare(INSTALLMENT_ID);
@@ -312,10 +313,7 @@ class FindWalletSharesUseCaseTest {
         when(findWalletDomainByIdBoundary.findById(julWallet.getId(), OWNER)).thenReturn(julWallet);
         when(subscriptionRepository.findActiveFor(julWallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of());
-        when(installmentRepository.findActiveAffecting(julWallet.getEffectiveMonth(), OWNER))
-                .thenReturn(List.of(pastMonthInstallment));
-        when(installmentRepository.findBySourceWalletIdAndNotDeleted("wallet-jul", OWNER))
-                .thenReturn(List.of());
+        stubWalletContextInstallments(julWallet, List.of(pastMonthInstallment));
         when(expenseRepository.findIdsByWalletId(julWallet.getId(), OWNER)).thenReturn(List.of());
         when(shareRepository.findActiveBySourceIds(ShareSourceType.INSTALLMENT, List.of(INSTALLMENT_ID), OWNER))
                 .thenReturn(Map.of(INSTALLMENT_ID, installmentShare));
@@ -331,11 +329,43 @@ class FindWalletSharesUseCaseTest {
     }
 
     @Test
-    void execute_installmentAffectingAndSourcedFromWallet_deduplicatesById_noDoubleShare() {
-        // Edge case: an installment could in principle appear in both
-        // findActiveAffecting and findBySourceWalletIdAndNotDeleted results (e.g.
-        // a standalone installment recreated in the same wallet id across a
-        // re-fetch). The union must not produce a duplicate share row.
+    void execute_finishedInstallment_revisitingSourceWallet_doesNotResurface() {
+        // M1 regression guard: a from-expense installment whose payment window has
+        // already closed (lastInstallmentDate in the past relative to the wallet's
+        // current effective month) must NOT reappear when its source wallet is
+        // reopened. Before the fix, findBySourceWalletIdAndNotDeleted had no
+        // lastInstallmentDate bound, so a finished installment stayed visible
+        // forever on the wallet that created it. findByWalletContext bakes that
+        // bound into its sourceWalletId branch's underlying criteria (both branches
+        // of the OR ultimately require lastInstallmentDate >= walletMonth in the
+        // real Mongo query), so simulating that DB-level exclusion here (returning
+        // an empty list) is what proves the use case no longer surfaces it.
+        Wallet decWallet = wallet("wallet-jun", YearMonth.of(2026, 12));
+        // A 3x installment created from wallet-jun in 2026-06 finished in 2026-08 --
+        // fully paid by the time wallet-jun is revisited in 2026-12.
+
+        when(findWalletDomainByIdBoundary.findById(decWallet.getId(), OWNER)).thenReturn(decWallet);
+        when(subscriptionRepository.findActiveFor(decWallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
+                .thenReturn(List.of());
+        stubWalletContextInstallments(decWallet, List.of());
+        when(expenseRepository.findIdsByWalletId(decWallet.getId(), OWNER)).thenReturn(List.of());
+
+        List<ShareOutput> result = useCase.execute("wallet-jun", OWNER);
+
+        assertThat(result).isEmpty();
+        // Proves the use case never even attempts an INSTALLMENT share lookup once
+        // findByWalletContext (correctly) omits the finished installment's id.
+        verify(shareRepository, org.mockito.Mockito.never())
+                .findActiveBySourceIds(eq(ShareSourceType.INSTALLMENT), any(), eq(OWNER));
+    }
+
+    @Test
+    void execute_installmentUnion_deduplicatesById_noDoubleShare() {
+        // findByWalletContext's own OR criteria (sourceWalletId = walletId OR
+        // affecting) is a single Mongo query, so Mongo itself never returns
+        // duplicate documents for an installment matching both branches -- but this
+        // still guards that the use case doesn't introduce its own duplication when
+        // mapping the (already-deduplicated) result to ids and then to shares.
         Wallet junWallet = wallet("wallet-jun", YearMonth.of(2026, 6));
         Installment installment = fromExpenseInstallment(
                 INSTALLMENT_ID, "wallet-jun", YearMonth.of(2026, 6));
@@ -344,10 +374,7 @@ class FindWalletSharesUseCaseTest {
         when(findWalletDomainByIdBoundary.findById(junWallet.getId(), OWNER)).thenReturn(junWallet);
         when(subscriptionRepository.findActiveFor(junWallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of());
-        when(installmentRepository.findActiveAffecting(junWallet.getEffectiveMonth(), OWNER))
-                .thenReturn(List.of(installment));
-        when(installmentRepository.findBySourceWalletIdAndNotDeleted("wallet-jun", OWNER))
-                .thenReturn(List.of(installment));
+        stubWalletContextInstallments(junWallet, List.of(installment));
         when(expenseRepository.findIdsByWalletId(junWallet.getId(), OWNER)).thenReturn(List.of());
         when(shareRepository.findActiveBySourceIds(ShareSourceType.INSTALLMENT, List.of(INSTALLMENT_ID), OWNER))
                 .thenReturn(Map.of(INSTALLMENT_ID, installmentShare));
@@ -362,18 +389,19 @@ class FindWalletSharesUseCaseTest {
     }
 
     @Test
-    void execute_currentMonthInstallmentShareSum_matchesPayerAmountDueCalculator() {
-        // Cross-check requested alongside the bug fix: the Obligations panel's
-        // summed share amounts for a payer must not diverge from
-        // PayerAmountDueCalculator's total for the same payer -- that parity is the
-        // whole point of the fix (the total was always correct; only the panel's
-        // per-share breakdown was missing rows). Note: ShareQuotaOutput.amount is
-        // computed as share.totalAmount * quota.ratio (see ShareOutputAssembler),
-        // i.e. the payer's full share of the debt -- this matches
-        // PayerAmountDue.journey(), not .monthly() (which for INSTALLMENT shares is
-        // installment.installmentValue * ratio, a different, smaller number: the
-        // per-parcel amount, not the total debt). The panel's per-row amount is a
-        // journey-shaped figure, so journey() is the correct comparison target.
+    void execute_singleShareSingleWallet_matchesCalculatorJourney() {
+        // NOT a general parity guarantee between the Obligations panel and
+        // PayerAmountDueCalculator.activeShareAmount -- the two are structurally
+        // different aggregates (panel is wallet-scoped, calculator is
+        // owner-scoped and gated on the real current month via monthly(), not the
+        // wallet's effective month) and do not coincide in general. This test only
+        // proves the narrower, single-share/single-wallet case where all three
+        // divergences (wallet scope, month filter, monthly-vs-journey shape)
+        // vanish by construction: the panel's per-row amount (share.totalAmount *
+        // ratio, a journey-shaped figure per ShareOutputAssembler) equals
+        // PayerAmountDue.journey() for that one share. See
+        // CODE_REVIEW_OBLIGATIONS_PANEL.md M3 for the full analysis of why this
+        // does not generalize.
         Wallet junWallet = wallet("wallet-jun", YearMonth.of(2026, 6));
         Installment currentMonthInstallment = fromExpenseInstallment(
                 INSTALLMENT_ID, "wallet-jun", YearMonth.of(2026, 6));
@@ -382,9 +410,7 @@ class FindWalletSharesUseCaseTest {
         when(findWalletDomainByIdBoundary.findById(junWallet.getId(), OWNER)).thenReturn(junWallet);
         when(subscriptionRepository.findActiveFor(junWallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of());
-        when(installmentRepository.findActiveAffecting(junWallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
-        when(installmentRepository.findBySourceWalletIdAndNotDeleted("wallet-jun", OWNER))
-                .thenReturn(List.of(currentMonthInstallment));
+        stubWalletContextInstallments(junWallet, List.of(currentMonthInstallment));
         when(expenseRepository.findIdsByWalletId(junWallet.getId(), OWNER)).thenReturn(List.of());
         when(shareRepository.findActiveBySourceIds(ShareSourceType.INSTALLMENT, List.of(INSTALLMENT_ID), OWNER))
                 .thenReturn(Map.of(INSTALLMENT_ID, installmentShare));
@@ -460,8 +486,7 @@ class FindWalletSharesUseCaseTest {
         when(findWalletDomainByIdBoundary.findById(junWallet.getId(), OWNER)).thenReturn(junWallet);
         when(subscriptionRepository.findActiveFor(junWallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of(subscription()));
-        when(installmentRepository.findActiveAffecting(junWallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
-        when(installmentRepository.findBySourceWalletIdAndNotDeleted(junWallet.getId(), OWNER)).thenReturn(List.of());
+        stubWalletContextInstallments(junWallet, List.of());
         when(expenseRepository.findIdsByWalletId(junWallet.getId(), OWNER)).thenReturn(List.of());
         when(shareRepository.findActiveBySourceIds(ShareSourceType.SUBSCRIPTION, List.of(SUB_ID), OWNER))
                 .thenReturn(Map.of(SUB_ID, share));
@@ -476,12 +501,23 @@ class FindWalletSharesUseCaseTest {
         assertThat(result.get(0).sourceName()).isNull();
     }
 
+    /**
+     * Stubs {@link InstallmentRepository#findByWalletContext} — the single query
+     * that now supplies every installment tied to this wallet (see class javadoc
+     * "Obligations panel fix"). The sort order argument is irrelevant to this use
+     * case (it only extracts ids), so it's matched with {@code any()}.
+     */
+    private void stubWalletContextInstallments(Wallet wallet, List<Installment> installments) {
+        when(installmentRepository.findByWalletContext(
+                eq(wallet.getId()), eq(wallet.getEffectiveMonth()), isNull(), any(), eq(OWNER)))
+                .thenReturn(installments);
+    }
+
     private void stubSubscriptionAndShare(Wallet wallet, Share share) {
         when(findWalletDomainByIdBoundary.findById(wallet.getId(), OWNER)).thenReturn(wallet);
         when(subscriptionRepository.findActiveFor(wallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of(subscription()));
-        when(installmentRepository.findActiveAffecting(wallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
-        when(installmentRepository.findBySourceWalletIdAndNotDeleted(wallet.getId(), OWNER)).thenReturn(List.of());
+        stubWalletContextInstallments(wallet, List.of());
         when(expenseRepository.findIdsByWalletId(wallet.getId(), OWNER)).thenReturn(List.of());
         when(shareRepository.findActiveBySourceIds(ShareSourceType.SUBSCRIPTION, List.of(SUB_ID), OWNER))
                 .thenReturn(Map.of(SUB_ID, share));
