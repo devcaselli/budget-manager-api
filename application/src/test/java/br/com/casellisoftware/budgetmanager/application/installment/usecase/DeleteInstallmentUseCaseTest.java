@@ -14,6 +14,7 @@ import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentAlreadyDeletedException;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
+import br.com.casellisoftware.budgetmanager.domain.payment.PaymentKind;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType;
@@ -171,6 +172,88 @@ class DeleteInstallmentUseCaseTest {
     }
 
     @Test
+    void execute_linkedExpenseWithSharedAndNormalPayments_refundsOnlyNormalPayment() {
+        Installment installment = sampleInstallment();
+        Expense linkedExpense = sampleExpense(installment.getId());
+
+        PaymentOutput normal = new PaymentOutput(
+                "pay-1", Money.of(new BigDecimal("200.00")), Instant.now(), null,
+                linkedExpense.getId(), "w1", "bullet-1"
+        );
+        PaymentOutput shared = sharedPayment("pay-shared-1", "50.00", linkedExpense.getId());
+        BulletOutput bullet = new BulletOutput("bullet-1", "Gastos", new BigDecimal("1000.00"), new BigDecimal("800.00"), "w1");
+
+        when(installmentRepository.findById(installment.getId(), OWNER)).thenReturn(Optional.of(installment));
+        when(shareRepository.existsActiveBySourceId(ShareSourceType.INSTALLMENT, installment.getId(), OWNER)).thenReturn(false);
+        when(expenseRepository.findByInstallmentId(installment.getId(), OWNER)).thenReturn(Optional.of(linkedExpense));
+        when(findAllPaymentByExpenseIdBoundary.execute(linkedExpense.getId())).thenReturn(List.of(normal, shared));
+        when(findAllBulletsByIdsBoundary.execute(List.of("bullet-1"))).thenReturn(List.of(bullet));
+
+        useCase.execute(installment.getId(), OWNER);
+
+        ArgumentCaptor<PatchBulletInput> bulletCaptor = ArgumentCaptor.forClass(PatchBulletInput.class);
+        verify(patchBulletBoundary).execute(bulletCaptor.capture());
+        assertThat(bulletCaptor.getValue().remaining()).isEqualByComparingTo(new BigDecimal("1000.00")); // 800 + 200 only
+
+        verify(deleteAllPaymentByIdBoundary).execute(List.of("pay-1", "pay-shared-1"));
+        verify(expenseRepository).deleteById(linkedExpense.getId(), OWNER);
+    }
+
+    @Test
+    void execute_linkedExpenseWithOnlySharedPayments_doesNotThrowAndRefundsNothing() {
+        Installment installment = sampleInstallment();
+        Expense linkedExpense = sampleExpense(installment.getId());
+        PaymentOutput shared = sharedPayment("pay-shared-1", "50.00", linkedExpense.getId());
+
+        when(installmentRepository.findById(installment.getId(), OWNER)).thenReturn(Optional.of(installment));
+        when(shareRepository.existsActiveBySourceId(ShareSourceType.INSTALLMENT, installment.getId(), OWNER)).thenReturn(false);
+        when(expenseRepository.findByInstallmentId(installment.getId(), OWNER)).thenReturn(Optional.of(linkedExpense));
+        when(findAllPaymentByExpenseIdBoundary.execute(linkedExpense.getId())).thenReturn(List.of(shared));
+        when(findAllBulletsByIdsBoundary.execute(List.of())).thenReturn(List.of());
+
+        useCase.execute(installment.getId(), OWNER);
+
+        verify(patchBulletBoundary, never()).execute(any());
+        verify(deleteAllPaymentByIdBoundary).execute(List.of("pay-shared-1"));
+        verify(expenseRepository).deleteById(linkedExpense.getId(), OWNER);
+    }
+
+    @Test
+    void execute_linkedExpenseWithSharedPaymentAndItsReversal_neitherParticipatesInRefund() {
+        Installment installment = sampleInstallment();
+        Expense linkedExpense = sampleExpense(installment.getId());
+
+        PaymentOutput sharedDebit = sharedPayment("pay-shared-1", "50.00", linkedExpense.getId());
+        PaymentOutput sharedReversal = new PaymentOutput(
+                "pay-shared-1-rev",
+                Money.of(new BigDecimal("50.00")),
+                Instant.now(),
+                "reversal",
+                linkedExpense.getId(),
+                "w1",
+                null,
+                FlagEnum.NONE,
+                PaymentKind.SHARED,
+                "payer-1",
+                "share-1",
+                true,
+                "pay-shared-1"
+        );
+
+        when(installmentRepository.findById(installment.getId(), OWNER)).thenReturn(Optional.of(installment));
+        when(shareRepository.existsActiveBySourceId(ShareSourceType.INSTALLMENT, installment.getId(), OWNER)).thenReturn(false);
+        when(expenseRepository.findByInstallmentId(installment.getId(), OWNER)).thenReturn(Optional.of(linkedExpense));
+        when(findAllPaymentByExpenseIdBoundary.execute(linkedExpense.getId())).thenReturn(List.of(sharedDebit, sharedReversal));
+        when(findAllBulletsByIdsBoundary.execute(List.of())).thenReturn(List.of());
+
+        useCase.execute(installment.getId(), OWNER);
+
+        verify(patchBulletBoundary, never()).execute(any());
+        verify(deleteAllPaymentByIdBoundary).execute(List.of("pay-shared-1", "pay-shared-1-rev"));
+        verify(expenseRepository).deleteById(linkedExpense.getId(), OWNER);
+    }
+
+    @Test
     void execute_alreadyDeleted_propagatesConflictState() {
         Installment deleted = sampleInstallment().delete(FIXED_CLOCK);
         when(installmentRepository.findById(deleted.getId(), OWNER)).thenReturn(Optional.of(deleted));
@@ -194,6 +277,24 @@ class DeleteInstallmentUseCaseTest {
                 "w1",
                 YearMonth.of(2026, 5),
                 FlagEnum.NONE
+        );
+    }
+
+    private static PaymentOutput sharedPayment(String id, String amount, String expenseId) {
+        return new PaymentOutput(
+                id,
+                Money.of(new BigDecimal(amount)),
+                Instant.now(),
+                "shared details",
+                expenseId,
+                "w1",
+                null,
+                FlagEnum.NONE,
+                PaymentKind.SHARED,
+                "payer-1",
+                "share-1",
+                false,
+                null
         );
     }
 

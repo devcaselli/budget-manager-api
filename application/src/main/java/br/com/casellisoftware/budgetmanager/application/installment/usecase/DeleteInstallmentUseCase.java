@@ -5,6 +5,7 @@ import br.com.casellisoftware.budgetmanager.application.bullet.boundary.FindAllB
 import br.com.casellisoftware.budgetmanager.application.bullet.boundary.PatchBulletBoundary;
 import br.com.casellisoftware.budgetmanager.application.bullet.boundary.PatchBulletInput;
 import br.com.casellisoftware.budgetmanager.application.installment.boundary.DeleteInstallmentBoundary;
+import br.com.casellisoftware.budgetmanager.application.payment.RechargeableBulletsCalculator;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.DeleteAllPaymentByIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.FindAllPaymentByExpenseIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.PaymentOutput;
@@ -24,7 +25,6 @@ import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Collectors;
 
 public class DeleteInstallmentUseCase implements DeleteInstallmentBoundary {
 
@@ -76,8 +76,8 @@ public class DeleteInstallmentUseCase implements DeleteInstallmentBoundary {
 
     /**
      * Refunds all bullets charged by payments of the given expense, then deletes those payments.
-     * Mirrors the same logic in DeleteExpenseByIdUseCase to ensure bullet balances are restored
-     * when an installment's child expense is cascade-deleted.
+     * Uses {@link RechargeableBulletsCalculator}, shared with DeleteExpenseByIdUseCase, to ensure
+     * bullet balances are restored when an installment's child expense is cascade-deleted.
      *
      * @implNote Time complexity: O(n) where n = number of payments on the expense.
      */
@@ -87,11 +87,7 @@ public class DeleteInstallmentUseCase implements DeleteInstallmentBoundary {
             return;
         }
 
-        Map<String, BigDecimal> refundsByBulletId = payments.stream()
-                .collect(Collectors.groupingBy(
-                        PaymentOutput::bulletId,
-                        Collectors.reducing(BigDecimal.ZERO, p -> p.amount().amount(), BigDecimal::add)
-                ));
+        Map<String, BigDecimal> refundsByBulletId = RechargeableBulletsCalculator.rechargeableBulletsFrom(payments);
 
         findAllBulletsByIdsBoundary.execute(List.copyOf(refundsByBulletId.keySet()))
                 .forEach(bullet -> patchBulletBoundary.execute(

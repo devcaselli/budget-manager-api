@@ -5,6 +5,7 @@ import br.com.casellisoftware.budgetmanager.application.bullet.boundary.FindAllB
 import br.com.casellisoftware.budgetmanager.application.bullet.boundary.PatchBulletBoundary;
 import br.com.casellisoftware.budgetmanager.application.bullet.boundary.PatchBulletInput;
 import br.com.casellisoftware.budgetmanager.application.expense.boundary.DeleteExpenseByIdBoundary;
+import br.com.casellisoftware.budgetmanager.application.payment.RechargeableBulletsCalculator;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.DeleteAllPaymentByIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.FindAllPaymentByExpenseIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.payment.boundary.PaymentOutput;
@@ -17,7 +18,6 @@ import br.com.casellisoftware.budgetmanager.domain.sharing.SourceInUseByShareExc
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 public class DeleteExpenseByIdUseCase implements DeleteExpenseByIdBoundary {
 
@@ -60,11 +60,7 @@ public class DeleteExpenseByIdUseCase implements DeleteExpenseByIdBoundary {
             return;
         }
 
-        Map<String, BigDecimal> refundsByBulletId = payments.stream()
-                .collect(Collectors.groupingBy(
-                        PaymentOutput::bulletId,
-                        Collectors.reducing(BigDecimal.ZERO, p -> p.amount().amount(), BigDecimal::add)
-                ));
+        Map<String, BigDecimal> refundsByBulletId = RechargeableBulletsCalculator.rechargeableBulletsFrom(payments);
 
         findAllBulletsByIdsBoundary.execute(List.copyOf(refundsByBulletId.keySet()))
                 .forEach(bullet -> patchBulletBoundary.execute(
