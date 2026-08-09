@@ -111,6 +111,7 @@ class ShareEndpointParityTest {
         when(subscriptionRepository.findActiveFor(wallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of(subscription()));
         when(installmentRepository.findActiveAffecting(wallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
+        when(installmentRepository.findBySourceWalletIdAndNotDeleted(WALLET_ID, OWNER)).thenReturn(List.of());
         when(expenseRepository.findIdsByWalletId(WALLET_ID, OWNER)).thenReturn(List.of());
         when(shareRepository.findActiveBySourceIds(ShareSourceType.SUBSCRIPTION, List.of(SUB_ID), OWNER))
                 .thenReturn(Map.of(SUB_ID, share));
@@ -164,6 +165,7 @@ class ShareEndpointParityTest {
         when(subscriptionRepository.findActiveFor(wallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of(subscription()));
         when(installmentRepository.findActiveAffecting(wallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
+        when(installmentRepository.findBySourceWalletIdAndNotDeleted(WALLET_ID, OWNER)).thenReturn(List.of());
         when(expenseRepository.findIdsByWalletId(WALLET_ID, OWNER)).thenReturn(List.of());
         when(shareRepository.findActiveBySourceIds(ShareSourceType.SUBSCRIPTION, List.of(SUB_ID), OWNER))
                 .thenReturn(Map.of(SUB_ID, stopped));
@@ -193,6 +195,7 @@ class ShareEndpointParityTest {
         when(subscriptionRepository.findActiveFor(wallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
                 .thenReturn(List.of(subscription()));
         when(installmentRepository.findActiveAffecting(wallet.getEffectiveMonth(), OWNER)).thenReturn(List.of());
+        when(installmentRepository.findBySourceWalletIdAndNotDeleted(WALLET_ID, OWNER)).thenReturn(List.of());
         when(expenseRepository.findIdsByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(EXPENSE_ID));
         when(shareRepository.findActiveBySourceIds(ShareSourceType.SUBSCRIPTION, List.of(SUB_ID), OWNER))
                 .thenReturn(Map.of(SUB_ID, subShare));

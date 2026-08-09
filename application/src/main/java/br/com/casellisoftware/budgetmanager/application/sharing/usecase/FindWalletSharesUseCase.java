@@ -24,6 +24,7 @@ import br.com.casellisoftware.budgetmanager.domain.wallet.Wallet;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -48,8 +49,19 @@ import java.util.stream.Collectors;
  * from the wallet share screen. See {@link FindWalletSharesBoundary#execute} for
  * the full history.</p>
  *
- * <p>O(1) DB round-trips: 1 wallet read, 1 subscription query, 1 installment
- * query, 1 expense-id query, 3 batch share queries, 1 batch payer-name query, up
+ * <p><b>Obligations panel fix (2026-08-08):</b> installment ids are the union of
+ * {@code findActiveAffecting} (filtered by
+ * {@link InstallmentAffectsWalletSpecification}, which excludes a from-expense
+ * installment's own source month to avoid double-counting the wallet balance)
+ * and {@code findBySourceWalletIdAndNotDeleted} (installments actually created
+ * from this wallet, regardless of month). The latter exists because the
+ * Obligations panel lists debts, not wallet-balance deductions — a share on an
+ * installment created this month is an active debt the payer owes right now,
+ * even though {@code InstallmentAffectsWalletSpecification} correctly says the
+ * installment itself doesn't deduct from this wallet's balance.</p>
+ *
+ * <p>O(1) DB round-trips: 1 wallet read, 1 subscription query, 2 installment
+ * queries, 1 expense-id query, 3 batch share queries, 1 batch payer-name query, up
  * to 3 batch source-name queries (1 per {@link ShareSourceType}) — independent of
  * the number of active sources.</p>
  */
@@ -88,10 +100,30 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
         List<String> subscriptionIds = WalletSubscriptionSelector.activeForWallet(subscriptionRepository, wallet).stream()
                 .map(Subscription::getId)
                 .toList();
-        List<String> installmentIds = installmentRepository.findActiveAffecting(month, ownerId).stream()
+        // Task (Obligations panel fix, 2026-08-08): the Obligations panel needs
+        // "every active share on an installment tied to this wallet", not "every
+        // installment that deducts from this wallet's balance" -- those are
+        // different questions. InstallmentAffectsWalletSpecification (used below
+        // via findActiveAffecting) answers the *deduction* question and correctly
+        // excludes a from-expense installment's own source month, because that
+        // month's cost is already counted through the source Expense -- counting
+        // the installment too would double-count the wallet's balance. But the
+        // Obligations panel isn't computing a balance: it's listing debts. A share
+        // created this month on a from-expense installment is a perfectly real,
+        // currently-active debt that must be visible the month it's created, so it
+        // is unioned in here via findBySourceWalletIdAndNotDeleted (ownerId-scoped,
+        // not month-filtered) alongside the affects-wallet set that still covers
+        // recurring installments surfacing in later wallets. Deduplicated by id;
+        // downstream addEffective()/isEffectiveFor() still gates on share status
+        // and stoppedFromMonth exactly as before, so nothing here bypasses that.
+        List<Installment> affectingInstallments = installmentRepository.findActiveAffecting(month, ownerId).stream()
                 .filter(installment -> InstallmentAffectsWalletSpecification.isSatisfiedBy(installment, wallet))
-                .map(Installment::getId)
                 .toList();
+        List<Installment> sourcedFromThisWallet = installmentRepository.findBySourceWalletIdAndNotDeleted(walletId, ownerId);
+        Map<String, Installment> installmentsById = new LinkedHashMap<>();
+        affectingInstallments.forEach(installment -> installmentsById.put(installment.getId(), installment));
+        sourcedFromThisWallet.forEach(installment -> installmentsById.put(installment.getId(), installment));
+        List<String> installmentIds = List.copyOf(installmentsById.keySet());
         // Includes hidden (full-share) expenses — a Share's ACTIVE status never
         // depends on its source Expense's visibility (Improvement Shares Task 5).
         List<String> expenseIds = sourceRepositories.expenseRepository().findIdsByWalletId(walletId, ownerId);
