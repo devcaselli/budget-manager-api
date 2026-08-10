@@ -3,8 +3,10 @@ package br.com.casellisoftware.budgetmanager.application.sharing.usecase;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.FindWalletSharesBoundary;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareOutput;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareOutputAssembler;
+import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareMonthlyAmountResolver;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSourceNameResolver;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSourceRepositories;
+import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSources;
 import br.com.casellisoftware.budgetmanager.application.wallet.WalletSubscriptionSelector;
 import br.com.casellisoftware.budgetmanager.application.wallet.boundary.FindWalletDomainByIdBoundary;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
@@ -66,6 +68,16 @@ import java.util.stream.Collectors;
  * and picks up the {@code lastInstallmentDate} bound the hand-rolled version was
  * missing.</p>
  *
+ * <p><b>Obligations panel monthlyAmount fix (2026-08-10):</b> {@code ShareQuotaOutput.amount}
+ * is journey-shaped ({@code totalAmount * ratio} — the full installment plan or
+ * subscription-at-creation-time total), which used to be the only value the panel
+ * rendered per row, disagreeing with the panel's own header total. {@code monthlyAmount}
+ * is resolved via {@link ShareMonthlyAmountResolver} using the {@code Installment}/
+ * {@code Subscription} objects already loaded above for {@code findByWalletContext}/
+ * {@code activeForWallet} — no new queries. EXPENSE sources are passed as an empty map
+ * because {@code share.totalAmount == expense.getCost()} by construction, so the
+ * resolver's fallback already returns the correct EXPENSE monthlyAmount.</p>
+ *
  * <p>O(1) DB round-trips: 1 wallet read, 1 subscription query, 1 installment
  * query, 1 expense-id query, 3 batch share queries, 1 batch payer-name query, up
  * to 3 batch source-name queries (1 per {@link ShareSourceType}) — independent of
@@ -103,7 +115,8 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
         Wallet wallet = findWalletDomainByIdBoundary.findById(walletId, ownerId);
         YearMonth month = wallet.getEffectiveMonth();
 
-        List<String> subscriptionIds = WalletSubscriptionSelector.activeForWallet(subscriptionRepository, wallet).stream()
+        List<Subscription> activeSubscriptions = WalletSubscriptionSelector.activeForWallet(subscriptionRepository, wallet);
+        List<String> subscriptionIds = activeSubscriptions.stream()
                 .map(Subscription::getId)
                 .toList();
         // See class javadoc ("Obligations panel fix") for why this reuses the
@@ -138,8 +151,18 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
         Map<String, String> payerNameById = resolvePayerNames(effectiveShares, ownerId);
         Map<String, String> sourceNameById = ShareSourceNameResolver.resolve(
                 effectiveShares, ownerId, sourceRepositories);
+        // Reuses the full Installment/Subscription objects already loaded above for
+        // findByWalletContext/activeForWallet — zero new queries. EXPENSE has no map
+        // here: share.totalAmount == expense.getCost() by construction, so
+        // ShareMonthlyAmountResolver's fallback (totalAmount * ratio) already gives the
+        // right EXPENSE monthlyAmount without fetching the Expense.
+        ShareSources sources = new ShareSources(
+                Map.of(),
+                walletContextInstallments.stream().collect(Collectors.toMap(Installment::getId, i -> i)),
+                activeSubscriptions.stream().collect(Collectors.toMap(Subscription::getId, s -> s))
+        );
         return effectiveShares.stream()
-                .map(share -> ShareOutputAssembler.from(share, payerNameById, sourceNameById))
+                .map(share -> ShareOutputAssembler.from(share, payerNameById, sourceNameById, month, sources))
                 .toList();
     }
 
