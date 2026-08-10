@@ -64,6 +64,7 @@ public class ShareRestMapper {
                 output.payerName(),
                 output.ratio(),
                 output.amount(),
+                output.monthlyAmount(),
                 output.paymentIds()
         );
     }

@@ -104,7 +104,8 @@ class ShareOutputAssemblerTest {
         Share share = expenseShare();
         Map<String, String> sourceNameById = Map.of("expense-1", "Notebook");
 
-        ShareOutput output = ShareOutputAssembler.from(share, Map.of(), sourceNameById);
+        ShareOutput output = ShareOutputAssembler.from(
+                share, Map.of(), sourceNameById, YearMonth.of(2026, 5), ShareSources.empty());
 
         assertThat(output.sourceName()).isEqualTo("Notebook");
         verify(expenseRepository, never()).findById(any(), any());
@@ -114,7 +115,8 @@ class ShareOutputAssemblerTest {
     void from_withPrecomputedMaps_missingSourceId_sourceNameIsNull() {
         Share share = expenseShare();
 
-        ShareOutput output = ShareOutputAssembler.from(share, Map.of(), Map.of());
+        ShareOutput output = ShareOutputAssembler.from(
+                share, Map.of(), Map.of(), YearMonth.of(2026, 5), ShareSources.empty());
 
         assertThat(output.sourceName()).isNull();
     }

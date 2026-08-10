@@ -10,6 +10,7 @@ import br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota;
 import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
 
 import java.math.BigDecimal;
+import java.time.YearMonth;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,8 +25,12 @@ public final class ShareOutputAssembler {
      * Convenience overload for single-share call sites ({@code FindShareByIdUseCase},
      * {@code FindActiveShareBySourceUseCase}, {@code SaveShareUseCase}). Resolves
      * payer names and the source name with one pointed lookup each. List call sites
-     * must instead resolve batches themselves and use {@link #from(Share, Map, Map)}
-     * to avoid N+1 queries.
+     * must instead resolve batches themselves and use
+     * {@link #from(Share, Map, Map, YearMonth, ShareSources)} to avoid N+1 queries.
+     *
+     * <p>These call sites are not the Obligations panel, so {@code monthlyAmount} is
+     * resolved with {@link ShareSources#empty()} — every lookup misses and falls back to
+     * {@code totalAmount * ratio}, preserving today's behavior for the Shares screen.</p>
      */
     public static ShareOutput from(Share share,
                                    PayerRepository payerRepository,
@@ -37,11 +42,11 @@ public final class ShareOutputAssembler {
         // so build the single-entry map manually instead.
         Map<String, String> sourceNameById = new HashMap<>();
         sourceNameById.put(share.getSourceId(), sourceName);
-        return from(share, payerNameById, sourceNameById);
+        return from(share, payerNameById, sourceNameById, YearMonth.now(), ShareSources.empty());
     }
 
     public static ShareOutput from(Share share, Map<String, String> payerNameById) {
-        return from(share, payerNameById, Map.of());
+        return from(share, payerNameById, Map.of(), YearMonth.now(), ShareSources.empty());
     }
 
     /**
@@ -51,10 +56,19 @@ public final class ShareOutputAssembler {
      *                       not build this map with {@link Map#of}, which throws on a null
      *                       value; use a mutable map instead (see the convenience overload
      *                       above).
+     * @param month          the month {@code monthlyAmount} is resolved for (e.g. a
+     *                       subscription's price in effect that month).
+     * @param sources        already-loaded source aggregates for {@link ShareMonthlyAmountResolver};
+     *                       pass {@link ShareSources#empty()} to always fall back to
+     *                       {@code totalAmount * ratio}.
      */
-    public static ShareOutput from(Share share, Map<String, String> payerNameById, Map<String, String> sourceNameById) {
+    public static ShareOutput from(Share share,
+                                   Map<String, String> payerNameById,
+                                   Map<String, String> sourceNameById,
+                                   YearMonth month,
+                                   ShareSources sources) {
         List<ShareQuotaOutput> quotaOutputs = share.getQuotas().stream()
-                .map(quota -> toQuotaOutput(share, quota, payerNameById))
+                .map(quota -> toQuotaOutput(share, quota, payerNameById, month, sources))
                 .toList();
         return new ShareOutput(
                 share.getId(),
@@ -110,15 +124,21 @@ public final class ShareOutputAssembler {
 
     private static ShareQuotaOutput toQuotaOutput(Share share,
                                                   ShareQuota quota,
-                                                  Map<String, String> payerNameById) {
+                                                  Map<String, String> payerNameById,
+                                                  YearMonth month,
+                                                  ShareSources sources) {
         BigDecimal amount = share.getTotalAmount().amount()
                 .multiply(quota.ratio())
                 .setScale(Money.SCALE, Money.ROUNDING);
+        BigDecimal monthlyAmount = ShareMonthlyAmountResolver
+                .resolve(share, quota.ratio(), month, sources)
+                .amount();
         return new ShareQuotaOutput(
                 quota.payerId(),
                 payerNameById.get(quota.payerId()),
                 quota.ratio(),
                 amount,
+                monthlyAmount,
                 quota.paymentIds()
         );
     }
