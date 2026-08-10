@@ -18,6 +18,7 @@ import br.com.casellisoftware.budgetmanager.application.wallet.boundary.FindWall
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalDeletePayerBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalPatchPayerBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalSavePayerBoundary;
+import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.payer.PayerRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
@@ -33,8 +34,9 @@ public class PayerBeanConfiguration {
     @Bean
     public PayerAmountDueCalculator payerAmountDueCalculator(ShareRepository shareRepository,
                                                              InstallmentRepository installmentRepository,
-                                                             SubscriptionRepository subscriptionRepository) {
-        return new PayerAmountDueCalculator(shareRepository, installmentRepository, subscriptionRepository);
+                                                             SubscriptionRepository subscriptionRepository,
+                                                             ExpenseRepository expenseRepository) {
+        return new PayerAmountDueCalculator(shareRepository, installmentRepository, subscriptionRepository, expenseRepository);
     }
 
     @Bean

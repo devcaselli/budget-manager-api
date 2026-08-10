@@ -2,6 +2,8 @@ package br.com.casellisoftware.budgetmanager.application.payer.usecase;
 
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareMonthlyAmountResolver;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSources;
+import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
+import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.payer.Payer;
@@ -52,19 +54,36 @@ import java.util.Objects;
  *
  * <p>Values are rounded HALF_EVEN to 2 decimals and accumulated in the
  * share's currency. Mixed-currency setups raise {@link IllegalStateException}.</p>
+ *
+ * <p><b>C1-R3 fix (2026-08-10, third independent review):</b> {@code
+ * ShareSources} used to always pass an empty EXPENSE map here, so the EXPENSE
+ * branch of {@link ShareMonthlyAmountResolver#resolve} could never resolve a
+ * live {@code Expense} and always fell back to {@code totalAmount * ratio} —
+ * while the Obligations panel rows ({@code FindWalletSharesUseCase}) resolve
+ * EXPENSE shares against the live {@code Expense.cost}. Since {@code
+ * PatchExpenseUseCase} allows editing {@code cost} with no awareness of
+ * {@code Share}, that mismatch let the header and the panel disagree on the
+ * same screen after a cost edit — the same class of bug C1 closed for
+ * SUBSCRIPTION/INSTALLMENT, reopened for EXPENSE. {@code expenseRepository} is
+ * now injected and EXPENSE ids from the active shares are batched exactly like
+ * INSTALLMENT/SUBSCRIPTION above, so the header stays symmetric across all
+ * three source types.</p>
  */
 public class PayerAmountDueCalculator {
 
     private final ShareRepository shareRepository;
     private final InstallmentRepository installmentRepository;
     private final SubscriptionRepository subscriptionRepository;
+    private final ExpenseRepository expenseRepository;
 
     public PayerAmountDueCalculator(ShareRepository shareRepository,
                                     InstallmentRepository installmentRepository,
-                                    SubscriptionRepository subscriptionRepository) {
+                                    SubscriptionRepository subscriptionRepository,
+                                    ExpenseRepository expenseRepository) {
         this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
         this.installmentRepository = Objects.requireNonNull(installmentRepository, "installmentRepository must not be null");
         this.subscriptionRepository = Objects.requireNonNull(subscriptionRepository, "subscriptionRepository must not be null");
+        this.expenseRepository = Objects.requireNonNull(expenseRepository, "expenseRepository must not be null");
     }
 
     /**
@@ -97,7 +116,14 @@ public class PayerAmountDueCalculator {
                         .toList(),
                 resolvedOwnerId
         );
-        ShareSources sources = new ShareSources(Map.of(), installmentsById, subscriptionsById);
+        List<String> expenseIds = activeShares.stream()
+                .filter(share -> share.getSourceType() == ShareSourceType.EXPENSE)
+                .map(Share::getSourceId)
+                .toList();
+        Map<String, Expense> expensesById = expenseIds.isEmpty()
+                ? Map.of()
+                : expenseRepository.findAllByIds(expenseIds, resolvedOwnerId);
+        ShareSources sources = new ShareSources(expensesById, installmentsById, subscriptionsById);
 
         // A month-forward stop (share.stoppedFromMonth) zeroes the payer's
         // *forward-looking* monthly exposure once evalMonth reaches the stop

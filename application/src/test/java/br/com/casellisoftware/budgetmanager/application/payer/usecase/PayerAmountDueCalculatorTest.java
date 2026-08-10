@@ -1,5 +1,7 @@
 package br.com.casellisoftware.budgetmanager.application.payer.usecase;
 
+import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
+import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
@@ -47,6 +49,9 @@ class PayerAmountDueCalculatorTest {
     @Mock
     private SubscriptionRepository subscriptionRepository;
 
+    @Mock
+    private ExpenseRepository expenseRepository;
+
     // Evaluation month is June 2026 (fixed, passed explicitly per C1 -- calculate()
     // no longer derives it from a Clock internally). A share stopped from June or
     // earlier contributes no forward monthly; a share stopped from July still counts.
@@ -56,7 +61,7 @@ class PayerAmountDueCalculatorTest {
 
     @BeforeEach
     void setUp() {
-        calculator = new PayerAmountDueCalculator(shareRepository, installmentRepository, subscriptionRepository);
+        calculator = new PayerAmountDueCalculator(shareRepository, installmentRepository, subscriptionRepository, expenseRepository);
     }
 
     @Test
@@ -70,13 +75,52 @@ class PayerAmountDueCalculatorTest {
     }
 
     @Test
-    void calculate_expenseShare_monthlyEqualsJourney() {
+    void calculate_expenseShare_sourceNotFound_fallsBackToTotalAmount() {
+        // Expense not resolvable (deleted/cross-owner) -- ShareMonthlyAmountResolver
+        // falls back to totalAmount * ratio, same as before C1-R3 injected ExpenseRepository.
         Share share = expenseShare(Money.of("100.00"), new BigDecimal("0.5"));
         when(shareRepository.findActiveByPayerId(PAYER_ID, OWNER)).thenReturn(List.of(share));
+        when(expenseRepository.findAllByIds(List.of("source-1"), OWNER)).thenReturn(Map.of());
 
         PayerAmountDue due = calculator.calculate(payer(), OWNER, EVAL_MONTH);
 
         assertThat(due.monthly().amount()).isEqualByComparingTo("50.00");
+        assertThat(due.journey().amount()).isEqualByComparingTo("50.00");
+    }
+
+    @Test
+    void calculate_expenseShare_monthlyUsesLiveCost_notFrozenTotalAmount() {
+        // C1-R3 regression test (third independent review, 2026-08-10): the share's
+        // totalAmount (100.00) froze the cost at share-creation time. The Expense's
+        // cost has since been PATCHed to 200.00 -- PatchExpenseUseCase edits cost with
+        // no awareness of Share, so this drift is a real, reachable scenario. Before
+        // C1-R3, PayerAmountDueCalculator always passed an empty EXPENSE map, so
+        // monthly stayed frozen at 50.00 (100.00 * 0.5) even though the payer's real
+        // monthly obligation is now 100.00 (200.00 * 0.5) -- the exact divergence from
+        // the Obligations panel rows (FindWalletSharesUseCase), which already resolved
+        // against the live cost. journey legitimately stays frozen at totalAmount.
+        Share share = expenseShare(Money.of("100.00"), new BigDecimal("0.5"));
+        Expense liveExpense = new Expense(
+                "source-1",
+                "wallet-1",
+                "card-1",
+                "Group Dinner",
+                Money.of("200.00"),
+                Money.of("200.00"),
+                LocalDate.of(2026, 5, 10),
+                List.of(),
+                FlagEnum.NONE,
+                false,
+                null,
+                OWNER
+        );
+        when(shareRepository.findActiveByPayerId(PAYER_ID, OWNER)).thenReturn(List.of(share));
+        when(expenseRepository.findAllByIds(List.of("source-1"), OWNER))
+                .thenReturn(Map.of("source-1", liveExpense));
+
+        PayerAmountDue due = calculator.calculate(payer(), OWNER, EVAL_MONTH);
+
+        assertThat(due.monthly().amount()).isEqualByComparingTo("100.00");
         assertThat(due.journey().amount()).isEqualByComparingTo("50.00");
     }
 
