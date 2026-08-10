@@ -9,6 +9,7 @@ import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSo
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSources;
 import br.com.casellisoftware.budgetmanager.application.wallet.WalletSubscriptionSelector;
 import br.com.casellisoftware.budgetmanager.application.wallet.boundary.FindWalletDomainByIdBoundary;
+import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
@@ -73,15 +74,27 @@ import java.util.stream.Collectors;
  * subscription-at-creation-time total), which used to be the only value the panel
  * rendered per row, disagreeing with the panel's own header total. {@code monthlyAmount}
  * is resolved via {@link ShareMonthlyAmountResolver} using the {@code Installment}/
- * {@code Subscription} objects already loaded above for {@code findByWalletContext}/
- * {@code activeForWallet} — no new queries. EXPENSE sources are passed as an empty map
- * because {@code share.totalAmount == expense.getCost()} by construction, so the
- * resolver's fallback already returns the correct EXPENSE monthlyAmount.</p>
+ * {@code Subscription}/{@code Expense} objects already loaded/batched above — no new
+ * queries for installment/subscription, and the M1 fix below adds a single batch
+ * expense query (only when at least one EXPENSE-sourced share is effective).</p>
+ *
+ * <p><b>M1 fix (2026-08-10, independent review):</b> EXPENSE sources used to be
+ * passed as an empty map, with a comment claiming {@code share.totalAmount ==
+ * expense.getCost()} "by construction" — true only at share-creation time.
+ * {@code PatchExpenseUseCase} allows editing {@code cost} afterward with no
+ * awareness of Share at all, so that invariant silently drifts once an owner edits
+ * an already-shared expense's cost: the row kept showing the stale {@code
+ * totalAmount}-derived value instead of the live cost. The expense map is now
+ * populated the same way {@code ShareSourceNameResolver} already batches these ids
+ * (one {@code findAllByIds} call, only for the EXPENSE-sourced shares that
+ * actually ended up effective — not the full unfiltered wallet expense-id list),
+ * so {@code monthlyAmount} tracks the current {@code Expense.cost} like the
+ * INSTALLMENT/SUBSCRIPTION rows already track their live sources.</p>
  *
  * <p>O(1) DB round-trips: 1 wallet read, 1 subscription query, 1 installment
  * query, 1 expense-id query, 3 batch share queries, 1 batch payer-name query, up
- * to 3 batch source-name queries (1 per {@link ShareSourceType}) — independent of
- * the number of active sources.</p>
+ * to 3 batch source-name queries (1 per {@link ShareSourceType}), 1 batch expense
+ * query for monthlyAmount — independent of the number of active sources.</p>
  */
 public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
 
@@ -152,12 +165,19 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
         Map<String, String> sourceNameById = ShareSourceNameResolver.resolve(
                 effectiveShares, ownerId, sourceRepositories);
         // Reuses the full Installment/Subscription objects already loaded above for
-        // findByWalletContext/activeForWallet — zero new queries. EXPENSE has no map
-        // here: share.totalAmount == expense.getCost() by construction, so
-        // ShareMonthlyAmountResolver's fallback (totalAmount * ratio) already gives the
-        // right EXPENSE monthlyAmount without fetching the Expense.
+        // findByWalletContext/activeForWallet — zero new queries. EXPENSE (M1 fix,
+        // 2026-08-10) is a single extra batch findAllByIds call, scoped to only the
+        // EXPENSE-sourced ids that ended up in effectiveShares — see class javadoc
+        // "M1 fix" for why an empty map here was wrong (cost drift after PatchExpenseUseCase).
+        List<String> effectiveExpenseIds = effectiveShares.stream()
+                .filter(share -> share.getSourceType() == ShareSourceType.EXPENSE)
+                .map(Share::getSourceId)
+                .toList();
+        Map<String, Expense> expensesById = effectiveExpenseIds.isEmpty()
+                ? Map.of()
+                : sourceRepositories.expenseRepository().findAllByIds(effectiveExpenseIds, ownerId);
         ShareSources sources = new ShareSources(
-                Map.of(),
+                expensesById,
                 walletContextInstallments.stream().collect(Collectors.toMap(Installment::getId, i -> i)),
                 activeSubscriptions.stream().collect(Collectors.toMap(Subscription::getId, s -> s))
         );
