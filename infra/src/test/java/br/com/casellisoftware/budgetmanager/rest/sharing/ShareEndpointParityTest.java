@@ -294,11 +294,13 @@ class ShareEndpointParityTest {
         ShareRepository shareRepositoryForHeader = org.mockito.Mockito.mock(ShareRepository.class);
         InstallmentRepository installmentRepositoryForHeader = org.mockito.Mockito.mock(InstallmentRepository.class);
         SubscriptionRepository subscriptionRepositoryForHeader = org.mockito.Mockito.mock(SubscriptionRepository.class);
+        ExpenseRepository expenseRepositoryForHeader = org.mockito.Mockito.mock(ExpenseRepository.class);
         FindWalletDomainByIdBoundary findWalletDomainByIdBoundaryForHeader =
                 org.mockito.Mockito.mock(FindWalletDomainByIdBoundary.class);
         br.com.casellisoftware.budgetmanager.application.payer.usecase.PayerAmountDueCalculator calculator =
                 new br.com.casellisoftware.budgetmanager.application.payer.usecase.PayerAmountDueCalculator(
-                        shareRepositoryForHeader, installmentRepositoryForHeader, subscriptionRepositoryForHeader);
+                        shareRepositoryForHeader, installmentRepositoryForHeader, subscriptionRepositoryForHeader,
+                        expenseRepositoryForHeader);
         br.com.casellisoftware.budgetmanager.application.payer.usecase.FindWalletPayersUseCase walletPayersUseCase =
                 new br.com.casellisoftware.budgetmanager.application.payer.usecase.FindWalletPayersUseCase(
                         payerRepositoryForHeader, calculator, findWalletDomainByIdBoundaryForHeader);
@@ -320,6 +322,94 @@ class ShareEndpointParityTest {
                 .as("header total must resolve the SAME subscription version as the panel row "
                         + "for a wallet whose effectiveMonth != now()")
                 .isEqualByComparingTo(panelMonthlyAmount);
+    }
+
+    // ---------- C1-R3 (third independent review, 2026-08-10): EXPENSE header/panel parity ----------
+
+    @Test
+    void walletHeaderAndPanelRow_expenseShareCostPatchedAfterCreation_resolveSameMonthlyAmount() {
+        // The exact scenario C1-R3 identified as reopening the header/panel divergence,
+        // now for EXPENSE: a Share frozen totalAmount=100.00 at creation time (50/50
+        // split), but the source Expense's cost has since been PATCHed to 200.00 --
+        // PatchExpenseUseCase edits cost with no awareness of Share, so this drift is a
+        // real, reachable scenario. Before C1-R3, PayerAmountDueCalculator always passed
+        // an empty EXPENSE map to ShareMonthlyAmountResolver, so the header fell back to
+        // totalAmount * ratio (50.00) while the panel row (already fixed by M1) resolved
+        // the live cost (100.00) -- two different numbers on the same screen. After
+        // C1-R3, both sides must resolve 100.00.
+        Wallet wallet = wallet(WALLET_ID, YearMonth.of(2026, 6));
+        Share expShare = expenseShare();
+        br.com.casellisoftware.budgetmanager.domain.expense.Expense liveExpense =
+                new br.com.casellisoftware.budgetmanager.domain.expense.Expense(
+                EXPENSE_ID,
+                WALLET_ID,
+                "cc-1",
+                "Group Dinner",
+                Money.of("200.00"),
+                Money.of("200.00"),
+                LocalDate.of(2026, 6, 10),
+                List.of(),
+                FlagEnum.NONE,
+                false,
+                null,
+                OWNER
+        );
+
+        // --- panel row (GET /wallets/{id}/shares) ---
+        when(findWalletDomainByIdBoundary.findById(WALLET_ID, OWNER)).thenReturn(wallet);
+        when(subscriptionRepository.findActiveFor(wallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
+                .thenReturn(List.of());
+        when(installmentRepository.findByWalletContext(
+                eq(WALLET_ID), eq(wallet.getEffectiveMonth()), isNull(), any(), eq(OWNER)))
+                .thenReturn(List.of());
+        when(expenseRepository.findIdsByWalletId(WALLET_ID, OWNER)).thenReturn(List.of(EXPENSE_ID));
+        when(shareRepository.findActiveBySourceIds(ShareSourceType.EXPENSE, List.of(EXPENSE_ID), OWNER))
+                .thenReturn(Map.of(EXPENSE_ID, expShare));
+        when(payerRepository.findAllByIdsIn(Set.of("payer-mauro"), OWNER)).thenReturn(List.of(payer()));
+        when(expenseRepository.findAllByIds(Set.of(EXPENSE_ID), OWNER)).thenReturn(Map.of(EXPENSE_ID, liveExpense));
+
+        List<ShareOutput> walletScoped = walletSharesUseCase.execute(WALLET_ID, OWNER);
+        assertThat(walletScoped).hasSize(1);
+        BigDecimal panelMonthlyAmount = walletScoped.get(0).quotas().get(0).monthlyAmount();
+        // Sanity: proves the panel really did resolve the LIVE cost (200.00 * 0.5 =
+        // 100.00), not the frozen totalAmount (100.00 * 0.5 = 50.00).
+        assertThat(panelMonthlyAmount).isEqualByComparingTo("100.00");
+
+        // --- header (FindWalletPayersUseCase -> PayerAmountDueCalculator) ---
+        br.com.casellisoftware.budgetmanager.domain.payer.PayerRepository payerRepositoryForHeader =
+                org.mockito.Mockito.mock(br.com.casellisoftware.budgetmanager.domain.payer.PayerRepository.class);
+        ShareRepository shareRepositoryForHeader = org.mockito.Mockito.mock(ShareRepository.class);
+        InstallmentRepository installmentRepositoryForHeader = org.mockito.Mockito.mock(InstallmentRepository.class);
+        SubscriptionRepository subscriptionRepositoryForHeader = org.mockito.Mockito.mock(SubscriptionRepository.class);
+        ExpenseRepository expenseRepositoryForHeader = org.mockito.Mockito.mock(ExpenseRepository.class);
+        FindWalletDomainByIdBoundary findWalletDomainByIdBoundaryForHeader =
+                org.mockito.Mockito.mock(FindWalletDomainByIdBoundary.class);
+        br.com.casellisoftware.budgetmanager.application.payer.usecase.PayerAmountDueCalculator calculator =
+                new br.com.casellisoftware.budgetmanager.application.payer.usecase.PayerAmountDueCalculator(
+                        shareRepositoryForHeader, installmentRepositoryForHeader, subscriptionRepositoryForHeader,
+                        expenseRepositoryForHeader);
+        br.com.casellisoftware.budgetmanager.application.payer.usecase.FindWalletPayersUseCase walletPayersUseCase =
+                new br.com.casellisoftware.budgetmanager.application.payer.usecase.FindWalletPayersUseCase(
+                        payerRepositoryForHeader, calculator, findWalletDomainByIdBoundaryForHeader);
+
+        Payer mauro = payer();
+        when(findWalletDomainByIdBoundaryForHeader.findById(WALLET_ID, OWNER)).thenReturn(wallet);
+        when(payerRepositoryForHeader.findAllStanding(OWNER)).thenReturn(List.of(mauro));
+        when(payerRepositoryForHeader.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of());
+        when(shareRepositoryForHeader.findActiveByPayerId(mauro.getId(), OWNER)).thenReturn(List.of(expShare));
+        when(expenseRepositoryForHeader.findAllByIds(List.of(EXPENSE_ID), OWNER))
+                .thenReturn(Map.of(EXPENSE_ID, liveExpense));
+
+        List<br.com.casellisoftware.budgetmanager.application.payer.boundary.PayerOutput> headerOutputs =
+                walletPayersUseCase.execute(WALLET_ID, OWNER);
+        assertThat(headerOutputs).hasSize(1);
+        BigDecimal headerMonthlyAmount = headerOutputs.get(0).amountDue().amount();
+
+        assertThat(headerMonthlyAmount)
+                .as("header total must resolve the SAME live Expense.cost as the panel row "
+                        + "when cost was PATCHed after share creation (C1-R3)")
+                .isEqualByComparingTo(panelMonthlyAmount);
+        assertThat(headerMonthlyAmount).isEqualByComparingTo("100.00");
     }
 
     private static final String EXPENSE_ID = "expense-dinner";
