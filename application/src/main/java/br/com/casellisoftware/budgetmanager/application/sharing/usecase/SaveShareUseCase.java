@@ -137,7 +137,7 @@ public class SaveShareUseCase implements SaveShareBoundary {
             log.info("share request converges with existing active share: shareId={} ownerId={} sourceType={} sourceId={}",
                     existing.getId(), target.ownerId(), target.sourceType(), target.sourceId());
             return ShareOutputAssembler.from(existing, payerRepository, target.ownerId(),
-                    new ShareSourceRepositories(expenseRepository, installmentRepository, subscriptionRepository));
+                    new ShareSourceRepositories(expenseRepository, installmentRepository, subscriptionRepository), clock);
         }
 
         throw new ShareConvergenceMismatchException(existing.getId(), existing.getOwnerRatio());
@@ -250,7 +250,7 @@ public class SaveShareUseCase implements SaveShareBoundary {
                 persisted.getId(), ownerId, target.sourceType(), target.sourceId(),
                 target.originSourceType(), target.originSourceId(), persisted.getPaymentIds());
         return ShareOutputAssembler.from(persisted, payerRepository, ownerId,
-                new ShareSourceRepositories(expenseRepository, installmentRepository, subscriptionRepository));
+                new ShareSourceRepositories(expenseRepository, installmentRepository, subscriptionRepository), clock);
     }
 
     /**

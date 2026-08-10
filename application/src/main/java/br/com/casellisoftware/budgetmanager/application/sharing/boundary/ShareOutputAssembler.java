@@ -10,6 +10,7 @@ import br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota;
 import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.YearMonth;
 import java.util.HashMap;
 import java.util.List;
@@ -31,22 +32,39 @@ public final class ShareOutputAssembler {
      * <p>These call sites are not the Obligations panel, so {@code monthlyAmount} is
      * resolved with {@link ShareSources#empty()} — every lookup misses and falls back to
      * {@code totalAmount * ratio}, preserving today's behavior for the Shares screen.</p>
+     *
+     * <p><b>M2 fix (2026-08-10, independent review):</b> {@code clock} is now a required
+     * parameter instead of this method calling {@code YearMonth.now()} against the
+     * system clock directly. Harmless today only because {@code sources} is always
+     * {@link ShareSources#empty()} here, so {@code month} never actually reaches
+     * {@link Subscription#resolveAmount} — but that safety was an invisible coupling
+     * between two unrelated arguments, and the project otherwise injects {@link Clock}
+     * consistently (see {@code SaveShareUseCase}, {@code RevertShareUseCase}, {@code
+     * PayerAmountDueCalculator}). Making {@code month} deterministic here keeps this
+     * call untestable-by-accident instead of untestable-by-design.</p>
      */
     public static ShareOutput from(Share share,
                                    PayerRepository payerRepository,
                                    String ownerId,
-                                   ShareSourceRepositories sourceRepositories) {
+                                   ShareSourceRepositories sourceRepositories,
+                                   Clock clock) {
         Map<String, String> payerNameById = resolvePayerNames(share, payerRepository, ownerId);
         String sourceName = resolveSourceName(share, ownerId, sourceRepositories);
         // Map.of rejects null values (source not found is a valid, expected case here),
         // so build the single-entry map manually instead.
         Map<String, String> sourceNameById = new HashMap<>();
         sourceNameById.put(share.getSourceId(), sourceName);
-        return from(share, payerNameById, sourceNameById, YearMonth.now(), ShareSources.empty());
+        return from(share, payerNameById, sourceNameById, YearMonth.now(clock), ShareSources.empty());
     }
 
-    public static ShareOutput from(Share share, Map<String, String> payerNameById) {
-        return from(share, payerNameById, Map.of(), YearMonth.now(), ShareSources.empty());
+    /**
+     * @deprecated dead in production (no call sites) as of the M2 fix; kept only because
+     * it was already public API surface. If revived, thread a {@link Clock} through
+     * like the other overload rather than reintroducing {@code YearMonth.now()}.
+     */
+    @Deprecated
+    public static ShareOutput from(Share share, Map<String, String> payerNameById, Clock clock) {
+        return from(share, payerNameById, Map.of(), YearMonth.now(clock), ShareSources.empty());
     }
 
     /**

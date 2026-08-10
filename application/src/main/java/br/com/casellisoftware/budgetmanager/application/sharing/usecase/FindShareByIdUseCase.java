@@ -12,6 +12,7 @@ import br.com.casellisoftware.budgetmanager.domain.sharing.ShareNotFoundExceptio
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
 import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
 
+import java.time.Clock;
 import java.util.Objects;
 
 public class FindShareByIdUseCase implements FindShareByIdBoundary {
@@ -19,22 +20,25 @@ public class FindShareByIdUseCase implements FindShareByIdBoundary {
     private final ShareRepository shareRepository;
     private final PayerRepository payerRepository;
     private final ShareSourceRepositories sourceRepositories;
+    private final Clock clock;
 
     public FindShareByIdUseCase(ShareRepository shareRepository,
                                 PayerRepository payerRepository,
                                 ExpenseRepository expenseRepository,
                                 InstallmentRepository installmentRepository,
-                                SubscriptionRepository subscriptionRepository) {
+                                SubscriptionRepository subscriptionRepository,
+                                Clock clock) {
         this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
         this.payerRepository = Objects.requireNonNull(payerRepository, "payerRepository must not be null");
         this.sourceRepositories = new ShareSourceRepositories(
                 expenseRepository, installmentRepository, subscriptionRepository);
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
     @Override
     public ShareOutput execute(String shareId, String ownerId) {
         Share share = shareRepository.findById(shareId, ownerId)
                 .orElseThrow(() -> new ShareNotFoundException(shareId));
-        return ShareOutputAssembler.from(share, payerRepository, ownerId, sourceRepositories);
+        return ShareOutputAssembler.from(share, payerRepository, ownerId, sourceRepositories, clock);
     }
 }

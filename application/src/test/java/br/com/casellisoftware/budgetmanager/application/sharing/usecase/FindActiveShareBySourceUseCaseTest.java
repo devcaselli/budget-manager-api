@@ -18,9 +18,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
@@ -32,6 +34,7 @@ import static org.mockito.Mockito.when;
 class FindActiveShareBySourceUseCaseTest {
 
     private static final String OWNER = "owner-1";
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-06-15T00:00:00Z"), ZoneOffset.UTC);
 
     @Mock
     private ShareRepository shareRepository;
@@ -49,7 +52,7 @@ class FindActiveShareBySourceUseCaseTest {
     @BeforeEach
     void setUp() {
         useCase = new FindActiveShareBySourceUseCase(shareRepository, payerRepository,
-                expenseRepository, installmentRepository, subscriptionRepository);
+                expenseRepository, installmentRepository, subscriptionRepository, CLOCK);
     }
 
     @Test

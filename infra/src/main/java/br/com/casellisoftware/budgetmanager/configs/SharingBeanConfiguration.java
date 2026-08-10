@@ -89,9 +89,10 @@ public class SharingBeanConfiguration {
                                                        PayerRepository payerRepository,
                                                        ExpenseRepository expenseRepository,
                                                        InstallmentRepository installmentRepository,
-                                                       SubscriptionRepository subscriptionRepository) {
+                                                       SubscriptionRepository subscriptionRepository,
+                                                       Clock clock) {
         return new FindShareByIdUseCase(shareRepository, payerRepository,
-                expenseRepository, installmentRepository, subscriptionRepository);
+                expenseRepository, installmentRepository, subscriptionRepository, clock);
     }
 
     @Bean
@@ -99,9 +100,10 @@ public class SharingBeanConfiguration {
                                                                            PayerRepository payerRepository,
                                                                            ExpenseRepository expenseRepository,
                                                                            InstallmentRepository installmentRepository,
-                                                                           SubscriptionRepository subscriptionRepository) {
+                                                                           SubscriptionRepository subscriptionRepository,
+                                                                           Clock clock) {
         return new FindActiveShareBySourceUseCase(shareRepository, payerRepository,
-                expenseRepository, installmentRepository, subscriptionRepository);
+                expenseRepository, installmentRepository, subscriptionRepository, clock);
     }
 
     @Bean
@@ -109,9 +111,10 @@ public class SharingBeanConfiguration {
                                                                      PayerRepository payerRepository,
                                                                      ExpenseRepository expenseRepository,
                                                                      InstallmentRepository installmentRepository,
-                                                                     SubscriptionRepository subscriptionRepository) {
+                                                                     SubscriptionRepository subscriptionRepository,
+                                                                     Clock clock) {
         return new FindAllSharesByOwnerUseCase(shareRepository, payerRepository,
-                expenseRepository, installmentRepository, subscriptionRepository);
+                expenseRepository, installmentRepository, subscriptionRepository, clock);
     }
 
     @Bean
