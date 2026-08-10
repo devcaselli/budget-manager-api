@@ -50,7 +50,7 @@ class ShareSourceNameResolverTest {
 
     @Test
     void resolve_emptyShareList_returnsEmptyMap_noRepoIO() {
-        Map<String, String> result = ShareSourceNameResolver.resolve(List.of(), OWNER, sourceRepositories());
+        Map<String, String> result = ShareSourceNameResolver.resolve(List.of(), OWNER, sourceRepositories()).sourceNameById();
 
         assertThat(result).isEmpty();
         verify(expenseRepository, never()).findAllByIds(any(), any());
@@ -76,7 +76,7 @@ class ShareSourceNameResolverTest {
         when(installmentRepository.findAllByIds(Set.of("installment-1"), OWNER))
                 .thenReturn(Map.of("installment-1", installment("installment-1", "Phone")));
 
-        Map<String, String> result = ShareSourceNameResolver.resolve(shares, OWNER, sourceRepositories());
+        Map<String, String> result = ShareSourceNameResolver.resolve(shares, OWNER, sourceRepositories()).sourceNameById();
 
         assertThat(result)
                 .containsEntry("expense-1", "Notebook")
@@ -103,7 +103,7 @@ class ShareSourceNameResolverTest {
         when(subscriptionRepository.findAllByIds(Set.of("sub-1"), OWNER))
                 .thenReturn(Map.of("sub-1", subscription("sub-1", "Netflix")));
 
-        Map<String, String> result = ShareSourceNameResolver.resolve(shares, OWNER, sourceRepositories());
+        Map<String, String> result = ShareSourceNameResolver.resolve(shares, OWNER, sourceRepositories()).sourceNameById();
 
         assertThat(result).hasSize(3);
         verify(expenseRepository, times(1)).findAllByIds(any(), any());
@@ -117,9 +117,51 @@ class ShareSourceNameResolverTest {
 
         when(expenseRepository.findAllByIds(Set.of("expense-1"), OWNER)).thenReturn(Map.of());
 
-        Map<String, String> result = ShareSourceNameResolver.resolve(shares, OWNER, sourceRepositories());
+        Map<String, String> result = ShareSourceNameResolver.resolve(shares, OWNER, sourceRepositories()).sourceNameById();
 
         assertThat(result).doesNotContainKey("expense-1");
+    }
+
+    // ---------- M1-R3 (third independent review, 2026-08-10) ----------
+    //
+    // Resolution now exposes the full batched aggregates (not just names) so
+    // callers needing the live Expense/Installment/Subscription objects (e.g.
+    // FindWalletSharesUseCase's monthlyAmount resolution) can reuse this single
+    // batch call instead of running a second, identical findAllByIds.
+
+    @Test
+    void resolve_exposesFullExpenseAggregates_notJustNames_singleBatchCall() {
+        List<Share> shares = List.of(shareOf(ShareSourceType.EXPENSE, "expense-1"));
+        Expense fullExpense = expense("expense-1", "Notebook");
+
+        when(expenseRepository.findAllByIds(Set.of("expense-1"), OWNER))
+                .thenReturn(Map.of("expense-1", fullExpense));
+
+        ShareSourceNameResolver.Resolution resolution =
+                ShareSourceNameResolver.resolve(shares, OWNER, sourceRepositories());
+
+        assertThat(resolution.sourceNameById()).containsEntry("expense-1", "Notebook");
+        assertThat(resolution.expensesById()).containsEntry("expense-1", fullExpense);
+        // The whole point of M1-R3: exactly one findAllByIds for EXPENSE, no matter
+        // how many callers need data derived from it (name vs. full aggregate).
+        verify(expenseRepository, times(1)).findAllByIds(Set.of("expense-1"), OWNER);
+    }
+
+    @Test
+    void resolve_noSharesOfAType_aggregateMapIsEmptyNotNull() {
+        List<Share> shares = List.of(shareOf(ShareSourceType.INSTALLMENT, "installment-1"));
+
+        when(installmentRepository.findAllByIds(Set.of("installment-1"), OWNER))
+                .thenReturn(Map.of("installment-1", installment("installment-1", "Phone")));
+
+        ShareSourceNameResolver.Resolution resolution =
+                ShareSourceNameResolver.resolve(shares, OWNER, sourceRepositories());
+
+        assertThat(resolution.expensesById()).isEmpty();
+        assertThat(resolution.subscriptionsById()).isEmpty();
+        assertThat(resolution.installmentsById()).containsKey("installment-1");
+        verify(expenseRepository, never()).findAllByIds(any(), any());
+        verify(subscriptionRepository, never()).findAllByIds(any(), any());
     }
 
     private static Share shareOf(ShareSourceType sourceType, String sourceId) {

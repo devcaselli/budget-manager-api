@@ -222,6 +222,14 @@ class FindWalletSharesUseCaseTest {
         verify(expenseRepository, times(1)).findIdsByWalletId(wallet.getId(), OWNER);
         verify(shareRepository, times(1))
                 .findActiveBySourceIds(ShareSourceType.EXPENSE, List.of(EXPENSE_ID, "expense-lunch"), OWNER);
+        // M1-R3 regression guard (third independent review, 2026-08-10): before this
+        // fix, the use case ran its OWN second expenseRepository.findAllByIds over
+        // these exact same ids/ownerId, on top of the identical call already made
+        // inside ShareSourceNameResolver.resolve() a few lines earlier to resolve
+        // sourceName -- two round-trips to Mongo for the same data. A single stub here
+        // (as before) now genuinely proves a single call, because there is only one
+        // call site left (the resolver's), and this use case reuses its Resolution
+        // instead of querying again.
         verify(expenseRepository, times(1)).findAllByIds(java.util.Set.of(EXPENSE_ID, "expense-lunch"), OWNER);
     }
 
@@ -471,8 +479,9 @@ class FindWalletSharesUseCaseTest {
         ShareRepository shareRepositoryForCalc = org.mockito.Mockito.mock(ShareRepository.class);
         InstallmentRepository installmentRepositoryForCalc = org.mockito.Mockito.mock(InstallmentRepository.class);
         SubscriptionRepository subscriptionRepositoryForCalc = org.mockito.Mockito.mock(SubscriptionRepository.class);
+        ExpenseRepository expenseRepositoryForCalc = org.mockito.Mockito.mock(ExpenseRepository.class);
         PayerAmountDueCalculator calculator = new PayerAmountDueCalculator(
-                shareRepositoryForCalc, installmentRepositoryForCalc, subscriptionRepositoryForCalc);
+                shareRepositoryForCalc, installmentRepositoryForCalc, subscriptionRepositoryForCalc, expenseRepositoryForCalc);
         when(shareRepositoryForCalc.findActiveByPayerId("payer-mauro", OWNER))
                 .thenReturn(List.of(installmentShare));
         when(installmentRepositoryForCalc.findAllByIds(List.of(INSTALLMENT_ID), OWNER))

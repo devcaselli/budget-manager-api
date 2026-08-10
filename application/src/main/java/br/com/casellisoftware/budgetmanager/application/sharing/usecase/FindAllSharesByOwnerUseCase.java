@@ -78,7 +78,7 @@ public class FindAllSharesByOwnerUseCase implements FindAllSharesByOwnerBoundary
 
         Map<String, String> payerNameById = resolvePayerNames(shares, ownerId);
         Map<String, String> sourceNameById = ShareSourceNameResolver.resolve(
-                shares, ownerId, sourceRepositories);
+                shares, ownerId, sourceRepositories).sourceNameById();
 
         YearMonth evalMonth = YearMonth.now(clock);
         return shares.stream()

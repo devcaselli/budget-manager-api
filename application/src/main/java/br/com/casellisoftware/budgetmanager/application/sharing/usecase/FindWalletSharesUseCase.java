@@ -9,7 +9,6 @@ import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSo
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSources;
 import br.com.casellisoftware.budgetmanager.application.wallet.WalletSubscriptionSelector;
 import br.com.casellisoftware.budgetmanager.application.wallet.boundary.FindWalletDomainByIdBoundary;
-import br.com.casellisoftware.budgetmanager.domain.expense.Expense;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
@@ -85,16 +84,25 @@ import java.util.stream.Collectors;
  * awareness of Share at all, so that invariant silently drifts once an owner edits
  * an already-shared expense's cost: the row kept showing the stale {@code
  * totalAmount}-derived value instead of the live cost. The expense map is now
- * populated the same way {@code ShareSourceNameResolver} already batches these ids
- * (one {@code findAllByIds} call, only for the EXPENSE-sourced shares that
- * actually ended up effective — not the full unfiltered wallet expense-id list),
- * so {@code monthlyAmount} tracks the current {@code Expense.cost} like the
- * INSTALLMENT/SUBSCRIPTION rows already track their live sources.</p>
+ * populated so {@code monthlyAmount} tracks the current {@code Expense.cost} like
+ * the INSTALLMENT/SUBSCRIPTION rows already track their live sources.</p>
+ *
+ * <p><b>M1-R3 fix (2026-08-10, third independent review):</b> the M1 fix above
+ * originally ran its own {@code expenseRepository.findAllByIds} to build that
+ * expense map — but {@link ShareSourceNameResolver#resolve} three lines earlier
+ * already batches the exact same EXPENSE ids/ownerId to resolve {@code
+ * sourceName}, discarding the full {@code Expense} objects and keeping only
+ * {@code getName()}. That was two identical Mongo round-trips per request. {@code
+ * ShareSourceNameResolver.resolve} now returns a {@code Resolution} exposing the
+ * full batched aggregates it already loaded, so this use case reuses {@code
+ * sourceResolution.expensesById()} directly — zero extra queries for EXPENSE.</p>
  *
  * <p>O(1) DB round-trips: 1 wallet read, 1 subscription query, 1 installment
  * query, 1 expense-id query, 3 batch share queries, 1 batch payer-name query, up
- * to 3 batch source-name queries (1 per {@link ShareSourceType}), 1 batch expense
- * query for monthlyAmount — independent of the number of active sources.</p>
+ * to 3 batch source-name/aggregate queries (1 per {@link ShareSourceType}, via
+ * {@link ShareSourceNameResolver}) — independent of the number of active
+ * sources. The EXPENSE aggregate map used for {@code monthlyAmount} is reused
+ * from that same batch call, not a separate query.</p>
  */
 public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
 
@@ -162,22 +170,19 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
         }
 
         Map<String, String> payerNameById = resolvePayerNames(effectiveShares, ownerId);
-        Map<String, String> sourceNameById = ShareSourceNameResolver.resolve(
+        // M1-R3 fix (2026-08-10, third independent review): ShareSourceNameResolver
+        // already batches EXPENSE via findAllByIds for the exact same ids/ownerId a
+        // second, separate call used to fetch here — that was a fully redundant Mongo
+        // round-trip on every load with at least one EXPENSE share. The resolver now
+        // returns the full Expense aggregates it loaded (Resolution.expensesById()) so
+        // this reuses them directly instead of querying again. Installment/Subscription
+        // still come from the wallet-context queries already run above (findByWalletContext/
+        // activeForWallet) — those were never duplicated by the resolver's own batch calls.
+        ShareSourceNameResolver.Resolution sourceResolution = ShareSourceNameResolver.resolve(
                 effectiveShares, ownerId, sourceRepositories);
-        // Reuses the full Installment/Subscription objects already loaded above for
-        // findByWalletContext/activeForWallet — zero new queries. EXPENSE (M1 fix,
-        // 2026-08-10) is a single extra batch findAllByIds call, scoped to only the
-        // EXPENSE-sourced ids that ended up in effectiveShares — see class javadoc
-        // "M1 fix" for why an empty map here was wrong (cost drift after PatchExpenseUseCase).
-        List<String> effectiveExpenseIds = effectiveShares.stream()
-                .filter(share -> share.getSourceType() == ShareSourceType.EXPENSE)
-                .map(Share::getSourceId)
-                .toList();
-        Map<String, Expense> expensesById = effectiveExpenseIds.isEmpty()
-                ? Map.of()
-                : sourceRepositories.expenseRepository().findAllByIds(effectiveExpenseIds, ownerId);
+        Map<String, String> sourceNameById = sourceResolution.sourceNameById();
         ShareSources sources = new ShareSources(
-                expensesById,
+                sourceResolution.expensesById(),
                 walletContextInstallments.stream().collect(Collectors.toMap(Installment::getId, i -> i)),
                 activeSubscriptions.stream().collect(Collectors.toMap(Subscription::getId, s -> s))
         );
