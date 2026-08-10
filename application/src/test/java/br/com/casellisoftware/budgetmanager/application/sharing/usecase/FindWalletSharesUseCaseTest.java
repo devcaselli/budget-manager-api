@@ -222,6 +222,14 @@ class FindWalletSharesUseCaseTest {
         verify(expenseRepository, times(1)).findIdsByWalletId(wallet.getId(), OWNER);
         verify(shareRepository, times(1))
                 .findActiveBySourceIds(ShareSourceType.EXPENSE, List.of(EXPENSE_ID, "expense-lunch"), OWNER);
+        // M1-R3 regression guard (third independent review, 2026-08-10): before this
+        // fix, the use case ran its OWN second expenseRepository.findAllByIds over
+        // these exact same ids/ownerId, on top of the identical call already made
+        // inside ShareSourceNameResolver.resolve() a few lines earlier to resolve
+        // sourceName -- two round-trips to Mongo for the same data. A single stub here
+        // (as before) now genuinely proves a single call, because there is only one
+        // call site left (the resolver's), and this use case reuses its Resolution
+        // instead of querying again.
         verify(expenseRepository, times(1)).findAllByIds(java.util.Set.of(EXPENSE_ID, "expense-lunch"), OWNER);
     }
 
@@ -298,6 +306,44 @@ class FindWalletSharesUseCaseTest {
         assertThat(result.get(0).sourceId()).isEqualTo(INSTALLMENT_ID);
         assertThat(result.get(0).quotas()).hasSize(1);
         assertThat(result.get(0).quotas().get(0).payerName()).isEqualTo("Mauro");
+    }
+
+    @Test
+    void execute_installmentShare_monthlyAmountIsInstallmentValue_amountStaysTotalAmount() {
+        // Regression test for the Obligations panel bug: before this fix, the panel
+        // rendered share.totalAmount * ratio (the full installment plan) on every row.
+        // `amount` must keep doing that (it's used elsewhere / preserved for parity),
+        // but the new `monthlyAmount` field must reflect installmentValue * ratio --
+        // the two fields coexisting correctly, neither one clobbering the other.
+        Wallet junWallet = wallet("wallet-jun", YearMonth.of(2026, 6));
+        // totalAmount = 1000.00 (the fromExpenseInstallment fixture's originalValue),
+        // installmentValue = 500.00 -- deliberately different so the test fails loudly
+        // if monthlyAmount is accidentally wired to totalAmount instead.
+        Installment currentMonthInstallment = fromExpenseInstallment(
+                INSTALLMENT_ID, "wallet-jun", YearMonth.of(2026, 6));
+        Share installmentShare = installmentShare(INSTALLMENT_ID);
+
+        when(findWalletDomainByIdBoundary.findById(junWallet.getId(), OWNER)).thenReturn(junWallet);
+        when(subscriptionRepository.findActiveFor(junWallet.getEffectiveMonth(), SubscriptionState.PRODUCTION, OWNER))
+                .thenReturn(List.of());
+        stubWalletContextInstallments(junWallet, List.of(currentMonthInstallment));
+        when(expenseRepository.findIdsByWalletId(junWallet.getId(), OWNER)).thenReturn(List.of());
+        when(shareRepository.findActiveBySourceIds(ShareSourceType.INSTALLMENT, List.of(INSTALLMENT_ID), OWNER))
+                .thenReturn(Map.of(INSTALLMENT_ID, installmentShare));
+        when(payerRepository.findAllByIdsIn(java.util.Set.of("payer-mauro"), OWNER))
+                .thenReturn(List.of(payer()));
+        when(installmentRepository.findAllByIds(java.util.Set.of(INSTALLMENT_ID), OWNER))
+                .thenReturn(Map.of(INSTALLMENT_ID, currentMonthInstallment));
+
+        List<ShareOutput> result = useCase.execute("wallet-jun", OWNER);
+
+        assertThat(result).hasSize(1);
+        var quota = result.get(0).quotas().get(0);
+        // installmentShare: totalAmount=1000.00, quota ratio=0.5 -> amount = 500.00 (journey).
+        assertThat(quota.amount()).isEqualByComparingTo("500.00");
+        // fromExpenseInstallment: installmentValue=500.00, ratio=0.5 -> monthlyAmount = 250.00.
+        assertThat(quota.monthlyAmount()).isEqualByComparingTo("250.00");
+        assertThat(quota.amount()).isNotEqualByComparingTo(quota.monthlyAmount());
     }
 
     @Test
@@ -432,16 +478,16 @@ class FindWalletSharesUseCaseTest {
                 org.mockito.Mockito.mock(br.com.casellisoftware.budgetmanager.domain.payer.PayerRepository.class);
         ShareRepository shareRepositoryForCalc = org.mockito.Mockito.mock(ShareRepository.class);
         InstallmentRepository installmentRepositoryForCalc = org.mockito.Mockito.mock(InstallmentRepository.class);
-        java.time.Clock clock = java.time.Clock.fixed(
-                java.time.Instant.parse("2026-06-15T00:00:00Z"), java.time.ZoneOffset.UTC);
+        SubscriptionRepository subscriptionRepositoryForCalc = org.mockito.Mockito.mock(SubscriptionRepository.class);
+        ExpenseRepository expenseRepositoryForCalc = org.mockito.Mockito.mock(ExpenseRepository.class);
         PayerAmountDueCalculator calculator = new PayerAmountDueCalculator(
-                shareRepositoryForCalc, installmentRepositoryForCalc, clock);
+                shareRepositoryForCalc, installmentRepositoryForCalc, subscriptionRepositoryForCalc, expenseRepositoryForCalc);
         when(shareRepositoryForCalc.findActiveByPayerId("payer-mauro", OWNER))
                 .thenReturn(List.of(installmentShare));
         when(installmentRepositoryForCalc.findAllByIds(List.of(INSTALLMENT_ID), OWNER))
                 .thenReturn(Map.of(INSTALLMENT_ID, currentMonthInstallment));
 
-        PayerAmountDue amountDue = calculator.calculate(payer(), OWNER);
+        PayerAmountDue amountDue = calculator.calculate(payer(), OWNER, junWallet.getEffectiveMonth());
 
         assertThat(panelSumForMauro).isEqualByComparingTo(amountDue.journey().amount());
     }

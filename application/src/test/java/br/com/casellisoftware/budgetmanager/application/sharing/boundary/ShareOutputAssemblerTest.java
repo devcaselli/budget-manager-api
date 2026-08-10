@@ -20,9 +20,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.Currency;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +42,7 @@ import static org.mockito.Mockito.when;
 class ShareOutputAssemblerTest {
 
     private static final String OWNER = "owner-1";
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-06-15T00:00:00Z"), ZoneOffset.UTC);
 
     @Mock
     private PayerRepository payerRepository;
@@ -60,7 +63,7 @@ class ShareOutputAssemblerTest {
         when(expenseRepository.findById("expense-1", OWNER))
                 .thenReturn(Optional.of(expense("expense-1", "Notebook")));
 
-        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER, sourceRepositories());
+        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER, sourceRepositories(), CLOCK);
 
         assertThat(output.sourceName()).isEqualTo("Notebook");
         verify(installmentRepository, never()).findById(any(), any());
@@ -73,7 +76,7 @@ class ShareOutputAssemblerTest {
         when(installmentRepository.findById("installment-1", OWNER))
                 .thenReturn(Optional.of(installment("installment-1", "Phone")));
 
-        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER, sourceRepositories());
+        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER, sourceRepositories(), CLOCK);
 
         assertThat(output.sourceName()).isEqualTo("Phone");
     }
@@ -84,7 +87,7 @@ class ShareOutputAssemblerTest {
         when(subscriptionRepository.findById("sub-1", OWNER))
                 .thenReturn(Optional.of(subscription("sub-1", "Netflix")));
 
-        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER, sourceRepositories());
+        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER, sourceRepositories(), CLOCK);
 
         assertThat(output.sourceName()).isEqualTo("Netflix");
     }
@@ -94,7 +97,7 @@ class ShareOutputAssemblerTest {
         Share share = expenseShare();
         when(expenseRepository.findById("expense-1", OWNER)).thenReturn(Optional.empty());
 
-        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER, sourceRepositories());
+        ShareOutput output = ShareOutputAssembler.from(share, payerRepository, OWNER, sourceRepositories(), CLOCK);
 
         assertThat(output.sourceName()).isNull();
     }
@@ -104,7 +107,8 @@ class ShareOutputAssemblerTest {
         Share share = expenseShare();
         Map<String, String> sourceNameById = Map.of("expense-1", "Notebook");
 
-        ShareOutput output = ShareOutputAssembler.from(share, Map.of(), sourceNameById);
+        ShareOutput output = ShareOutputAssembler.from(
+                share, Map.of(), sourceNameById, YearMonth.of(2026, 5), ShareSources.empty());
 
         assertThat(output.sourceName()).isEqualTo("Notebook");
         verify(expenseRepository, never()).findById(any(), any());
@@ -114,7 +118,8 @@ class ShareOutputAssemblerTest {
     void from_withPrecomputedMaps_missingSourceId_sourceNameIsNull() {
         Share share = expenseShare();
 
-        ShareOutput output = ShareOutputAssembler.from(share, Map.of(), Map.of());
+        ShareOutput output = ShareOutputAssembler.from(
+                share, Map.of(), Map.of(), YearMonth.of(2026, 5), ShareSources.empty());
 
         assertThat(output.sourceName()).isNull();
     }

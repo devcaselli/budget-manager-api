@@ -3,8 +3,10 @@ package br.com.casellisoftware.budgetmanager.application.sharing.usecase;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.FindWalletSharesBoundary;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareOutput;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareOutputAssembler;
+import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareMonthlyAmountResolver;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSourceNameResolver;
 import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSourceRepositories;
+import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSources;
 import br.com.casellisoftware.budgetmanager.application.wallet.WalletSubscriptionSelector;
 import br.com.casellisoftware.budgetmanager.application.wallet.boundary.FindWalletDomainByIdBoundary;
 import br.com.casellisoftware.budgetmanager.domain.expense.ExpenseRepository;
@@ -66,10 +68,41 @@ import java.util.stream.Collectors;
  * and picks up the {@code lastInstallmentDate} bound the hand-rolled version was
  * missing.</p>
  *
+ * <p><b>Obligations panel monthlyAmount fix (2026-08-10):</b> {@code ShareQuotaOutput.amount}
+ * is journey-shaped ({@code totalAmount * ratio} — the full installment plan or
+ * subscription-at-creation-time total), which used to be the only value the panel
+ * rendered per row, disagreeing with the panel's own header total. {@code monthlyAmount}
+ * is resolved via {@link ShareMonthlyAmountResolver} using the {@code Installment}/
+ * {@code Subscription}/{@code Expense} objects already loaded/batched above — no new
+ * queries for installment/subscription, and the M1 fix below adds a single batch
+ * expense query (only when at least one EXPENSE-sourced share is effective).</p>
+ *
+ * <p><b>M1 fix (2026-08-10, independent review):</b> EXPENSE sources used to be
+ * passed as an empty map, with a comment claiming {@code share.totalAmount ==
+ * expense.getCost()} "by construction" — true only at share-creation time.
+ * {@code PatchExpenseUseCase} allows editing {@code cost} afterward with no
+ * awareness of Share at all, so that invariant silently drifts once an owner edits
+ * an already-shared expense's cost: the row kept showing the stale {@code
+ * totalAmount}-derived value instead of the live cost. The expense map is now
+ * populated so {@code monthlyAmount} tracks the current {@code Expense.cost} like
+ * the INSTALLMENT/SUBSCRIPTION rows already track their live sources.</p>
+ *
+ * <p><b>M1-R3 fix (2026-08-10, third independent review):</b> the M1 fix above
+ * originally ran its own {@code expenseRepository.findAllByIds} to build that
+ * expense map — but {@link ShareSourceNameResolver#resolve} three lines earlier
+ * already batches the exact same EXPENSE ids/ownerId to resolve {@code
+ * sourceName}, discarding the full {@code Expense} objects and keeping only
+ * {@code getName()}. That was two identical Mongo round-trips per request. {@code
+ * ShareSourceNameResolver.resolve} now returns a {@code Resolution} exposing the
+ * full batched aggregates it already loaded, so this use case reuses {@code
+ * sourceResolution.expensesById()} directly — zero extra queries for EXPENSE.</p>
+ *
  * <p>O(1) DB round-trips: 1 wallet read, 1 subscription query, 1 installment
  * query, 1 expense-id query, 3 batch share queries, 1 batch payer-name query, up
- * to 3 batch source-name queries (1 per {@link ShareSourceType}) — independent of
- * the number of active sources.</p>
+ * to 3 batch source-name/aggregate queries (1 per {@link ShareSourceType}, via
+ * {@link ShareSourceNameResolver}) — independent of the number of active
+ * sources. The EXPENSE aggregate map used for {@code monthlyAmount} is reused
+ * from that same batch call, not a separate query.</p>
  */
 public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
 
@@ -103,7 +136,8 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
         Wallet wallet = findWalletDomainByIdBoundary.findById(walletId, ownerId);
         YearMonth month = wallet.getEffectiveMonth();
 
-        List<String> subscriptionIds = WalletSubscriptionSelector.activeForWallet(subscriptionRepository, wallet).stream()
+        List<Subscription> activeSubscriptions = WalletSubscriptionSelector.activeForWallet(subscriptionRepository, wallet);
+        List<String> subscriptionIds = activeSubscriptions.stream()
                 .map(Subscription::getId)
                 .toList();
         // See class javadoc ("Obligations panel fix") for why this reuses the
@@ -136,10 +170,24 @@ public class FindWalletSharesUseCase implements FindWalletSharesBoundary {
         }
 
         Map<String, String> payerNameById = resolvePayerNames(effectiveShares, ownerId);
-        Map<String, String> sourceNameById = ShareSourceNameResolver.resolve(
+        // M1-R3 fix (2026-08-10, third independent review): ShareSourceNameResolver
+        // already batches EXPENSE via findAllByIds for the exact same ids/ownerId a
+        // second, separate call used to fetch here — that was a fully redundant Mongo
+        // round-trip on every load with at least one EXPENSE share. The resolver now
+        // returns the full Expense aggregates it loaded (Resolution.expensesById()) so
+        // this reuses them directly instead of querying again. Installment/Subscription
+        // still come from the wallet-context queries already run above (findByWalletContext/
+        // activeForWallet) — those were never duplicated by the resolver's own batch calls.
+        ShareSourceNameResolver.Resolution sourceResolution = ShareSourceNameResolver.resolve(
                 effectiveShares, ownerId, sourceRepositories);
+        Map<String, String> sourceNameById = sourceResolution.sourceNameById();
+        ShareSources sources = new ShareSources(
+                sourceResolution.expensesById(),
+                walletContextInstallments.stream().collect(Collectors.toMap(Installment::getId, i -> i)),
+                activeSubscriptions.stream().collect(Collectors.toMap(Subscription::getId, s -> s))
+        );
         return effectiveShares.stream()
-                .map(share -> ShareOutputAssembler.from(share, payerNameById, sourceNameById))
+                .map(share -> ShareOutputAssembler.from(share, payerNameById, sourceNameById, month, sources))
                 .toList();
     }
 

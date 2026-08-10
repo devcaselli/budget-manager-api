@@ -8,6 +8,7 @@ public record ShareQuotaResponseDto(
         String payerName,
         BigDecimal ratio,
         BigDecimal amount,
+        BigDecimal monthlyAmount,
         List<String> paymentIds
 ) {
 }

@@ -15,7 +15,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,6 +30,8 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class PatchPayerUseCaseTest {
+
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-06-15T00:00:00Z"), ZoneOffset.UTC);
 
     @Mock
     private PayerRepository payerRepository;
@@ -41,7 +46,7 @@ class PatchPayerUseCaseTest {
 
     @BeforeEach
     void setUp() {
-        useCase = new PatchPayerUseCase(payerRepository, calculator);
+        useCase = new PatchPayerUseCase(payerRepository, calculator, CLOCK);
     }
 
     @Test
@@ -49,7 +54,7 @@ class PatchPayerUseCaseTest {
         Payer payer = payer();
         when(payerRepository.findById("payer-1", "owner-1")).thenReturn(Optional.of(payer));
         when(payerRepository.save(any(Payer.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(calculator.calculate(any(Payer.class), any())).thenReturn(new PayerAmountDue(Money.of("10.00"), Money.of("10.00")));
+        when(calculator.calculate(any(Payer.class), any(), any())).thenReturn(new PayerAmountDue(Money.of("10.00"), Money.of("10.00")));
 
         PayerOutput output = useCase.execute(
                 "payer-1",
@@ -75,7 +80,7 @@ class PatchPayerUseCaseTest {
 
     @Test
     void execute_whenTypeChangesAndPayerIsUsedInShare_throwsConflict() {
-        PatchPayerUseCase useCaseWithShare = new PatchPayerUseCase(payerRepository, calculator, shareRepository);
+        PatchPayerUseCase useCaseWithShare = new PatchPayerUseCase(payerRepository, calculator, shareRepository, CLOCK);
         Payer payer = payer();
         when(payerRepository.findById("payer-1", "owner-1")).thenReturn(Optional.of(payer));
         when(shareRepository.existsByPayerId("payer-1", "owner-1")).thenReturn(true);

@@ -13,6 +13,7 @@ import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType;
 import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
 
+import java.time.Clock;
 import java.util.Objects;
 
 public class FindActiveShareBySourceUseCase implements FindActiveShareBySourceBoundary {
@@ -20,22 +21,25 @@ public class FindActiveShareBySourceUseCase implements FindActiveShareBySourceBo
     private final ShareRepository shareRepository;
     private final PayerRepository payerRepository;
     private final ShareSourceRepositories sourceRepositories;
+    private final Clock clock;
 
     public FindActiveShareBySourceUseCase(ShareRepository shareRepository,
                                           PayerRepository payerRepository,
                                           ExpenseRepository expenseRepository,
                                           InstallmentRepository installmentRepository,
-                                          SubscriptionRepository subscriptionRepository) {
+                                          SubscriptionRepository subscriptionRepository,
+                                          Clock clock) {
         this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
         this.payerRepository = Objects.requireNonNull(payerRepository, "payerRepository must not be null");
         this.sourceRepositories = new ShareSourceRepositories(
                 expenseRepository, installmentRepository, subscriptionRepository);
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
     @Override
     public ShareOutput execute(ShareSourceType sourceType, String sourceId, String ownerId) {
         Share share = shareRepository.findActiveBySourceId(sourceType, sourceId, ownerId)
                 .orElseThrow(() -> new ShareNotFoundException(sourceType + ":" + sourceId));
-        return ShareOutputAssembler.from(share, payerRepository, ownerId, sourceRepositories);
+        return ShareOutputAssembler.from(share, payerRepository, ownerId, sourceRepositories, clock);
     }
 }
