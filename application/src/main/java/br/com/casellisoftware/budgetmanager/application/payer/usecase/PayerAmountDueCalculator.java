@@ -1,5 +1,7 @@
 package br.com.casellisoftware.budgetmanager.application.payer.usecase;
 
+import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareMonthlyAmountResolver;
+import br.com.casellisoftware.budgetmanager.application.sharing.boundary.ShareSources;
 import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.payer.Payer;
@@ -8,6 +10,8 @@ import br.com.casellisoftware.budgetmanager.domain.sharing.Share;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType;
+import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
+import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -23,31 +27,31 @@ import java.util.Objects;
  *
  * <p>For each active share found via
  * {@link ShareRepository#findActiveByPayerId(String, String)} the payer's
- * quota ratio is read from the share. Then:
- * <ul>
- *   <li>EXPENSE → monthly = journey = {@code share.totalAmount * ratio}.</li>
- *   <li>INSTALLMENT → monthly = {@code installment.installmentValue * ratio};
- *   journey = {@code share.totalAmount * ratio} (the full debt).</li>
- *   <li>SUBSCRIPTION → monthly = journey = {@code share.totalAmount * ratio}
- *   (recurring; the share owns the journey while it's active).</li>
- * </ul>
+ * quota ratio is read from the share. journey is always {@code share.totalAmount
+ * * ratio} (the full source total). monthly is resolved via
+ * {@link ShareMonthlyAmountResolver#resolve}, the same per-type formula the
+ * Obligations panel uses for its row-level {@code monthlyAmount} — this keeps the
+ * panel's header total and its rows agreeing on what "this month" means for each
+ * source type (EXPENSE cost, INSTALLMENT installmentValue, SUBSCRIPTION
+ * resolveAmount(month), each * ratio).</p>
  *
  * <p>Values are rounded HALF_EVEN to 2 decimals and accumulated in the
  * share's currency. Mixed-currency setups raise {@link IllegalStateException}.</p>
  */
 public class PayerAmountDueCalculator {
 
-    private static final int DISPLAY_SCALE = 2;
-
     private final ShareRepository shareRepository;
     private final InstallmentRepository installmentRepository;
+    private final SubscriptionRepository subscriptionRepository;
     private final Clock clock;
 
     public PayerAmountDueCalculator(ShareRepository shareRepository,
                                     InstallmentRepository installmentRepository,
+                                    SubscriptionRepository subscriptionRepository,
                                     Clock clock) {
         this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
         this.installmentRepository = Objects.requireNonNull(installmentRepository, "installmentRepository must not be null");
+        this.subscriptionRepository = Objects.requireNonNull(subscriptionRepository, "subscriptionRepository must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
@@ -66,6 +70,14 @@ public class PayerAmountDueCalculator {
                         .toList(),
                 resolvedOwnerId
         );
+        Map<String, Subscription> subscriptionsById = subscriptionRepository.findAllByIds(
+                activeShares.stream()
+                        .filter(share -> share.getSourceType() == ShareSourceType.SUBSCRIPTION)
+                        .map(Share::getSourceId)
+                        .toList(),
+                resolvedOwnerId
+        );
+        ShareSources sources = new ShareSources(Map.of(), installmentsById, subscriptionsById);
 
         // A month-forward stop (share.stoppedFromMonth) zeroes the payer's
         // *forward-looking* monthly exposure once the current month reaches the
@@ -85,7 +97,7 @@ public class PayerAmountDueCalculator {
             if (!share.isEffectiveFor(evalMonth)) {
                 continue;
             }
-            Money monthly = monthlyFor(share, ratio, installmentsById);
+            Money monthly = ShareMonthlyAmountResolver.resolve(share, ratio, evalMonth, sources);
             monthlyTotal = (monthlyTotal == null) ? monthly : addSameCurrency(monthlyTotal, monthly);
         }
         if (journeyTotal == null) {
@@ -100,16 +112,6 @@ public class PayerAmountDueCalculator {
         return new PayerAmountDue(resolvedMonthly, journeyTotal);
     }
 
-    private Money monthlyFor(Share share, BigDecimal ratio, Map<String, Installment> installmentsById) {
-        if (share.getSourceType() == ShareSourceType.INSTALLMENT) {
-            Installment installment = installmentsById.get(share.getSourceId());
-            if (installment != null) {
-                return scaledMoney(installment.getInstallmentValue(), ratio);
-            }
-        }
-        return scaledMoney(share.getTotalAmount(), ratio);
-    }
-
     private BigDecimal ratioForPayer(Share share, String payerId) {
         return share.getQuotas().stream()
                 .filter(q -> payerId.equals(q.payerId()))
@@ -120,7 +122,7 @@ public class PayerAmountDueCalculator {
     private Money scaledMoney(Money base, BigDecimal ratio) {
         BigDecimal scaled = base.amount()
                 .multiply(ratio)
-                .setScale(DISPLAY_SCALE, RoundingMode.HALF_EVEN);
+                .setScale(Money.SCALE, RoundingMode.HALF_EVEN);
         return Money.of(scaled, base.currency());
     }
 

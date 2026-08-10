@@ -1,5 +1,6 @@
 package br.com.casellisoftware.budgetmanager.application.payer.usecase;
 
+import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.payer.Payer;
@@ -10,6 +11,10 @@ import br.com.casellisoftware.budgetmanager.domain.sharing.ShareQuota;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareStatus;
+import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
+import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
+import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionState;
+import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionVersion;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,6 +27,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.util.Currency;
 import java.util.List;
 import java.util.Map;
 
@@ -40,6 +46,9 @@ class PayerAmountDueCalculatorTest {
     @Mock
     private InstallmentRepository installmentRepository;
 
+    @Mock
+    private SubscriptionRepository subscriptionRepository;
+
     // Evaluation month is June 2026 (fixed). A share stopped from June or earlier
     // contributes no forward monthly; a share stopped from July still counts.
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-06-15T00:00:00Z"), ZoneOffset.UTC);
@@ -48,7 +57,7 @@ class PayerAmountDueCalculatorTest {
 
     @BeforeEach
     void setUp() {
-        calculator = new PayerAmountDueCalculator(shareRepository, installmentRepository, CLOCK);
+        calculator = new PayerAmountDueCalculator(shareRepository, installmentRepository, subscriptionRepository, CLOCK);
     }
 
     @Test
@@ -150,6 +159,39 @@ class PayerAmountDueCalculatorTest {
         assertThat(due.journey().amount()).isEqualByComparingTo("50.00");
     }
 
+    @Test
+    void calculate_subscriptionVersioned_monthlyUsesCurrentVersion_notFrozenTotalAmount() {
+        // Scope B correction: the share's totalAmount (100.00) froze the price at
+        // share-creation time. The subscription's price has since changed to 130.00,
+        // effective before the eval month (June 2026, per CLOCK). Before this fix,
+        // PayerAmountDueCalculator.monthlyFor fell back to totalAmount * ratio for
+        // SUBSCRIPTION unconditionally, so monthly stayed frozen at 50.00 even though
+        // the payer's real monthly obligation is now 65.00. journey legitimately stays
+        // at the frozen totalAmount -- only monthly must reflect the live price.
+        Share share = subscriptionShare(Money.of("100.00"), new BigDecimal("0.5"), null);
+        Subscription versioned = Subscription.rebuild(
+                "source-sub",
+                "Netflix",
+                Currency.getInstance("BRL"),
+                YearMonth.of(2026, 1),
+                null,
+                SubscriptionState.PRODUCTION,
+                List.of(
+                        new SubscriptionVersion(YearMonth.of(2026, 1), Money.of("100.00")),
+                        new SubscriptionVersion(YearMonth.of(2026, 5), Money.of("130.00"))
+                ),
+                FlagEnum.NONE
+        );
+        when(shareRepository.findActiveByPayerId(PAYER_ID, OWNER)).thenReturn(List.of(share));
+        when(subscriptionRepository.findAllByIds(List.of("source-sub"), OWNER))
+                .thenReturn(Map.of("source-sub", versioned));
+
+        PayerAmountDue due = calculator.calculate(payer(), OWNER);
+
+        assertThat(due.monthly().amount()).isEqualByComparingTo("65.00");
+        assertThat(due.journey().amount()).isEqualByComparingTo("50.00");
+    }
+
     // ---------- Task 5 Part B: uniform charge across all 5 months (C1 + C2) ----------
     // Fixture: from-expense installment R$5000/5x (installmentValue=1000), quota 50%.
     // sourceEffectiveMonth = 2026-08; the 5 months it's charged are Aug..Dec.
@@ -168,7 +210,7 @@ class PayerAmountDueCalculatorTest {
                 YearMonth.of(2026, 8), YearMonth.of(2026, 9), YearMonth.of(2026, 10),
                 YearMonth.of(2026, 11), YearMonth.of(2026, 12))) {
             PayerAmountDueCalculator monthCalculator = new PayerAmountDueCalculator(
-                    shareRepository, installmentRepository,
+                    shareRepository, installmentRepository, subscriptionRepository,
                     Clock.fixed(month.atDay(15).atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
 
             PayerAmountDue due = monthCalculator.calculate(payer(), OWNER);
@@ -197,7 +239,7 @@ class PayerAmountDueCalculatorTest {
                 YearMonth.of(2026, 8), YearMonth.of(2026, 9), YearMonth.of(2026, 10),
                 YearMonth.of(2026, 11), YearMonth.of(2026, 12))) {
             PayerAmountDueCalculator monthCalculator = new PayerAmountDueCalculator(
-                    shareRepository, installmentRepository,
+                    shareRepository, installmentRepository, subscriptionRepository,
                     Clock.fixed(month.atDay(15).atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
 
             PayerAmountDue due = monthCalculator.calculate(payer(), OWNER);
@@ -221,7 +263,7 @@ class PayerAmountDueCalculatorTest {
 
         for (YearMonth month : List.of(YearMonth.of(2026, 8), YearMonth.of(2026, 9), YearMonth.of(2026, 12))) {
             PayerAmountDueCalculator monthCalculator = new PayerAmountDueCalculator(
-                    shareRepository, installmentRepository,
+                    shareRepository, installmentRepository, subscriptionRepository,
                     Clock.fixed(month.atDay(15).atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
 
             PayerAmountDue due = monthCalculator.calculate(payer(), OWNER);

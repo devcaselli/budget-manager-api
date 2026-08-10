@@ -19,6 +19,7 @@ import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalP
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalSavePayerBoundary;
 import br.com.casellisoftware.budgetmanager.domain.payer.PayerRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
+import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -30,8 +31,9 @@ public class PayerBeanConfiguration {
     @Bean
     public PayerAmountDueCalculator payerAmountDueCalculator(ShareRepository shareRepository,
                                                              br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository installmentRepository,
+                                                             SubscriptionRepository subscriptionRepository,
                                                              Clock clock) {
-        return new PayerAmountDueCalculator(shareRepository, installmentRepository, clock);
+        return new PayerAmountDueCalculator(shareRepository, installmentRepository, subscriptionRepository, clock);
     }
 
     @Bean
