@@ -128,6 +128,24 @@ class ShareMonthlyAmountResolverTest {
     }
 
     @Test
+    void resolve_subscriptionInSourcesButNoVersionForMonth_fallsBackToTotalAmountTimesRatio_insteadOfThrowing() {
+        // C2 (independent review, 2026-08-10): the subscription IS present in
+        // sources, but its earliest version (startMonth 2026-05) doesn't cover
+        // MONTH (2026-08 is fine; use a month strictly before startMonth instead) --
+        // Subscription.resolveAmount throws IllegalArgumentException in that case.
+        // The resolver must swallow that and fall back, not propagate the exception
+        // out of a stream().map() and fail the whole panel/payer listing.
+        Share share = subscriptionShare(Money.of("100.00"));
+        Subscription subscription = subscription("sub-1", Money.of("100.00")); // startMonth = 2026-05
+        ShareSources sources = new ShareSources(Map.of(), Map.of(), Map.of("sub-1", subscription));
+        YearMonth beforeStartMonth = YearMonth.of(2026, 3);
+
+        Money resolved = ShareMonthlyAmountResolver.resolve(share, RATIO, beforeStartMonth, sources);
+
+        assertThat(resolved.amount()).isEqualByComparingTo("50.00");
+    }
+
+    @Test
     void resolve_roundsHalfEven_toTwoDecimals() {
         Share share = expenseShare(Money.of("100.00"));
         // 33.335 * ratio(1) rounds HALF_EVEN to 33.34 (7 is odd -> rounds up); the

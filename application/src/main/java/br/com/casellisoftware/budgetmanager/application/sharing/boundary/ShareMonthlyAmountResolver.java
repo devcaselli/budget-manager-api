@@ -37,7 +37,14 @@ import java.util.Objects;
  * <p>If the related aggregate is not present in {@code sources} (deleted, cross-owner,
  * or simply not loaded by a call site that doesn't need it), this falls back to
  * {@code share.totalAmount * ratio} — the same value the panel showed before this fix,
- * used as a safety net rather than failing the read.</p>
+ * used as a safety net rather than failing the read. The same fallback also covers the
+ * narrower case where the SUBSCRIPTION aggregate IS present in {@code sources} but has
+ * no version covering {@code month} — {@link Subscription#resolveAmount} throws {@link
+ * IllegalArgumentException} for a month before its {@code startMonth} (e.g. the panel
+ * resolving a wallet whose {@code effectiveMonth} predates the subscription). Letting
+ * that exception propagate out of a {@code stream().map()} would fail the entire
+ * listing instead of just this one row, contradicting the safety-net contract described
+ * above — see C2, independent review 2026-08-10.</p>
  */
 public final class ShareMonthlyAmountResolver {
 
@@ -69,10 +76,27 @@ public final class ShareMonthlyAmountResolver {
             case SUBSCRIPTION -> {
                 Subscription subscription = sources.subscriptionsById().get(share.getSourceId());
                 yield subscription != null
-                        ? scaledMoney(subscription.resolveAmount(month), ratio)
+                        ? resolveSubscriptionAmount(subscription, share, ratio, month)
                         : fallback(share, ratio);
             }
         };
+    }
+
+    /**
+     * {@link Subscription#resolveAmount} throws {@link IllegalArgumentException} when
+     * {@code month} precedes every version's {@code effectiveMonth} (i.e. before the
+     * subscription's {@code startMonth}) — this is possible even though the aggregate
+     * IS present in {@code sources}, e.g. a wallet whose {@code effectiveMonth} predates
+     * the subscription. Caught here (not a bare {@code Exception}) so that case falls
+     * back to the same {@code totalAmount * ratio} value used when the aggregate is
+     * entirely absent, instead of failing the whole list this row is part of.
+     */
+    private static Money resolveSubscriptionAmount(Subscription subscription, Share share, BigDecimal ratio, YearMonth month) {
+        try {
+            return scaledMoney(subscription.resolveAmount(month), ratio);
+        } catch (IllegalArgumentException e) {
+            return fallback(share, ratio);
+        }
     }
 
     private static Money fallback(Share share, BigDecimal ratio) {
