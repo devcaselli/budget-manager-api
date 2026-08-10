@@ -14,9 +14,11 @@ import br.com.casellisoftware.budgetmanager.application.payer.usecase.FindWallet
 import br.com.casellisoftware.budgetmanager.application.payer.usecase.PatchPayerUseCase;
 import br.com.casellisoftware.budgetmanager.application.payer.usecase.PayerAmountDueCalculator;
 import br.com.casellisoftware.budgetmanager.application.payer.usecase.SavePayerUseCase;
+import br.com.casellisoftware.budgetmanager.application.wallet.boundary.FindWalletDomainByIdBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalDeletePayerBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalPatchPayerBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalSavePayerBoundary;
+import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.payer.PayerRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
 import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
@@ -30,41 +32,45 @@ public class PayerBeanConfiguration {
 
     @Bean
     public PayerAmountDueCalculator payerAmountDueCalculator(ShareRepository shareRepository,
-                                                             br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository installmentRepository,
-                                                             SubscriptionRepository subscriptionRepository,
-                                                             Clock clock) {
-        return new PayerAmountDueCalculator(shareRepository, installmentRepository, subscriptionRepository, clock);
+                                                             InstallmentRepository installmentRepository,
+                                                             SubscriptionRepository subscriptionRepository) {
+        return new PayerAmountDueCalculator(shareRepository, installmentRepository, subscriptionRepository);
     }
 
     @Bean
     public SavePayerBoundary savePayerBoundary(PayerRepository payerRepository,
-                                               PayerAmountDueCalculator calculator) {
-        return new TransactionalSavePayerBoundary(new SavePayerUseCase(payerRepository, calculator));
+                                               PayerAmountDueCalculator calculator,
+                                               Clock clock) {
+        return new TransactionalSavePayerBoundary(new SavePayerUseCase(payerRepository, calculator, clock));
     }
 
     @Bean
     public PatchPayerBoundary patchPayerBoundary(PayerRepository payerRepository,
                                                  PayerAmountDueCalculator calculator,
-                                                 ShareRepository shareRepository) {
-        return new TransactionalPatchPayerBoundary(new PatchPayerUseCase(payerRepository, calculator, shareRepository));
+                                                 ShareRepository shareRepository,
+                                                 Clock clock) {
+        return new TransactionalPatchPayerBoundary(new PatchPayerUseCase(payerRepository, calculator, shareRepository, clock));
     }
 
     @Bean
     public FindPayerByIdBoundary findPayerByIdBoundary(PayerRepository payerRepository,
-                                                       PayerAmountDueCalculator calculator) {
-        return new FindPayerByIdUseCase(payerRepository, calculator);
+                                                       PayerAmountDueCalculator calculator,
+                                                       Clock clock) {
+        return new FindPayerByIdUseCase(payerRepository, calculator, clock);
     }
 
     @Bean
     public FindAllPayersBoundary findAllPayersBoundary(PayerRepository payerRepository,
-                                                       PayerAmountDueCalculator calculator) {
-        return new FindAllPayersUseCase(payerRepository, calculator);
+                                                       PayerAmountDueCalculator calculator,
+                                                       Clock clock) {
+        return new FindAllPayersUseCase(payerRepository, calculator, clock);
     }
 
     @Bean
     public FindWalletPayersBoundary findWalletPayersBoundary(PayerRepository payerRepository,
-                                                             PayerAmountDueCalculator calculator) {
-        return new FindWalletPayersUseCase(payerRepository, calculator);
+                                                             PayerAmountDueCalculator calculator,
+                                                             FindWalletDomainByIdBoundary findWalletDomainByIdBoundary) {
+        return new FindWalletPayersUseCase(payerRepository, calculator, findWalletDomainByIdBoundary);
     }
 
     @Bean

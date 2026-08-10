@@ -12,28 +12,40 @@ import br.com.casellisoftware.budgetmanager.domain.sharing.Share;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType;
 
+import java.time.Clock;
+import java.time.YearMonth;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+/**
+ * <p><b>C1 fix (2026-08-10, independent review):</b> patching a payer has no
+ * wallet in context (payer is owner-wide), so {@code YearMonth.now(clock)} is
+ * passed explicitly at this call site instead of being derived silently inside
+ * {@link PayerAmountDueCalculator}. See that class's javadoc for the full
+ * history.</p>
+ */
 public class PatchPayerUseCase implements PatchPayerBoundary {
 
     private final PayerRepository payerRepository;
     private final PayerAmountDueCalculator calculator;
     private final ShareRepository shareRepository;
+    private final Clock clock;
 
-    public PatchPayerUseCase(PayerRepository payerRepository, PayerAmountDueCalculator calculator) {
-        this(payerRepository, calculator, NoOpShareRepository.INSTANCE);
+    public PatchPayerUseCase(PayerRepository payerRepository, PayerAmountDueCalculator calculator, Clock clock) {
+        this(payerRepository, calculator, NoOpShareRepository.INSTANCE, clock);
     }
 
     public PatchPayerUseCase(PayerRepository payerRepository,
                              PayerAmountDueCalculator calculator,
-                             ShareRepository shareRepository) {
+                             ShareRepository shareRepository,
+                             Clock clock) {
         this.payerRepository = Objects.requireNonNull(payerRepository, "payerRepository must not be null");
         this.calculator = Objects.requireNonNull(calculator, "calculator must not be null");
         this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
     @Override
@@ -47,7 +59,7 @@ public class PatchPayerUseCase implements PatchPayerBoundary {
             throw new PayerLifecycleChangeNotAllowedException(existing.getId());
         }
         Payer saved = payerRepository.save(existing.patch(patch.toPatch()));
-        return PayerOutputAssembler.from(saved, calculator.calculate(saved, ownerId));
+        return PayerOutputAssembler.from(saved, calculator.calculate(saved, ownerId, YearMonth.now(clock)));
     }
 
     private static final class NoOpShareRepository implements ShareRepository {

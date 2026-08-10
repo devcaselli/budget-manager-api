@@ -13,7 +13,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -22,6 +25,8 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class SavePayerUseCaseTest {
+
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-06-15T00:00:00Z"), ZoneOffset.UTC);
 
     @Mock
     private PayerRepository payerRepository;
@@ -33,13 +38,13 @@ class SavePayerUseCaseTest {
 
     @BeforeEach
     void setUp() {
-        useCase = new SavePayerUseCase(payerRepository, calculator);
+        useCase = new SavePayerUseCase(payerRepository, calculator, CLOCK);
     }
 
     @Test
     void execute_createsPersistsAndReturnsOutputWithAmountDue() {
         when(payerRepository.save(any(Payer.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(calculator.calculate(any(Payer.class), any())).thenReturn(new PayerAmountDue(Money.zero(), Money.zero()));
+        when(calculator.calculate(any(Payer.class), any(), any())).thenReturn(new PayerAmountDue(Money.zero(), Money.zero()));
 
         PayerOutput output = useCase.execute(new PayerInput(
                 "Joao",

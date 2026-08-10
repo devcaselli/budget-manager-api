@@ -22,11 +22,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
-import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
-import java.time.ZoneOffset;
 import java.util.Currency;
 import java.util.List;
 import java.util.Map;
@@ -49,22 +47,23 @@ class PayerAmountDueCalculatorTest {
     @Mock
     private SubscriptionRepository subscriptionRepository;
 
-    // Evaluation month is June 2026 (fixed). A share stopped from June or earlier
-    // contributes no forward monthly; a share stopped from July still counts.
-    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-06-15T00:00:00Z"), ZoneOffset.UTC);
+    // Evaluation month is June 2026 (fixed, passed explicitly per C1 -- calculate()
+    // no longer derives it from a Clock internally). A share stopped from June or
+    // earlier contributes no forward monthly; a share stopped from July still counts.
+    private static final YearMonth EVAL_MONTH = YearMonth.of(2026, 6);
 
     private PayerAmountDueCalculator calculator;
 
     @BeforeEach
     void setUp() {
-        calculator = new PayerAmountDueCalculator(shareRepository, installmentRepository, subscriptionRepository, CLOCK);
+        calculator = new PayerAmountDueCalculator(shareRepository, installmentRepository, subscriptionRepository);
     }
 
     @Test
     void calculate_noActiveShares_returnsZero() {
         when(shareRepository.findActiveByPayerId(PAYER_ID, OWNER)).thenReturn(List.of());
 
-        PayerAmountDue due = calculator.calculate(payer(), OWNER);
+        PayerAmountDue due = calculator.calculate(payer(), OWNER, EVAL_MONTH);
 
         assertThat(due.monthly()).isEqualTo(Money.zero());
         assertThat(due.journey()).isEqualTo(Money.zero());
@@ -75,7 +74,7 @@ class PayerAmountDueCalculatorTest {
         Share share = expenseShare(Money.of("100.00"), new BigDecimal("0.5"));
         when(shareRepository.findActiveByPayerId(PAYER_ID, OWNER)).thenReturn(List.of(share));
 
-        PayerAmountDue due = calculator.calculate(payer(), OWNER);
+        PayerAmountDue due = calculator.calculate(payer(), OWNER, EVAL_MONTH);
 
         assertThat(due.monthly().amount()).isEqualByComparingTo("50.00");
         assertThat(due.journey().amount()).isEqualByComparingTo("50.00");
@@ -141,7 +140,7 @@ class PayerAmountDueCalculatorTest {
         Share stopped = subscriptionShare(Money.of("100.00"), new BigDecimal("0.5"), YearMonth.of(2026, 6));
         when(shareRepository.findActiveByPayerId(PAYER_ID, OWNER)).thenReturn(List.of(stopped));
 
-        PayerAmountDue due = calculator.calculate(payer(), OWNER);
+        PayerAmountDue due = calculator.calculate(payer(), OWNER, EVAL_MONTH);
 
         assertThat(due.monthly().amount()).isEqualByComparingTo("0.00");
         assertThat(due.journey().amount()).isEqualByComparingTo("50.00");
@@ -153,7 +152,7 @@ class PayerAmountDueCalculatorTest {
         Share future = subscriptionShare(Money.of("100.00"), new BigDecimal("0.5"), YearMonth.of(2026, 7));
         when(shareRepository.findActiveByPayerId(PAYER_ID, OWNER)).thenReturn(List.of(future));
 
-        PayerAmountDue due = calculator.calculate(payer(), OWNER);
+        PayerAmountDue due = calculator.calculate(payer(), OWNER, EVAL_MONTH);
 
         assertThat(due.monthly().amount()).isEqualByComparingTo("50.00");
         assertThat(due.journey().amount()).isEqualByComparingTo("50.00");
@@ -163,7 +162,7 @@ class PayerAmountDueCalculatorTest {
     void calculate_subscriptionVersioned_monthlyUsesCurrentVersion_notFrozenTotalAmount() {
         // Scope B correction: the share's totalAmount (100.00) froze the price at
         // share-creation time. The subscription's price has since changed to 130.00,
-        // effective before the eval month (June 2026, per CLOCK). Before this fix,
+        // effective before the eval month (June 2026). Before this fix,
         // PayerAmountDueCalculator.monthlyFor fell back to totalAmount * ratio for
         // SUBSCRIPTION unconditionally, so monthly stayed frozen at 50.00 even though
         // the payer's real monthly obligation is now 65.00. journey legitimately stays
@@ -186,7 +185,7 @@ class PayerAmountDueCalculatorTest {
         when(subscriptionRepository.findAllByIds(List.of("source-sub"), OWNER))
                 .thenReturn(Map.of("source-sub", versioned));
 
-        PayerAmountDue due = calculator.calculate(payer(), OWNER);
+        PayerAmountDue due = calculator.calculate(payer(), OWNER, EVAL_MONTH);
 
         assertThat(due.monthly().amount()).isEqualByComparingTo("65.00");
         assertThat(due.journey().amount()).isEqualByComparingTo("50.00");
@@ -209,11 +208,7 @@ class PayerAmountDueCalculatorTest {
         for (YearMonth month : List.of(
                 YearMonth.of(2026, 8), YearMonth.of(2026, 9), YearMonth.of(2026, 10),
                 YearMonth.of(2026, 11), YearMonth.of(2026, 12))) {
-            PayerAmountDueCalculator monthCalculator = new PayerAmountDueCalculator(
-                    shareRepository, installmentRepository, subscriptionRepository,
-                    Clock.fixed(month.atDay(15).atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
-
-            PayerAmountDue due = monthCalculator.calculate(payer(), OWNER);
+            PayerAmountDue due = calculator.calculate(payer(), OWNER, month);
 
             // installmentValue (1000.00) * quotaRatio (0.5) = 500.00, EVERY month,
             // including the source month itself — never R$0.
@@ -238,11 +233,7 @@ class PayerAmountDueCalculatorTest {
         for (YearMonth month : List.of(
                 YearMonth.of(2026, 8), YearMonth.of(2026, 9), YearMonth.of(2026, 10),
                 YearMonth.of(2026, 11), YearMonth.of(2026, 12))) {
-            PayerAmountDueCalculator monthCalculator = new PayerAmountDueCalculator(
-                    shareRepository, installmentRepository, subscriptionRepository,
-                    Clock.fixed(month.atDay(15).atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
-
-            PayerAmountDue due = monthCalculator.calculate(payer(), OWNER);
+            PayerAmountDue due = calculator.calculate(payer(), OWNER, month);
 
             assertThat(due.monthly().amount()).as("monthly for %s", month).isEqualByComparingTo("1000.00");
             assertThat(due.journey().amount()).as("journey for %s", month).isEqualByComparingTo("5000.00");
@@ -262,11 +253,7 @@ class PayerAmountDueCalculatorTest {
                 .thenReturn(Map.of(INSTALLMENT_ID, installment));
 
         for (YearMonth month : List.of(YearMonth.of(2026, 8), YearMonth.of(2026, 9), YearMonth.of(2026, 12))) {
-            PayerAmountDueCalculator monthCalculator = new PayerAmountDueCalculator(
-                    shareRepository, installmentRepository, subscriptionRepository,
-                    Clock.fixed(month.atDay(15).atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
-
-            PayerAmountDue due = monthCalculator.calculate(payer(), OWNER);
+            PayerAmountDue due = calculator.calculate(payer(), OWNER, month);
 
             assertThat(due.monthly().amount()).as("monthly for %s", month).isEqualByComparingTo("500.00");
             assertThat(due.journey().amount()).as("journey for %s", month).isEqualByComparingTo("2500.00");

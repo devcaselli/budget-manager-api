@@ -29,9 +29,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.Currency;
 import java.util.List;
 import java.util.Map;
@@ -78,6 +81,7 @@ class ShareEndpointParityTest {
     private static final String WALLET_ID = "wallet-jun";
     private static final String SUB_ID = "sub-netflix";
     private static final Instant CREATED_AT = Instant.parse("2026-05-01T00:00:00Z");
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-06-15T00:00:00Z"), ZoneOffset.UTC);
 
     @Mock
     private FindWalletDomainByIdBoundary findWalletDomainByIdBoundary;
@@ -101,7 +105,7 @@ class ShareEndpointParityTest {
         walletSharesUseCase = new FindWalletSharesUseCase(findWalletDomainByIdBoundary, subscriptionRepository,
                 installmentRepository, shareRepository, payerRepository, expenseRepository);
         allSharesByOwnerUseCase = new FindAllSharesByOwnerUseCase(shareRepository, payerRepository,
-                expenseRepository, installmentRepository, subscriptionRepository);
+                expenseRepository, installmentRepository, subscriptionRepository, CLOCK);
     }
 
     @Test
@@ -228,6 +232,94 @@ class ShareEndpointParityTest {
                 .filter(o -> o.sourceId().equals(EXPENSE_ID)).findFirst().orElseThrow();
         assertThat(walletExpenseOutput.sourceType()).isEqualTo(ShareSourceType.EXPENSE);
         assertThat(walletExpenseOutput.sourceName()).isEqualTo("Group Dinner");
+    }
+
+    // ---------- C1 (independent review, 2026-08-10): header/rows month parity ----------
+
+    @Test
+    void walletHeaderAndPanelRow_subscriptionShare_walletMonthNotNow_resolveSameMonthlyAmount() {
+        // The exact scenario C1 identified as uncovered: a wallet whose effectiveMonth
+        // is NOT "now" (here, March 2026, while CLOCK is fixed at 2026-06-15), carrying
+        // a SUBSCRIPTION-sourced share whose price changed between the wallet's month
+        // and "now". Before the C1 fix, the panel row (FindWalletSharesUseCase, keyed
+        // off wallet.getEffectiveMonth()) and the header
+        // (PayerAmountDueCalculator.calculate, keyed off YearMonth.now(clock) internally)
+        // would resolve DIFFERENT subscription versions -- the row would show the March
+        // price and the header would show whatever price is in effect in June, even
+        // though both go through the same ShareMonthlyAmountResolver formula. After the
+        // fix, FindWalletPayersUseCase (the real header call site) passes
+        // wallet.getEffectiveMonth() into the calculator too, so both numbers must agree.
+        YearMonth walletMonth = YearMonth.of(2026, 3);
+        Wallet wallet = wallet(WALLET_ID, walletMonth);
+        Share subShare = subscriptionShare();
+        // Two versions: 100.00 from March (the wallet's month) and 150.00 from May
+        // (before "now" = June) -- if either side used the wrong month, the two
+        // numbers below would diverge (50.00 vs 75.00 at ratio 0.5).
+        Subscription versionedSubscription = Subscription.rebuild(
+                SUB_ID,
+                "Netflix",
+                Currency.getInstance("BRL"),
+                walletMonth,
+                null,
+                SubscriptionState.PRODUCTION,
+                List.of(
+                        new SubscriptionVersion(walletMonth, Money.of("100.00")),
+                        new SubscriptionVersion(YearMonth.of(2026, 5), Money.of("150.00"))
+                ),
+                FlagEnum.NONE
+        );
+
+        // --- panel row (GET /wallets/{id}/shares) ---
+        when(findWalletDomainByIdBoundary.findById(WALLET_ID, OWNER)).thenReturn(wallet);
+        when(subscriptionRepository.findActiveFor(walletMonth, SubscriptionState.PRODUCTION, OWNER))
+                .thenReturn(List.of(versionedSubscription));
+        when(installmentRepository.findByWalletContext(
+                eq(WALLET_ID), eq(walletMonth), isNull(), any(), eq(OWNER)))
+                .thenReturn(List.of());
+        when(expenseRepository.findIdsByWalletId(WALLET_ID, OWNER)).thenReturn(List.of());
+        when(shareRepository.findActiveBySourceIds(ShareSourceType.SUBSCRIPTION, List.of(SUB_ID), OWNER))
+                .thenReturn(Map.of(SUB_ID, subShare));
+        when(payerRepository.findAllByIdsIn(Set.of("payer-mauro"), OWNER)).thenReturn(List.of(payer()));
+
+        List<ShareOutput> walletScoped = walletSharesUseCase.execute(WALLET_ID, OWNER);
+        assertThat(walletScoped).hasSize(1);
+        BigDecimal panelMonthlyAmount = walletScoped.get(0).quotas().get(0).monthlyAmount();
+        // Sanity: proves the panel really did resolve the WALLET's version (100.00 *
+        // 0.5 = 50.00), not the later one (150.00 * 0.5 = 75.00).
+        assertThat(panelMonthlyAmount).isEqualByComparingTo("50.00");
+
+        // --- header (FindWalletPayersUseCase -> PayerAmountDueCalculator) ---
+        br.com.casellisoftware.budgetmanager.domain.payer.PayerRepository payerRepositoryForHeader =
+                org.mockito.Mockito.mock(br.com.casellisoftware.budgetmanager.domain.payer.PayerRepository.class);
+        ShareRepository shareRepositoryForHeader = org.mockito.Mockito.mock(ShareRepository.class);
+        InstallmentRepository installmentRepositoryForHeader = org.mockito.Mockito.mock(InstallmentRepository.class);
+        SubscriptionRepository subscriptionRepositoryForHeader = org.mockito.Mockito.mock(SubscriptionRepository.class);
+        FindWalletDomainByIdBoundary findWalletDomainByIdBoundaryForHeader =
+                org.mockito.Mockito.mock(FindWalletDomainByIdBoundary.class);
+        br.com.casellisoftware.budgetmanager.application.payer.usecase.PayerAmountDueCalculator calculator =
+                new br.com.casellisoftware.budgetmanager.application.payer.usecase.PayerAmountDueCalculator(
+                        shareRepositoryForHeader, installmentRepositoryForHeader, subscriptionRepositoryForHeader);
+        br.com.casellisoftware.budgetmanager.application.payer.usecase.FindWalletPayersUseCase walletPayersUseCase =
+                new br.com.casellisoftware.budgetmanager.application.payer.usecase.FindWalletPayersUseCase(
+                        payerRepositoryForHeader, calculator, findWalletDomainByIdBoundaryForHeader);
+
+        Payer mauro = payer();
+        when(findWalletDomainByIdBoundaryForHeader.findById(WALLET_ID, OWNER)).thenReturn(wallet);
+        when(payerRepositoryForHeader.findAllStanding(OWNER)).thenReturn(List.of(mauro));
+        when(payerRepositoryForHeader.findAllByWalletId(WALLET_ID, OWNER)).thenReturn(List.of());
+        when(shareRepositoryForHeader.findActiveByPayerId(mauro.getId(), OWNER)).thenReturn(List.of(subShare));
+        when(subscriptionRepositoryForHeader.findAllByIds(List.of(SUB_ID), OWNER))
+                .thenReturn(Map.of(SUB_ID, versionedSubscription));
+
+        List<br.com.casellisoftware.budgetmanager.application.payer.boundary.PayerOutput> headerOutputs =
+                walletPayersUseCase.execute(WALLET_ID, OWNER);
+        assertThat(headerOutputs).hasSize(1);
+        BigDecimal headerMonthlyAmount = headerOutputs.get(0).amountDue().amount();
+
+        assertThat(headerMonthlyAmount)
+                .as("header total must resolve the SAME subscription version as the panel row "
+                        + "for a wallet whose effectiveMonth != now()")
+                .isEqualByComparingTo(panelMonthlyAmount);
     }
 
     private static final String EXPENSE_ID = "expense-dinner";

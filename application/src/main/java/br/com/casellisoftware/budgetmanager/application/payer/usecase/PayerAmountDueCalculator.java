@@ -15,7 +15,6 @@ import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepo
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.Clock;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +34,22 @@ import java.util.Objects;
  * source type (EXPENSE cost, INSTALLMENT installmentValue, SUBSCRIPTION
  * resolveAmount(month), each * ratio).</p>
  *
+ * <p><b>C1 fix (2026-08-10, independent review):</b> {@code evalMonth} is now a
+ * caller-supplied parameter instead of being derived internally via
+ * {@code YearMonth.now(clock)}. Before this fix, every caller of {@code calculate}
+ * got the header total for "now", while {@code FindWalletSharesUseCase} (the
+ * Obligations panel rows) resolved {@code monthlyAmount} for {@code
+ * wallet.getEffectiveMonth()} — for any wallet that isn't the current-month one
+ * (past-month navigation, a future PREVIEW wallet) the header and the rows
+ * silently disagreed on which month "monthly" means, even though both called the
+ * same {@link ShareMonthlyAmountResolver} formula. The caller now decides the
+ * month, the same rule already used for {@code ReservedBudget} amount
+ * versioning: a caller with a wallet in context (e.g. {@code
+ * FindWalletPayersUseCase}) passes {@code wallet.getEffectiveMonth()}; a caller
+ * with no wallet in context (payer is owner-wide, not wallet-scoped) passes
+ * {@code YearMonth.now(clock)} explicitly at the call site instead of having it
+ * hidden inside this class.</p>
+ *
  * <p>Values are rounded HALF_EVEN to 2 decimals and accumulated in the
  * share's currency. Mixed-currency setups raise {@link IllegalStateException}.</p>
  */
@@ -43,21 +58,26 @@ public class PayerAmountDueCalculator {
     private final ShareRepository shareRepository;
     private final InstallmentRepository installmentRepository;
     private final SubscriptionRepository subscriptionRepository;
-    private final Clock clock;
 
     public PayerAmountDueCalculator(ShareRepository shareRepository,
                                     InstallmentRepository installmentRepository,
-                                    SubscriptionRepository subscriptionRepository,
-                                    Clock clock) {
+                                    SubscriptionRepository subscriptionRepository) {
         this.shareRepository = Objects.requireNonNull(shareRepository, "shareRepository must not be null");
         this.installmentRepository = Objects.requireNonNull(installmentRepository, "installmentRepository must not be null");
         this.subscriptionRepository = Objects.requireNonNull(subscriptionRepository, "subscriptionRepository must not be null");
-        this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
-    public PayerAmountDue calculate(Payer payer, String ownerId) {
+    /**
+     * @param evalMonth the month "monthly" is resolved for. Pass {@code
+     *                  wallet.getEffectiveMonth()} when a wallet is in context
+     *                  (aligns with the Obligations panel rows), or {@code
+     *                  YearMonth.now(clock)} explicitly when the caller is
+     *                  owner-wide with no wallet in context.
+     */
+    public PayerAmountDue calculate(Payer payer, String ownerId, YearMonth evalMonth) {
         Objects.requireNonNull(payer, "payer must not be null");
         String resolvedOwnerId = Objects.requireNonNull(ownerId, "ownerId must not be null");
+        Objects.requireNonNull(evalMonth, "evalMonth must not be null");
 
         List<Share> activeShares = shareRepository.findActiveByPayerId(payer.getId(), resolvedOwnerId);
         if (activeShares.isEmpty()) {
@@ -80,11 +100,10 @@ public class PayerAmountDueCalculator {
         ShareSources sources = new ShareSources(Map.of(), installmentsById, subscriptionsById);
 
         // A month-forward stop (share.stoppedFromMonth) zeroes the payer's
-        // *forward-looking* monthly exposure once the current month reaches the
-        // stop boundary. The journey (accumulated debt) is intentionally left
+        // *forward-looking* monthly exposure once evalMonth reaches the stop
+        // boundary. The journey (accumulated debt) is intentionally left
         // unchanged here — an exact windowed journey (months already owed
         // between the creation wallet and the stop) is a known follow-up.
-        YearMonth evalMonth = YearMonth.now(clock);
         Money monthlyTotal = null;
         Money journeyTotal = null;
         for (Share share : activeShares) {

@@ -471,16 +471,14 @@ class FindWalletSharesUseCaseTest {
         ShareRepository shareRepositoryForCalc = org.mockito.Mockito.mock(ShareRepository.class);
         InstallmentRepository installmentRepositoryForCalc = org.mockito.Mockito.mock(InstallmentRepository.class);
         SubscriptionRepository subscriptionRepositoryForCalc = org.mockito.Mockito.mock(SubscriptionRepository.class);
-        java.time.Clock clock = java.time.Clock.fixed(
-                java.time.Instant.parse("2026-06-15T00:00:00Z"), java.time.ZoneOffset.UTC);
         PayerAmountDueCalculator calculator = new PayerAmountDueCalculator(
-                shareRepositoryForCalc, installmentRepositoryForCalc, subscriptionRepositoryForCalc, clock);
+                shareRepositoryForCalc, installmentRepositoryForCalc, subscriptionRepositoryForCalc);
         when(shareRepositoryForCalc.findActiveByPayerId("payer-mauro", OWNER))
                 .thenReturn(List.of(installmentShare));
         when(installmentRepositoryForCalc.findAllByIds(List.of(INSTALLMENT_ID), OWNER))
                 .thenReturn(Map.of(INSTALLMENT_ID, currentMonthInstallment));
 
-        PayerAmountDue amountDue = calculator.calculate(payer(), OWNER);
+        PayerAmountDue amountDue = calculator.calculate(payer(), OWNER, junWallet.getEffectiveMonth());
 
         assertThat(panelSumForMauro).isEqualByComparingTo(amountDue.journey().amount());
     }
