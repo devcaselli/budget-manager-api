@@ -63,6 +63,47 @@ class UserTest {
     }
 
     // -----------------------------------------------------------------------
+    // Canonical constructor invariants
+    //
+    // create()'s own guards (above) only exercise the email/clock checks on the
+    // "new user" path. The canonical constructor is also invoked directly by
+    // UserPersistenceMapper on every read from Mongo — its own null/blank guards
+    // had no test anywhere in the codebase (every other call site in the tree
+    // happens to pass valid data). Closing that gap here, per A11.
+    // -----------------------------------------------------------------------
+
+    @Test
+    void constructor_nullId_throwsNPE() {
+        assertThatNullPointerException()
+                .isThrownBy(() -> new User(null, "user@example.com", "hash",
+                        LocalDateTime.now(), null, false, null, null))
+                .withMessage("id must not be null");
+    }
+
+    @Test
+    void constructor_nullPasswordHash_throwsNPE() {
+        assertThatNullPointerException()
+                .isThrownBy(() -> new User("id-1", "user@example.com", null,
+                        LocalDateTime.now(), null, false, null, null))
+                .withMessage("passwordHash must not be null");
+    }
+
+    @Test
+    void constructor_blankPasswordHash_throwsIllegalArgument() {
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> new User("id-1", "user@example.com", "   ",
+                        LocalDateTime.now(), null, false, null, null));
+    }
+
+    @Test
+    void constructor_nullCreatedAt_throwsNPE() {
+        assertThatNullPointerException()
+                .isThrownBy(() -> new User("id-1", "user@example.com", "hash",
+                        null, null, false, null, null))
+                .withMessage("createdAt must not be null");
+    }
+
+    // -----------------------------------------------------------------------
     // withX(...) copy semantics
     // -----------------------------------------------------------------------
 
