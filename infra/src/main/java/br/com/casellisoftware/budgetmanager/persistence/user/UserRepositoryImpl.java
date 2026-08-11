@@ -28,7 +28,17 @@ public class UserRepositoryImpl implements UserRepository {
     }
 
     @Override
+    public Optional<User> findById(String id) {
+        return userMongoRepository.findById(id).map(mapper::toDomain);
+    }
+
+    @Override
     public boolean existsByEmail(String email) {
         return userMongoRepository.existsByEmail(email);
+    }
+
+    @Override
+    public void deleteById(String id) {
+        userMongoRepository.deleteById(id);
     }
 }
