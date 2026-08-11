@@ -15,6 +15,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.time.Clock;
+
 @Configuration
 public class UserBeanConfiguration {
 
@@ -26,8 +28,9 @@ public class UserBeanConfiguration {
 
     @Bean
     public RegisterUserBoundary registerUserBoundary(UserRepository userRepository,
-                                                     PasswordEncoderPort passwordEncoder) {
-        return new RegisterUserUseCase(userRepository, passwordEncoder);
+                                                     PasswordEncoderPort passwordEncoder,
+                                                     Clock clock) {
+        return new RegisterUserUseCase(userRepository, passwordEncoder, clock);
     }
 
     @Bean

@@ -9,23 +9,34 @@ import br.com.casellisoftware.budgetmanager.domain.user.exception.UserAlreadyExi
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class RegisterUserUseCaseTest {
 
-    private static final String EMAIL    = "user@example.com";
-    private static final String PASSWORD = "secret123";
-    private static final String HASH     = "$2a$12$hashedvalue";
+    private static final String EMAIL        = "user@example.com";
+    private static final String PASSWORD     = "secret123";
+    private static final String HASH         = "$2a$12$hashedvalue";
+    private static final String DISPLAY_NAME = "Jane Doe";
+
+    private static final Clock FIXED_CLOCK =
+            Clock.fixed(Instant.parse("2026-08-11T10:00:00Z"), ZoneOffset.UTC);
 
     @Mock private UserRepository userRepository;
     @Mock private PasswordEncoderPort passwordEncoder;
@@ -34,7 +45,7 @@ class RegisterUserUseCaseTest {
 
     @BeforeEach
     void setUp() {
-        useCase = new RegisterUserUseCase(userRepository, passwordEncoder);
+        useCase = new RegisterUserUseCase(userRepository, passwordEncoder, FIXED_CLOCK);
     }
 
     // -----------------------------------------------------------------------
@@ -45,13 +56,40 @@ class RegisterUserUseCaseTest {
     void execute_newEmail_createsAndReturnsUser() {
         when(userRepository.existsByEmail(EMAIL)).thenReturn(false);
         when(passwordEncoder.encode(PASSWORD)).thenReturn(HASH);
-        User saved = User.create(EMAIL, HASH);
+        User saved = User.create(EMAIL, HASH, DISPLAY_NAME, FIXED_CLOCK);
         when(userRepository.save(any(User.class))).thenReturn(saved);
 
-        UserOutput result = useCase.execute(new RegisterUserInput(EMAIL, PASSWORD));
+        UserOutput result = useCase.execute(new RegisterUserInput(EMAIL, PASSWORD, DISPLAY_NAME));
 
         assertThat(result.email()).isEqualTo(EMAIL);
         verify(userRepository).save(any(User.class));
+    }
+
+    @Test
+    void execute_newEmail_passesDisplayNameThroughToCreatedUser() {
+        when(userRepository.existsByEmail(EMAIL)).thenReturn(false);
+        when(passwordEncoder.encode(PASSWORD)).thenReturn(HASH);
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        useCase.execute(new RegisterUserInput(EMAIL, PASSWORD, DISPLAY_NAME));
+
+        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(captor.capture());
+        assertThat(captor.getValue().getDisplayName()).isEqualTo(DISPLAY_NAME);
+    }
+
+    @Test
+    void execute_newEmail_displayNameWithAccentsHyphensAndSpaces_isAccepted() {
+        String accentedName = "José da Silva-Núñez O'Connor";
+        when(userRepository.existsByEmail(EMAIL)).thenReturn(false);
+        when(passwordEncoder.encode(PASSWORD)).thenReturn(HASH);
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        useCase.execute(new RegisterUserInput(EMAIL, PASSWORD, accentedName));
+
+        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(captor.capture());
+        assertThat(captor.getValue().getDisplayName()).isEqualTo(accentedName);
     }
 
     // -----------------------------------------------------------------------
@@ -63,7 +101,7 @@ class RegisterUserUseCaseTest {
         when(userRepository.existsByEmail(EMAIL)).thenReturn(true);
         when(passwordEncoder.encode(PASSWORD)).thenReturn(HASH);
 
-        assertThatThrownBy(() -> useCase.execute(new RegisterUserInput(EMAIL, PASSWORD)))
+        assertThatThrownBy(() -> useCase.execute(new RegisterUserInput(EMAIL, PASSWORD, DISPLAY_NAME)))
                 .isInstanceOf(UserAlreadyExistsException.class)
                 // Message must NOT contain the email — prevents enumeration via exception
                 .hasMessageNotContaining(EMAIL)
@@ -77,7 +115,7 @@ class RegisterUserUseCaseTest {
         when(userRepository.existsByEmail(EMAIL)).thenReturn(true);
         when(passwordEncoder.encode(PASSWORD)).thenReturn(HASH);
 
-        assertThatThrownBy(() -> useCase.execute(new RegisterUserInput(EMAIL, PASSWORD)))
+        assertThatThrownBy(() -> useCase.execute(new RegisterUserInput(EMAIL, PASSWORD, DISPLAY_NAME)))
                 .isInstanceOf(UserAlreadyExistsException.class);
 
         verify(passwordEncoder).encode(PASSWORD);
@@ -88,7 +126,7 @@ class RegisterUserUseCaseTest {
         when(userRepository.existsByEmail(EMAIL)).thenReturn(true);
         when(passwordEncoder.encode(anyString())).thenReturn(HASH);
 
-        assertThatThrownBy(() -> useCase.execute(new RegisterUserInput(EMAIL, PASSWORD)))
+        assertThatThrownBy(() -> useCase.execute(new RegisterUserInput(EMAIL, PASSWORD, DISPLAY_NAME)))
                 .isInstanceOf(UserAlreadyExistsException.class);
 
         verify(userRepository, never()).save(any());
@@ -100,10 +138,42 @@ class RegisterUserUseCaseTest {
         when(userRepository.existsByEmail(EMAIL)).thenReturn(true);
         when(passwordEncoder.encode(PASSWORD)).thenReturn(HASH);
 
-        assertThatThrownBy(() -> useCase.execute(new RegisterUserInput(EMAIL, PASSWORD)))
+        assertThatThrownBy(() -> useCase.execute(new RegisterUserInput(EMAIL, PASSWORD, DISPLAY_NAME)))
                 .isInstanceOf(UserAlreadyExistsException.class);
 
         verify(passwordEncoder).encode(PASSWORD);
+    }
+
+    /**
+     * A4 added a new field (displayName) flowing into {@code User.create(...)} on the
+     * success path only. This test proves that addition did not reintroduce the timing
+     * side-channel A1 closed: encode() is invoked the same number of times (once) on both
+     * the "new email" and "already exists" branches, regardless of displayName being present.
+     * A real-clock elapsed-time comparison would be flaky in CI, so the actual timing-safety
+     * guarantee is enforced structurally (same call count, same call site) rather than by
+     * asserting on wall-clock duration.
+     */
+    @Test
+    void execute_bothBranches_invokeEncoderExactlyOnce_regardlessOfDisplayNamePresence() {
+        // Branch 1: new email, with displayName
+        when(userRepository.existsByEmail(EMAIL)).thenReturn(false);
+        when(passwordEncoder.encode(PASSWORD)).thenReturn(HASH);
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        useCase.execute(new RegisterUserInput(EMAIL, PASSWORD, DISPLAY_NAME));
+
+        verify(passwordEncoder, times(1)).encode(PASSWORD);
+
+        // Branch 2: duplicate email, with displayName — encoder must still run exactly once
+        reset(userRepository, passwordEncoder);
+        when(userRepository.existsByEmail(EMAIL)).thenReturn(true);
+        when(passwordEncoder.encode(PASSWORD)).thenReturn(HASH);
+
+        assertThatThrownBy(() -> useCase.execute(new RegisterUserInput(EMAIL, PASSWORD, DISPLAY_NAME)))
+                .isInstanceOf(UserAlreadyExistsException.class);
+
+        verify(passwordEncoder, times(1)).encode(PASSWORD);
+        verify(userRepository, never()).save(any());
     }
 
     // -----------------------------------------------------------------------
@@ -114,9 +184,9 @@ class RegisterUserUseCaseTest {
     void execute_newEmail_passwordEncoderCalledExactlyOnce() {
         when(userRepository.existsByEmail(EMAIL)).thenReturn(false);
         when(passwordEncoder.encode(PASSWORD)).thenReturn(HASH);
-        when(userRepository.save(any(User.class))).thenReturn(User.create(EMAIL, HASH));
+        when(userRepository.save(any(User.class))).thenReturn(User.create(EMAIL, HASH, DISPLAY_NAME, FIXED_CLOCK));
 
-        useCase.execute(new RegisterUserInput(EMAIL, PASSWORD));
+        useCase.execute(new RegisterUserInput(EMAIL, PASSWORD, DISPLAY_NAME));
 
         verify(passwordEncoder).encode(PASSWORD);
     }

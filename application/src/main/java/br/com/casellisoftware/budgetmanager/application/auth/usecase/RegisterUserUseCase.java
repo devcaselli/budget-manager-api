@@ -8,6 +8,8 @@ import br.com.casellisoftware.budgetmanager.domain.user.User;
 import br.com.casellisoftware.budgetmanager.domain.user.UserRepository;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.UserAlreadyExistsException;
 
+import java.time.Clock;
+
 /**
  * Registers a new user.
  *
@@ -22,10 +24,12 @@ public class RegisterUserUseCase implements RegisterUserBoundary {
 
     private final UserRepository userRepository;
     private final PasswordEncoderPort passwordEncoder;
+    private final Clock clock;
 
-    public RegisterUserUseCase(UserRepository userRepository, PasswordEncoderPort passwordEncoder) {
+    public RegisterUserUseCase(UserRepository userRepository, PasswordEncoderPort passwordEncoder, Clock clock) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.clock = clock;
     }
 
     @Override
@@ -38,7 +42,7 @@ public class RegisterUserUseCase implements RegisterUserBoundary {
         }
 
         String passwordHash = passwordEncoder.encode(input.rawPassword());
-        User user = User.create(input.email(), passwordHash);
+        User user = User.create(input.email(), passwordHash, input.displayName(), clock);
         User saved = userRepository.save(user);
 
         return new UserOutput(saved.getId(), saved.getEmail(), saved.getCreatedAt());

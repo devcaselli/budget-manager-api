@@ -42,25 +42,26 @@ class JwtTokenGeneratorTest {
         stubEncoder("signed-token");
         ArgumentCaptor<JwtEncoderParameters> captor = ArgumentCaptor.forClass(JwtEncoderParameters.class);
 
-        generator.generate(USER_ID, EMAIL);
+        generator.generate(USER_ID, EMAIL, null);
 
         verify(jwtEncoder).encode(captor.capture());
         String jti = captor.getValue().getClaims().getId();
         assertThat(jti).isNotNull();
-        assertThat(UUID.fromString(jti)).isInstanceOf(UUID.class); // valid UUID — no exception
+        UUID parsed = UUID.fromString(jti); // valid UUID — throws if malformed
+        assertThat(parsed).isInstanceOf(UUID.class);
     }
 
     @Test
     void generate_jtiIsUniquePerCall() {
         stubEncoder("token-1");
         ArgumentCaptor<JwtEncoderParameters> captor1 = ArgumentCaptor.forClass(JwtEncoderParameters.class);
-        generator.generate(USER_ID, EMAIL);
+        generator.generate(USER_ID, EMAIL, null);
         verify(jwtEncoder).encode(captor1.capture());
         String jti1 = captor1.getValue().getClaims().getId();
 
         stubEncoder("token-2");
         ArgumentCaptor<JwtEncoderParameters> captor2 = ArgumentCaptor.forClass(JwtEncoderParameters.class);
-        generator.generate(USER_ID, EMAIL);
+        generator.generate(USER_ID, EMAIL, null);
         verify(jwtEncoder, org.mockito.Mockito.times(2)).encode(captor2.capture());
         String jti2 = captor2.getValue().getClaims().getId();
 
@@ -71,11 +72,79 @@ class JwtTokenGeneratorTest {
     void generate_returnsCorrectTokenOutput() {
         stubEncoder("signed-token");
 
-        TokenOutput output = generator.generate(USER_ID, EMAIL);
+        TokenOutput output = generator.generate(USER_ID, EMAIL, null);
 
         assertThat(output.accessToken()).isEqualTo("signed-token");
         assertThat(output.tokenType()).isEqualTo("Bearer");
         assertThat(output.expiresIn()).isEqualTo(EXP_SECS);
+    }
+
+    // -----------------------------------------------------------------------
+    // A5 — "name" claim: present when displayName is set, omitted when null/blank
+    // -----------------------------------------------------------------------
+
+    @Test
+    void generate_displayNamePresent_includesNameClaim() {
+        stubEncoder("signed-token");
+        ArgumentCaptor<JwtEncoderParameters> captor = ArgumentCaptor.forClass(JwtEncoderParameters.class);
+
+        generator.generate(USER_ID, EMAIL, "Ada Lovelace");
+
+        verify(jwtEncoder).encode(captor.capture());
+        String nameClaim = captor.getValue().getClaims().getClaim("name");
+        assertThat(nameClaim).isEqualTo("Ada Lovelace");
+    }
+
+    @Test
+    void generate_displayNamePresent_returnsItInTokenOutput() {
+        stubEncoder("signed-token");
+
+        TokenOutput output = generator.generate(USER_ID, EMAIL, "Ada Lovelace");
+
+        assertThat(output.displayName()).isEqualTo("Ada Lovelace");
+    }
+
+    @Test
+    void generate_displayNameNull_omitsNameClaimEntirely_tokenStillValid() {
+        stubEncoder("signed-token");
+        ArgumentCaptor<JwtEncoderParameters> captor = ArgumentCaptor.forClass(JwtEncoderParameters.class);
+
+        TokenOutput output = generator.generate(USER_ID, EMAIL, null);
+
+        verify(jwtEncoder).encode(captor.capture());
+        // Claim must be entirely absent — not "name": null and not "name": "" —
+        // so containsKey against the raw claims map is the correct assertion here,
+        // not a null-value check.
+        assertThat(captor.getValue().getClaims().getClaims()).doesNotContainKey("name");
+        assertThat(output.accessToken()).isEqualTo("signed-token");
+        assertThat(output.displayName()).isNull();
+    }
+
+    @Test
+    void generate_displayNameBlank_omitsNameClaimEntirely() {
+        stubEncoder("signed-token");
+        ArgumentCaptor<JwtEncoderParameters> captor = ArgumentCaptor.forClass(JwtEncoderParameters.class);
+
+        generator.generate(USER_ID, EMAIL, "   ");
+
+        verify(jwtEncoder).encode(captor.capture());
+        assertThat(captor.getValue().getClaims().getClaims()).doesNotContainKey("name");
+    }
+
+    @Test
+    void generate_displayNamePresent_doesNotAffectOtherStandardClaims() {
+        stubEncoder("signed-token");
+        ArgumentCaptor<JwtEncoderParameters> captor = ArgumentCaptor.forClass(JwtEncoderParameters.class);
+
+        generator.generate(USER_ID, EMAIL, "Ada Lovelace");
+
+        verify(jwtEncoder).encode(captor.capture());
+        var claims = captor.getValue().getClaims();
+        String emailClaim = claims.getClaim("email");
+        String issuerClaim = claims.getClaim("iss");
+        assertThat(claims.getSubject()).isEqualTo(USER_ID);
+        assertThat(issuerClaim).isEqualTo(ISSUER);
+        assertThat(emailClaim).isEqualTo(EMAIL);
     }
 
     private void stubEncoder(String tokenValue) {
