@@ -2,8 +2,10 @@ package br.com.casellisoftware.budgetmanager.email.template;
 
 import org.springframework.web.util.HtmlUtils;
 
+import java.net.URI;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -38,6 +40,14 @@ import java.util.regex.Pattern;
 public final class EmailTemplateRenderer {
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([a-zA-Z0-9_]+)}");
+
+    // Allowlisted URL schemes for renderCtaButton. "http" is kept alongside "https" (not just
+    // for completeness) because app.resend.app-base-url is configured as plain http://localhost:3000
+    // for local dev/test (see infra/src/test/resources/application.yaml and
+    // application-dev.yaml's APP_RESEND_APP_BASE_URL) — rejecting http would break every CTA
+    // link rendered outside prod. Anything else — most notably "javascript:" and "data:", which
+    // execute in the recipient's mail client when clicked/rendered — is rejected.
+    private static final Set<String> ALLOWED_CTA_URL_SCHEMES = Set.of("https", "http");
 
     private static final String SHELL_TEMPLATE = """
             <!DOCTYPE html>
@@ -215,13 +225,37 @@ public final class EmailTemplateRenderer {
      * deletion confirmation — gets consistent styling and guaranteed escaping of both the
      * visible label and the {@code href} value.</p>
      *
+     * <p><b>Security — URL scheme is validated, not just escaped.</b> {@link HtmlUtils#htmlEscape}
+     * (applied by {@link #render}) prevents quote-breakout of the {@code href} attribute, but it
+     * does nothing to stop a syntactically valid-looking {@code javascript:} or {@code data:} URI
+     * from being rendered intact into {@code href} — those execute in the recipient's mail client
+     * when the button is clicked (or, for some {@code data:} payloads, on render). {@code ctaUrl}
+     * is internal-only today, but callers are expected to eventually build it from
+     * {@code app.resend.app-base-url} config (Sword & Shield C2 password reset); this validation
+     * fails loudly now rather than depending on every future caller getting that right. Only
+     * {@code https://} and {@code http://} are allowlisted — see {@link #ALLOWED_CTA_URL_SCHEMES}
+     * for why {@code http} is kept.</p>
+     *
      * @param label visible button text
-     * @param url   link target
+     * @param url   link target; must be an absolute {@code http(s)} URL
      * @return an HTML fragment containing the styled button
+     * @throws IllegalArgumentException if {@code url} is not a valid URI, or its scheme is not
+     *                                   in {@link #ALLOWED_CTA_URL_SCHEMES}
      */
     public static String renderCtaButton(String label, String url) {
         Objects.requireNonNull(label, "label must not be null");
         Objects.requireNonNull(url, "url must not be null");
+        String scheme;
+        try {
+            scheme = URI.create(url).getScheme();
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("CTA url is not a valid URI: " + url, e);
+        }
+        if (scheme == null || !ALLOWED_CTA_URL_SCHEMES.contains(scheme.toLowerCase(java.util.Locale.ROOT))) {
+            throw new IllegalArgumentException(
+                    "CTA url scheme is not allowed (expected one of " + ALLOWED_CTA_URL_SCHEMES
+                            + "): " + url);
+        }
         return render(CTA_BUTTON_TEMPLATE, Map.of("label", label, "url", url));
     }
 }

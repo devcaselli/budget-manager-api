@@ -189,6 +189,84 @@ class EmailTemplateRendererTest {
                 .contains("https://example.test/x?a=1&amp;b=2");
     }
 
+    // ---- CTA button: URL scheme allowlist (MAJOR fix, Opus review of Tema A) ----
+    // htmlEscape alone stops attribute quote-breakout but does nothing to stop a syntactically
+    // valid javascript:/data: URI from landing intact in href, where it executes on click (or
+    // render, for some data: payloads) in the recipient's mail client. These tests prove the
+    // scheme allowlist actually rejects those, not just that escaping still runs.
+
+    @Test
+    void renderCtaButton_httpsUrl_rendersNormally() {
+        String fragment = EmailTemplateRenderer.renderCtaButton("Confirm", "https://budgetmanager.test/verify?t=abc");
+
+        assertThat(fragment).contains("href=\"https://budgetmanager.test/verify?t=abc\"");
+    }
+
+    @Test
+    void renderCtaButton_httpUrl_rendersNormally() {
+        // http is intentionally allowlisted alongside https because app.resend.app-base-url is
+        // plain http://localhost:3000 in local dev/test config.
+        String fragment = EmailTemplateRenderer.renderCtaButton("Confirm", "http://localhost:3000/verify?t=abc");
+
+        assertThat(fragment).contains("href=\"http://localhost:3000/verify?t=abc\"");
+    }
+
+    @Test
+    void renderCtaButton_javascriptScheme_throwsIllegalArgumentException() {
+        assertThatThrownBy(() -> EmailTemplateRenderer.renderCtaButton(
+                "Click me", "javascript:alert(document.cookie)"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("scheme");
+    }
+
+    @Test
+    void renderCtaButton_dataScheme_throwsIllegalArgumentException() {
+        // This particular payload contains characters (<, >, spaces via the HTML tag) that are
+        // illegal in a URI at all, so java.net.URI itself rejects it before renderCtaButton's
+        // scheme check ever runs — it fails via the "not a valid URI" branch rather than the
+        // "scheme not allowed" branch. Both are IllegalArgumentException; either way the
+        // javascript-executing/HTML-injecting data: URI is never rendered into href. The
+        // scheme-specifically-rejected case (a well-formed data: URI) is covered by
+        // renderCtaButton_wellFormedDataScheme_throwsIllegalArgumentException below.
+        assertThatThrownBy(() -> EmailTemplateRenderer.renderCtaButton(
+                "Click me", "data:text/html,<script>alert(1)</script>"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void renderCtaButton_wellFormedDataScheme_throwsIllegalArgumentExceptionForScheme() {
+        // A data: URI with no illegal characters IS a syntactically valid java.net.URI, so this
+        // one reaches and is rejected by the scheme allowlist check specifically — proving that
+        // check (not just URI.create's own validation) is what stands between an attacker and a
+        // rendered data: href.
+        assertThatThrownBy(() -> EmailTemplateRenderer.renderCtaButton(
+                "Click me", "data:text/plain;base64,aGVsbG8="))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("scheme");
+    }
+
+    @Test
+    void renderCtaButton_ftpScheme_throwsIllegalArgumentException() {
+        assertThatThrownBy(() -> EmailTemplateRenderer.renderCtaButton(
+                "Click me", "ftp://example.test/file"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("scheme");
+    }
+
+    @Test
+    void renderCtaButton_schemeRelativeUrl_throwsIllegalArgumentException() {
+        // No scheme at all (protocol-relative / relative path) must also be rejected, not
+        // silently allowed through as "no scheme means safe".
+        assertThatThrownBy(() -> EmailTemplateRenderer.renderCtaButton("Click me", "//evil.example/x"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void renderCtaButton_malformedUri_throwsIllegalArgumentException() {
+        assertThatThrownBy(() -> EmailTemplateRenderer.renderCtaButton("Click me", "http://[::not-valid"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     // ---- renderWithFragments: escaped values + pre-rendered raw fragments in one pass ----
 
     @Test
