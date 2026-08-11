@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
@@ -140,5 +141,82 @@ class ResendEmailClientTest {
                 .hasRootCauseInstanceOf(SocketTimeoutException.class);
 
         server.verify();
+    }
+
+    // ---- MAJOR fix (Opus review of Tema A): malformed Resend response must not escape as a
+    // raw, uncaught RuntimeException. The review's underlying concern — HttpMessageNotReadableException
+    // / HttpMessageConversionException are NOT subtypes of RestClientException, so a naive
+    // catch (RestClientException) could miss them — is real. Empirically (these two tests), on
+    // this Spring version RestClient's own readWithMessageConverters step wraps that exception in
+    // a plain RestClientException before it reaches ResendEmailClient, so the EXISTING
+    // catch (RestClientException e) clause already handles this specific case; the new
+    // catch (RuntimeException e) clause is defense-in-depth for any other RuntimeException that is
+    // not RestClientException-derived at all (e.g. thrown by a custom interceptor or converter).
+    // BestEffortEmailSender (A9) only swallows EmailSendException by design, so any completely
+    // uncaught RuntimeException here would still take down the caller's whole business operation
+    // — exactly what A9's never-fail policy exists to prevent — which is why the outer
+    // catch (RuntimeException e) stays even though it is not exercised by these two tests. ----
+
+    @Test
+    void send_onMalformedJsonResponseBody_throwsEmailSendExceptionInsteadOfPropagatingRaw() {
+        // A response body that is syntactically invalid JSON forces Spring's real Jackson message
+        // converter to throw HttpMessageNotReadableException (wrapping Jackson's own
+        // StreamReadException as its cause) while deserializing into SendEmailResponse.
+        // RestClient's readWithMessageConverters wraps THAT in a plain RestClientException before
+        // ResendEmailClient sees it. Asserting getCause() is HttpMessageNotReadableException (one
+        // level up from EmailSendException's RestClientException cause) proves the real
+        // Jackson/Spring conversion failure is what triggered this, not a fabricated/mocked one —
+        // and that it reaches the caller as EmailSendException rather than escaping raw.
+        server.expect(once(), requestTo(BASE_URL + "/emails"))
+                .andRespond(withSuccess("{not valid json", MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> client.send(new SendEmailCommand("user@example.com", "Subject", "<p>hi</p>")))
+                .isInstanceOf(EmailSendException.class)
+                .hasMessageContaining("conversion")
+                .cause()
+                .hasCauseInstanceOf(HttpMessageNotReadableException.class);
+
+        server.verify();
+    }
+
+    @Test
+    void send_onResponseBodyWithWrongShape_throwsEmailSendException() {
+        // A well-formed JSON array where an object is expected also produces a message-conversion
+        // failure (HttpMessageNotReadableException wrapping Jackson's MismatchedInputException),
+        // exercising the same malformed-response path from a different angle. Confirms it is
+        // translated to EmailSendException rather than propagating the raw conversion exception
+        // (which is not an EmailSendException, and would bypass BestEffortEmailSender's narrow
+        // catch).
+        server.expect(once(), requestTo(BASE_URL + "/emails"))
+                .andRespond(withSuccess("[1,2,3]", MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> client.send(new SendEmailCommand("user@example.com", "Subject", "<p>hi</p>")))
+                .isInstanceOf(EmailSendException.class)
+                .hasMessageContaining("conversion")
+                .cause()
+                .hasCauseInstanceOf(HttpMessageNotReadableException.class);
+
+        server.verify();
+    }
+
+    @Test
+    void send_onNonRestClientRuntimeExceptionDuringSend_throwsEmailSendException() {
+        // Direct proof of the new, previously-missing catch (RuntimeException e) clause itself:
+        // a RestClient built with a custom interceptor that throws a plain (non-RestClientException)
+        // RuntimeException before any HTTP interaction happens. Before this fix, this exception
+        // was not RestClientResponseException, not RestClientException, and would have propagated
+        // out of ResendEmailClient.send(...) uncaught — which BestEffortEmailSender (A9) does NOT
+        // swallow, by design, taking the whole business operation down with it.
+        RestClient.Builder brokenBuilder = RestClient.builder()
+                .baseUrl(BASE_URL)
+                .requestInterceptor((request, body, execution) -> {
+                    throw new IllegalStateException("boom: not a RestClientException at all");
+                });
+        ResendEmailClient brokenClient = new ResendEmailClient(brokenBuilder.build(), FROM_ADDRESS);
+
+        assertThatThrownBy(() -> brokenClient.send(new SendEmailCommand("user@example.com", "Subject", "<p>hi</p>")))
+                .isInstanceOf(EmailSendException.class)
+                .hasMessageContaining("unexpectedly")
+                .hasCauseInstanceOf(IllegalStateException.class);
     }
 }

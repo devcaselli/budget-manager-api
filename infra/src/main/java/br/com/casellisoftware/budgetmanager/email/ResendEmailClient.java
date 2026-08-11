@@ -52,13 +52,33 @@ public class ResendEmailClient implements EmailPort {
                 throw new EmailSendException("Resend POST /emails returned no id for recipient=" + command.to());
             }
             log.debug("Email sent via Resend (id={}, to={})", response.id(), command.to());
+        } catch (EmailSendException e) {
+            // Rethrow as-is: this is our own signal (e.g. the "no id in response" check above),
+            // already in its final, caller-facing shape. Must be caught ahead of the broad
+            // catch (RuntimeException e) below, or it would get needlessly re-wrapped in another
+            // EmailSendException with a misleading "failed unexpectedly" message and a lost
+            // original message/stacktrace shape.
+            throw e;
         } catch (RestClientResponseException e) {
             throw new EmailSendException(
                     "Resend POST /emails failed with status=" + e.getStatusCode().value()
                             + " for recipient=" + command.to(), e);
         } catch (RestClientException e) {
+            // Also covers response-body conversion failures (malformed/unexpected JSON from
+            // Resend): RestClient's readWithMessageConverters wraps HttpMessageNotReadableException
+            // in a plain RestClientException before it reaches here, so this clause already catches
+            // that case (verified empirically via send_onMalformedJsonResponseBody... below).
             throw new EmailSendException(
-                    "Resend POST /emails failed (network/timeout) for recipient=" + command.to(), e);
+                    "Resend POST /emails failed (network/timeout/conversion) for recipient=" + command.to(), e);
+        } catch (RuntimeException e) {
+            // Defense-in-depth: catches anything NOT a RestClientException that RestClient's
+            // .retrieve()/.body(...) pipeline could still throw. BestEffortEmailSender (Sword &
+            // Shield A9) only swallows EmailSendException by design — anything else takes down the
+            // caller's whole business operation, which is exactly what A9's never-fail policy
+            // exists to prevent. Translating every unexpected RuntimeException here keeps that
+            // policy intact even for failure modes outside RestClientException's hierarchy.
+            throw new EmailSendException(
+                    "Resend POST /emails failed unexpectedly for recipient=" + command.to(), e);
         }
     }
 
