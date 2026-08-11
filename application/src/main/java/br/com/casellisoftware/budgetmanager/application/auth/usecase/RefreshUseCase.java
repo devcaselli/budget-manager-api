@@ -43,7 +43,11 @@ public class RefreshUseCase implements RefreshBoundary {
         // the user must re-login — acceptable trade-off over allowing reuse.
         refreshTokenPort.delete(input.refreshToken());
 
-        TokenOutput accessTokenOutput = tokenGenerator.generate(data.userId(), data.email());
+        // RefreshTokenData does not carry displayName (see RefreshTokenPort javadoc) —
+        // enriching the refresh-token record to avoid this is out of scope for Sword &
+        // Shield A5. The re-issued access token and response omit the "name" claim/field
+        // on refresh; the client already has it from the original /auth/token response.
+        TokenOutput accessTokenOutput = tokenGenerator.generate(data.userId(), data.email(), null);
 
         String newRefreshToken = UUID.randomUUID().toString();
         Instant newRefreshExpiry = Instant.now().plusSeconds(refreshExpirationSeconds);
@@ -54,7 +58,8 @@ public class RefreshUseCase implements RefreshBoundary {
                 accessTokenOutput.tokenType(),
                 accessTokenOutput.expiresIn(),
                 newRefreshToken,
-                refreshExpirationSeconds
+                refreshExpirationSeconds,
+                accessTokenOutput.displayName()
         );
     }
 }

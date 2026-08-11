@@ -116,7 +116,7 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
         return new AuthenticateUserUseCase(
                 userRepository,
                 new BCryptPasswordEncoderAdapter(),
-                (userId, email) -> new TokenOutput("access-token", "Bearer", 900, null, 0),
+                (userId, email, displayName) -> new TokenOutput("access-token", "Bearer", 900, null, 0, displayName),
                 refreshTokenRepository,
                 604_800L
         );
@@ -130,6 +130,9 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
 
         assertThat(result.accessToken()).isEqualTo("access-token");
         assertThat(result.refreshToken()).isNotBlank();
+        // Sword & Shield A5: a legacy user with displayName=null must not surface a
+        // fabricated or empty name — the token output carries null straight through.
+        assertThat(result.displayName()).isNull();
 
         // Prove the refresh token was actually persisted through the real
         // RefreshTokenRepositoryImpl, not just returned in-memory — the full

@@ -50,8 +50,8 @@ class RefreshUseCaseTest {
     void execute_validRefreshToken_returnsNewTokenPair() {
         when(refreshTokenPort.findByToken(OLD_REFRESH))
                 .thenReturn(Optional.of(new RefreshTokenData(USER_ID, EMAIL)));
-        when(tokenGenerator.generate(USER_ID, EMAIL))
-                .thenReturn(new TokenOutput("new-access", "Bearer", 900, null, 0));
+        when(tokenGenerator.generate(USER_ID, EMAIL, null))
+                .thenReturn(new TokenOutput("new-access", "Bearer", 900, null, 0, null));
 
         TokenOutput result = useCase.execute(new RefreshTokenInput(OLD_REFRESH));
 
@@ -69,8 +69,8 @@ class RefreshUseCaseTest {
     void execute_validRefreshToken_deletesOldTokenBeforeIssuingNew() {
         when(refreshTokenPort.findByToken(OLD_REFRESH))
                 .thenReturn(Optional.of(new RefreshTokenData(USER_ID, EMAIL)));
-        when(tokenGenerator.generate(USER_ID, EMAIL))
-                .thenReturn(new TokenOutput("access", "Bearer", 900, null, 0));
+        when(tokenGenerator.generate(USER_ID, EMAIL, null))
+                .thenReturn(new TokenOutput("access", "Bearer", 900, null, 0, null));
 
         useCase.execute(new RefreshTokenInput(OLD_REFRESH));
 
@@ -81,8 +81,8 @@ class RefreshUseCaseTest {
     void execute_validRefreshToken_savesNewRefreshToken() {
         when(refreshTokenPort.findByToken(OLD_REFRESH))
                 .thenReturn(Optional.of(new RefreshTokenData(USER_ID, EMAIL)));
-        when(tokenGenerator.generate(USER_ID, EMAIL))
-                .thenReturn(new TokenOutput("access", "Bearer", 900, null, 0));
+        when(tokenGenerator.generate(USER_ID, EMAIL, null))
+                .thenReturn(new TokenOutput("access", "Bearer", 900, null, 0, null));
 
         useCase.execute(new RefreshTokenInput(OLD_REFRESH));
 
@@ -94,8 +94,8 @@ class RefreshUseCaseTest {
     void execute_validRefreshToken_newRefreshTokenIsUuid() {
         when(refreshTokenPort.findByToken(OLD_REFRESH))
                 .thenReturn(Optional.of(new RefreshTokenData(USER_ID, EMAIL)));
-        when(tokenGenerator.generate(USER_ID, EMAIL))
-                .thenReturn(new TokenOutput("access", "Bearer", 900, null, 0));
+        when(tokenGenerator.generate(USER_ID, EMAIL, null))
+                .thenReturn(new TokenOutput("access", "Bearer", 900, null, 0, null));
         ArgumentCaptor<String> tokenCaptor = ArgumentCaptor.forClass(String.class);
 
         useCase.execute(new RefreshTokenInput(OLD_REFRESH));
@@ -123,7 +123,7 @@ class RefreshUseCaseTest {
         assertThatThrownBy(() -> useCase.execute(new RefreshTokenInput(OLD_REFRESH)))
                 .isInstanceOf(InvalidCredentialsException.class);
 
-        verify(tokenGenerator, never()).generate(any(), any());
+        verify(tokenGenerator, never()).generate(any(), any(), any());
         verify(refreshTokenPort, never()).save(any(), any(), any(), any());
         verify(refreshTokenPort, never()).delete(anyString());
     }

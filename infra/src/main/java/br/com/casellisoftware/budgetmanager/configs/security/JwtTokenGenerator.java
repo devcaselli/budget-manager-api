@@ -32,26 +32,33 @@ public class JwtTokenGenerator implements TokenGeneratorPort {
     }
 
     @Override
-    public TokenOutput generate(String userId, String email) {
+    public TokenOutput generate(String userId, String email, String displayName) {
         Instant now = Instant.now();
         Instant expiresAt = now.plusSeconds(expirationSeconds);
 
         JwsHeader header = JwsHeader.with(SignatureAlgorithm.RS256).build();
 
-        JwtClaimsSet claims = JwtClaimsSet.builder()
+        JwtClaimsSet.Builder claimsBuilder = JwtClaimsSet.builder()
                 .issuer(issuer)
                 .subject(userId)
                 .issuedAt(now)
                 .expiresAt(expiresAt)
                 .id(UUID.randomUUID().toString())
                 .claim("email", email)
-                .audience(List.of(issuer))
-                .build();
+                .audience(List.of(issuer));
 
-        String tokenValue = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+        // Standard OIDC "name" claim. Omitted entirely (not "name": null / "") when the
+        // user has no display name yet — e.g. legacy accounts backfilled pre-Sword&Shield
+        // with displayName=null (see User A2). A missing claim is the idiomatic JWT
+        // representation of "no value"; the frontend must treat its absence as "no name set".
+        if (displayName != null && !displayName.isBlank()) {
+            claimsBuilder.claim("name", displayName);
+        }
+
+        String tokenValue = jwtEncoder.encode(JwtEncoderParameters.from(header, claimsBuilder.build())).getTokenValue();
 
         // refreshToken and refreshExpiresIn are populated by the use case layer,
         // not here — this generator is responsible only for the JWT access token.
-        return new TokenOutput(tokenValue, "Bearer", expirationSeconds, null, 0);
+        return new TokenOutput(tokenValue, "Bearer", expirationSeconds, null, 0, displayName);
     }
 }
