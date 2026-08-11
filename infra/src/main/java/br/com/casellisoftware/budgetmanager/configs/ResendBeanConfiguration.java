@@ -1,5 +1,6 @@
 package br.com.casellisoftware.budgetmanager.configs;
 
+import br.com.casellisoftware.budgetmanager.application.email.BestEffortEmailSender;
 import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailPort;
 import br.com.casellisoftware.budgetmanager.configs.properties.ResendProperties;
 import br.com.casellisoftware.budgetmanager.email.ResendEmailClient;
@@ -52,5 +53,16 @@ public class ResendBeanConfiguration {
                 .build();
 
         return new ResendEmailClient(restClient, properties.fromAddress());
+    }
+
+    /**
+     * Best-effort wrapper around {@link EmailPort} (task A9) — future use cases (B4
+     * verification email, C2 reset email, E1 deletion-warning email) should inject this
+     * instead of {@link EmailPort} directly, so the "never fail the operation because
+     * email delivery failed" policy stays in one place.
+     */
+    @Bean
+    public BestEffortEmailSender bestEffortEmailSender(EmailPort emailPort) {
+        return new BestEffortEmailSender(emailPort);
     }
 }
