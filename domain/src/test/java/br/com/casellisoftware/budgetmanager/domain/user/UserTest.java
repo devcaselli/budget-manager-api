@@ -6,11 +6,13 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class UserTest {
 
@@ -164,6 +166,57 @@ class UserTest {
         assertThat(updated.isEmailVerified()).isTrue();
         assertThat(updated.getTotpSecret()).isEqualTo("secret");
         assertThat(updated.getRecoveryCodeHashes()).containsExactly("h1");
+    }
+
+    // -----------------------------------------------------------------------
+    // recoveryCodeHashes immutability (MAJOR fix, Opus review of Tema A)
+    //
+    // Proven auth-bypass primitive: recoveryCodeHashes backs 2FA recovery codes
+    // (Tema D). If the list is stored/returned by reference, an attacker path or a
+    // careless caller can inject a recovery-code hash into the aggregate's internal
+    // state after construction, without going through any domain invariant.
+    // -----------------------------------------------------------------------
+
+    @Test
+    void constructor_mutatingOriginalListAfterConstruction_doesNotAffectInternalState() {
+        List<String> original = new ArrayList<>(List.of("hash1", "hash2"));
+        User user = new User("id-1", "user@example.com", "hash", LocalDateTime.now(),
+                null, false, null, original);
+
+        original.add("injected-hash");
+        original.remove("hash1");
+
+        assertThat(user.getRecoveryCodeHashes()).containsExactly("hash1", "hash2");
+    }
+
+    @Test
+    void getRecoveryCodeHashes_returnedListIsUnmodifiable() {
+        User user = new User("id-1", "user@example.com", "hash", LocalDateTime.now(),
+                null, false, null, List.of("hash1"));
+
+        assertThatThrownBy(() -> user.getRecoveryCodeHashes().add("injected-hash"))
+                .isInstanceOf(UnsupportedOperationException.class);
+        // Confirm the attempted injection did not silently succeed either way.
+        assertThat(user.getRecoveryCodeHashes()).containsExactly("hash1");
+    }
+
+    @Test
+    void constructor_nullRecoveryCodeHashes_staysNull() {
+        User user = new User("id-1", "user@example.com", "hash", LocalDateTime.now(),
+                null, false, null, null);
+
+        assertThat(user.getRecoveryCodeHashes()).isNull();
+    }
+
+    @Test
+    void withRecoveryCodeHashes_mutatingOriginalListAfterCall_doesNotAffectInternalState() {
+        User original = User.create("user@example.com", "hash", null, FIXED_CLOCK);
+        List<String> hashes = new ArrayList<>(List.of("hash1"));
+
+        User updated = original.withRecoveryCodeHashes(hashes);
+        hashes.add("injected-hash");
+
+        assertThat(updated.getRecoveryCodeHashes()).containsExactly("hash1");
     }
 
     // -----------------------------------------------------------------------

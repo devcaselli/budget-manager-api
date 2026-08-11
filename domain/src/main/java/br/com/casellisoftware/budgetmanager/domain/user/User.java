@@ -31,7 +31,7 @@ public final class User {
         this.displayName = displayName;
         this.emailVerified = emailVerified;
         this.totpSecret = totpSecret;
-        this.recoveryCodeHashes = recoveryCodeHashes;
+        this.recoveryCodeHashes = recoveryCodeHashes == null ? null : List.copyOf(recoveryCodeHashes);
     }
 
     public static User create(String email, String passwordHash, String displayName, Clock clock) {
