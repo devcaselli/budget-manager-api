@@ -112,22 +112,29 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
     // (b) Can authenticate through the real use case despite the nulls
     // -----------------------------------------------------------------------
 
-    @Test
-    void legacyUser_authenticatesSuccessfully_despiteNullDisplayNameAndUnverifiedEmail() {
-        insertLegacyDocument();
-
-        AuthenticateUserUseCase useCase = new AuthenticateUserUseCase(
+    private AuthenticateUserUseCase newAuthenticateUseCase() {
+        return new AuthenticateUserUseCase(
                 userRepository,
                 new BCryptPasswordEncoderAdapter(),
                 (userId, email) -> new TokenOutput("access-token", "Bearer", 900, null, 0),
                 refreshTokenRepository,
                 604_800L
         );
+    }
 
-        TokenOutput result = useCase.execute(new AuthInput(LEGACY_EMAIL, RAW_PASSWORD));
+    @Test
+    void legacyUser_authenticatesSuccessfully_despiteNullDisplayNameAndUnverifiedEmail() {
+        insertLegacyDocument();
+
+        TokenOutput result = newAuthenticateUseCase().execute(new AuthInput(LEGACY_EMAIL, RAW_PASSWORD));
 
         assertThat(result.accessToken()).isEqualTo("access-token");
         assertThat(result.refreshToken()).isNotBlank();
+
+        // Prove the refresh token was actually persisted through the real
+        // RefreshTokenRepositoryImpl, not just returned in-memory — the full
+        // authenticate path, not only the access-token half, works for a legacy user.
+        assertThat(refreshTokenRepository.findByToken(result.refreshToken())).isPresent();
 
         // The property under test: emailVerified=false and displayName=null did not
         // block login. If AuthenticateUserUseCase (or anything it calls) ever starts
@@ -141,13 +148,7 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
     void legacyUser_wrongPassword_stillThrowsInvalidCredentials_notBlockedByNullFields() {
         insertLegacyDocument();
 
-        AuthenticateUserUseCase useCase = new AuthenticateUserUseCase(
-                userRepository,
-                new BCryptPasswordEncoderAdapter(),
-                (userId, email) -> new TokenOutput("access-token", "Bearer", 900, null, 0),
-                refreshTokenRepository,
-                604_800L
-        );
+        AuthenticateUserUseCase useCase = newAuthenticateUseCase();
 
         // Sanity check: failure here must come from the wrong password, not from an
         // NPE or exception caused by the legacy document's null fields.
