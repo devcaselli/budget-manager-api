@@ -12,6 +12,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -27,6 +31,9 @@ class RegisterUserUseCaseTest {
     private static final String PASSWORD = "secret123";
     private static final String HASH     = "$2a$12$hashedvalue";
 
+    private static final Clock FIXED_CLOCK =
+            Clock.fixed(Instant.parse("2026-08-11T10:00:00Z"), ZoneOffset.UTC);
+
     @Mock private UserRepository userRepository;
     @Mock private PasswordEncoderPort passwordEncoder;
 
@@ -34,7 +41,7 @@ class RegisterUserUseCaseTest {
 
     @BeforeEach
     void setUp() {
-        useCase = new RegisterUserUseCase(userRepository, passwordEncoder);
+        useCase = new RegisterUserUseCase(userRepository, passwordEncoder, FIXED_CLOCK);
     }
 
     // -----------------------------------------------------------------------
@@ -45,7 +52,7 @@ class RegisterUserUseCaseTest {
     void execute_newEmail_createsAndReturnsUser() {
         when(userRepository.existsByEmail(EMAIL)).thenReturn(false);
         when(passwordEncoder.encode(PASSWORD)).thenReturn(HASH);
-        User saved = User.create(EMAIL, HASH);
+        User saved = User.create(EMAIL, HASH, null, FIXED_CLOCK);
         when(userRepository.save(any(User.class))).thenReturn(saved);
 
         UserOutput result = useCase.execute(new RegisterUserInput(EMAIL, PASSWORD));
@@ -114,7 +121,7 @@ class RegisterUserUseCaseTest {
     void execute_newEmail_passwordEncoderCalledExactlyOnce() {
         when(userRepository.existsByEmail(EMAIL)).thenReturn(false);
         when(passwordEncoder.encode(PASSWORD)).thenReturn(HASH);
-        when(userRepository.save(any(User.class))).thenReturn(User.create(EMAIL, HASH));
+        when(userRepository.save(any(User.class))).thenReturn(User.create(EMAIL, HASH, null, FIXED_CLOCK));
 
         useCase.execute(new RegisterUserInput(EMAIL, PASSWORD));
 

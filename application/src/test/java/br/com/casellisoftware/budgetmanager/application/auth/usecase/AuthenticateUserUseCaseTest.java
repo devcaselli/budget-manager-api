@@ -49,7 +49,7 @@ class AuthenticateUserUseCaseTest {
     }
 
     private User user() {
-        return new User(USER_ID, EMAIL, HASH, LocalDateTime.of(2026, 1, 1, 0, 0));
+        return new User(USER_ID, EMAIL, HASH, LocalDateTime.of(2026, 1, 1, 0, 0), null, false, null, null);
     }
 
     // -----------------------------------------------------------------------

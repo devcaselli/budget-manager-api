@@ -17,6 +17,10 @@ public interface UserPersistenceMapper {
         doc.setEmail(user.getEmail());
         doc.setPasswordHash(user.getPasswordHash());
         doc.setCreatedAt(user.getCreatedAt());
+        doc.setDisplayName(user.getDisplayName());
+        doc.setEmailVerified(user.isEmailVerified());
+        doc.setTotpSecret(user.getTotpSecret());
+        doc.setRecoveryCodeHashes(user.getRecoveryCodeHashes());
         return doc;
     }
 
@@ -28,7 +32,11 @@ public interface UserPersistenceMapper {
                 document.getId(),
                 document.getEmail(),
                 document.getPasswordHash(),
-                document.getCreatedAt()
+                document.getCreatedAt(),
+                document.getDisplayName(),
+                document.isEmailVerified(),
+                document.getTotpSecret(),
+                document.getRecoveryCodeHashes()
         );
     }
 }
