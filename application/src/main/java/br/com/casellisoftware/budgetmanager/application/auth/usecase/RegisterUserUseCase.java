@@ -42,9 +42,7 @@ public class RegisterUserUseCase implements RegisterUserBoundary {
         }
 
         String passwordHash = passwordEncoder.encode(input.rawPassword());
-        // displayName is not collected at registration yet (Sword & Shield A4 will add it);
-        // legacy and newly-registered users alike start with a null displayName until then.
-        User user = User.create(input.email(), passwordHash, null, clock);
+        User user = User.create(input.email(), passwordHash, input.displayName(), clock);
         User saved = userRepository.save(user);
 
         return new UserOutput(saved.getId(), saved.getEmail(), saved.getCreatedAt());
