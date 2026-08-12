@@ -5,12 +5,16 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshBou
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshTokenInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenRevocationPort;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailInput;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.UserAlreadyExistsException;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.AuthRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RefreshRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RegisterRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RegisterResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.TokenResponseDto;
+import br.com.casellisoftware.budgetmanager.rest.auth.dtos.VerifyEmailRequestDto;
+import br.com.casellisoftware.budgetmanager.rest.auth.dtos.VerifyEmailResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.mappers.AuthRestMapper;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +43,7 @@ public class AuthController {
     private final AuthenticateUserBoundary authenticateUserBoundary;
     private final RefreshBoundary refreshBoundary;
     private final TokenRevocationPort tokenRevocationPort;
+    private final VerifyEmailBoundary verifyEmailBoundary;
     private final AuthRestMapper authRestMapper;
 
     @PostMapping("/register")
@@ -85,6 +90,26 @@ public class AuthController {
                 refreshBoundary.execute(new RefreshTokenInput(body.refreshToken()))
         );
         return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Consumes a plaintext email-verification token (Sword &amp; Shield B5). Public
+     * endpoint — a just-registered user has no session yet, and the link may be opened
+     * in a browser with no active token.
+     *
+     * <p>Unknown, expired, already-consumed, and wrong-purpose tokens all surface as
+     * the same {@link br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException},
+     * handled centrally by {@link br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler}
+     * — this method has nothing case-specific to do beyond delegating.</p>
+     *
+     * <p><strong>Known gap:</strong> this endpoint is not yet covered by
+     * {@link br.com.casellisoftware.budgetmanager.configs.ratelimit.AuthRateLimitFilter}'s
+     * allowlist — rate-limiting wiring for it is Tema B8, not in scope here.</p>
+     */
+    @PostMapping("/verify-email")
+    public ResponseEntity<VerifyEmailResponseDto> verifyEmail(@Valid @RequestBody VerifyEmailRequestDto body) {
+        verifyEmailBoundary.execute(new VerifyEmailInput(body.token()));
+        return ResponseEntity.ok(new VerifyEmailResponseDto(true));
     }
 
     @PostMapping("/logout")

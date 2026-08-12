@@ -2,6 +2,7 @@ package br.com.casellisoftware.budgetmanager.application.auth.boundary;
 
 import br.com.casellisoftware.budgetmanager.domain.verification.TokenPurpose;
 
+import java.time.Instant;
 import java.util.Optional;
 
 /**
@@ -36,6 +37,19 @@ public interface VerificationTokenPort {
      *     is the document {@code @Id}).
      */
     Optional<VerificationTokenData> findByTokenHash(String tokenHash);
+
+    /**
+     * Marks the token identified by {@code tokenHash} as consumed, stamping
+     * {@code consumedAt}. Enforces single-use: once consumed, {@link #findByTokenHash}
+     * still returns the token (callers must check {@code consumedAt != null} themselves,
+     * same as they already must check {@code expiresAt}), but it can never be consumed
+     * again in a way that would silently overwrite an earlier {@code consumedAt}.
+     *
+     * <p>No-op if {@code tokenHash} does not exist — mirrors the dumb-adapter,
+     * caller-checks-existence convention used by {@code deleteAllByUserId} /
+     * {@code deleteByUserIdAndPurpose} above (Sword &amp; Shield B5, email verification).</p>
+     */
+    void markConsumed(String tokenHash, Instant consumedAt);
 
     /**
      * Deletes every verification token belonging to the given user, regardless of

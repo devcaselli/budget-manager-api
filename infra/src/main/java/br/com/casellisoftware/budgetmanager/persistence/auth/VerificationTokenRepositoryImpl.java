@@ -5,6 +5,7 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.Verificati
 import br.com.casellisoftware.budgetmanager.domain.verification.TokenPurpose;
 import lombok.RequiredArgsConstructor;
 
+import java.time.Instant;
 import java.util.Optional;
 
 @RequiredArgsConstructor
@@ -25,6 +26,21 @@ public class VerificationTokenRepositoryImpl implements VerificationTokenPort {
     @Override
     public Optional<VerificationTokenData> findByTokenHash(String tokenHash) {
         return mongoRepository.findByTokenHash(tokenHash).map(this::toData);
+    }
+
+    @Override
+    public void markConsumed(String tokenHash, Instant consumedAt) {
+        // No standalone partial-update method on VerificationTokenMongoRepository — save()
+        // already performs a full upsert keyed by tokenHash (the @Id), same convention as
+        // UserRepositoryImpl#save, so fetch-then-resave is the minimal extension rather than
+        // adding a new Spring Data derived-update method for a single field.
+        mongoRepository.findByTokenHash(tokenHash).ifPresent(document ->
+                mongoRepository.save(new VerificationTokenDocument(
+                        document.getTokenHash(),
+                        document.getUserId(),
+                        document.getPurpose(),
+                        document.getExpiresAt(),
+                        consumedAt)));
     }
 
     @Override

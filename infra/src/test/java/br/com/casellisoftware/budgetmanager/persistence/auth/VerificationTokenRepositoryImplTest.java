@@ -49,6 +49,30 @@ class VerificationTokenRepositoryImplTest extends AbstractMongoIntegrationTest {
     }
 
     // -----------------------------------------------------------------------
+    // markConsumed (Sword & Shield B5)
+    // -----------------------------------------------------------------------
+
+    @Test
+    void markConsumed_existingToken_setsConsumedAtAndPreservesOtherFields() {
+        repository.save(new VerificationTokenData(
+                TOKEN_HASH, USER_ID, TokenPurpose.EMAIL_VERIFICATION, EXPIRES_AT, null));
+        Instant consumedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+
+        repository.markConsumed(TOKEN_HASH, consumedAt);
+
+        VerificationTokenData found = repository.findByTokenHash(TOKEN_HASH).orElseThrow();
+        assertThat(found.consumedAt()).isEqualTo(consumedAt);
+        assertThat(found.userId()).isEqualTo(USER_ID);
+        assertThat(found.purpose()).isEqualTo(TokenPurpose.EMAIL_VERIFICATION);
+        assertThat(found.expiresAt()).isEqualTo(EXPIRES_AT);
+    }
+
+    @Test
+    void markConsumed_unknownTokenHash_noException() {
+        repository.markConsumed("unknown-hash", Instant.now()); // must not throw
+    }
+
+    // -----------------------------------------------------------------------
     // deleteAllByUserId
     // -----------------------------------------------------------------------
 

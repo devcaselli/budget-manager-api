@@ -1,6 +1,7 @@
 package br.com.casellisoftware.budgetmanager.application.auth.usecase;
 
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.PasswordEncoderPort;
+import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenHasher;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.UserOutput;
@@ -14,9 +15,6 @@ import br.com.casellisoftware.budgetmanager.domain.user.UserRepository;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.UserAlreadyExistsException;
 import br.com.casellisoftware.budgetmanager.domain.verification.TokenPurpose;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -113,7 +111,7 @@ public class RegisterUserUseCase implements RegisterUserBoundary {
      */
     private void issueVerificationTokenAndSendEmail(User user) {
         String plaintextToken = generatePlaintextToken();
-        String tokenHash = sha256Hex(plaintextToken);
+        String tokenHash = VerificationTokenHasher.sha256Hex(plaintextToken);
         Instant now = Instant.now(clock);
 
         verificationTokenPort.save(new VerificationTokenData(
@@ -129,21 +127,5 @@ public class RegisterUserUseCase implements RegisterUserBoundary {
         byte[] randomBytes = new byte[TOKEN_BYTES];
         secureRandom.nextBytes(randomBytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
-    }
-
-    private static String sha256Hex(String value) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(value.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder(digest.length * 2);
-            for (byte b : digest) {
-                hex.append(Character.forDigit((b >> 4) & 0xF, 16));
-                hex.append(Character.forDigit(b & 0xF, 16));
-            }
-            return hex.toString();
-        } catch (NoSuchAlgorithmException e) {
-            // SHA-256 is a mandatory JDK algorithm (JLS/JCA baseline) — cannot happen at runtime.
-            throw new IllegalStateException("SHA-256 unavailable", e);
-        }
     }
 }

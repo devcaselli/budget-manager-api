@@ -6,6 +6,9 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshBou
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenOutput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenRevocationPort;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailInput;
+import br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException;
 import br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler;
 import br.com.casellisoftware.budgetmanager.rest.auth.mappers.AuthRestMapperImpl;
 import org.junit.jupiter.api.Test;
@@ -17,6 +20,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -49,6 +55,9 @@ class AuthControllerTest {
 
     @MockitoBean
     private TokenRevocationPort tokenRevocationPort;
+
+    @MockitoBean
+    private VerifyEmailBoundary verifyEmailBoundary;
 
     private static final String TOKEN_BODY = """
             {"email":"user@example.com","password":"correct horse battery staple"}
@@ -83,5 +92,53 @@ class AuthControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").value("access-token"))
                 .andExpect(jsonPath("$.displayName").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    // -----------------------------------------------------------------------
+    // B5 — POST /auth/verify-email
+    // -----------------------------------------------------------------------
+
+    @Test
+    void verifyEmail_validToken_returnsOkWithEmailVerifiedTrue() throws Exception {
+        mockMvc.perform(post("/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"token":"a-valid-plaintext-token"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.emailVerified").value(true));
+
+        verify(verifyEmailBoundary).execute(eq(new VerifyEmailInput("a-valid-plaintext-token")));
+    }
+
+    @Test
+    void verifyEmail_blankToken_returns400ValidationError() throws Exception {
+        mockMvc.perform(post("/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"token":""}
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void verifyEmail_missingTokenField_returns400ValidationError() throws Exception {
+        mockMvc.perform(post("/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void verifyEmail_invalidOrExpiredToken_returns400WithGenericMessage() throws Exception {
+        doThrow(new InvalidOrExpiredTokenException()).when(verifyEmailBoundary).execute(any(VerifyEmailInput.class));
+
+        mockMvc.perform(post("/auth/verify-email")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"token":"unknown-or-expired-token"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Invalid or expired token"));
     }
 }

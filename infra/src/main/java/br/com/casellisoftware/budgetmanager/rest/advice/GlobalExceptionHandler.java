@@ -5,6 +5,7 @@ import br.com.casellisoftware.budgetmanager.domain.extrabudget.BulletNotInWallet
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.InvalidCredentialsException;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.UserNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException;
 import br.com.casellisoftware.budgetmanager.domain.bullet.BulletNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.creditcard.CreditCardInUseException;
 import br.com.casellisoftware.budgetmanager.domain.creditcard.CreditCardNotFoundException;
@@ -116,6 +117,17 @@ public class GlobalExceptionHandler {
         problem.setTitle("Authentication failed");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
         return problemResponse(HttpStatus.UNAUTHORIZED, problem);
+    }
+
+    @ExceptionHandler(InvalidOrExpiredTokenException.class)
+    public ResponseEntity<ProblemDetail> handleInvalidOrExpiredToken(InvalidOrExpiredTokenException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST,
+                "Invalid or expired token"
+        );
+        problem.setTitle("Invalid or expired token");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        return problemResponse(HttpStatus.BAD_REQUEST, problem);
     }
 
     @ExceptionHandler(AuthenticationException.class)

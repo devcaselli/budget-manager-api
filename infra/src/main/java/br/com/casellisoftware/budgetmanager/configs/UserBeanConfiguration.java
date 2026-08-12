@@ -6,8 +6,10 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshTok
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenGeneratorPort;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenPort;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.AuthenticateUserUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.RegisterUserUseCase;
+import br.com.casellisoftware.budgetmanager.application.auth.usecase.VerifyEmailUseCase;
 import br.com.casellisoftware.budgetmanager.application.email.BestEffortEmailSender;
 import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailContentRendererPort;
 import br.com.casellisoftware.budgetmanager.domain.user.UserRepository;
@@ -51,5 +53,12 @@ public class UserBeanConfiguration {
         return new AuthenticateUserUseCase(
                 userRepository, passwordEncoder, tokenGenerator,
                 refreshTokenPort, refreshExpirationSeconds);
+    }
+
+    @Bean
+    public VerifyEmailBoundary verifyEmailBoundary(VerificationTokenPort verificationTokenPort,
+                                                    UserRepository userRepository,
+                                                    Clock clock) {
+        return new VerifyEmailUseCase(verificationTokenPort, userRepository, clock);
     }
 }
