@@ -12,8 +12,8 @@ import java.time.Instant;
  * Persisted opaque refresh token.
  *
  * <p>A TTL index on {@code expiresAt} (expireAfterSeconds = 0) removes expired
- * documents automatically. Index is created by {@link RevokedTokenIndexInitializer}
- * and its counterpart for this collection at startup.</p>
+ * documents automatically. Index is created by {@link AuthTokenIndexInitializer}
+ * at startup.</p>
  */
 @Document(collection = "refresh_tokens")
 @Getter

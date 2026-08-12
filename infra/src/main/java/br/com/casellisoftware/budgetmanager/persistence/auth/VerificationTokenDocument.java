@@ -19,10 +19,10 @@ import java.time.Instant;
  * the reset-token hashing decision documented in the epic plan. Token generation/hashing
  * is out of scope here (Tema B4); this document only defines the persisted shape.</p>
  *
- * <p>A TTL index on {@code expiresAt} (expireAfterSeconds = 0) is expected to remove
- * expired documents automatically, following the same pattern as
- * {@link RefreshTokenDocument} and {@link RevokedTokenDocument} — added in Tema B2, not
- * here.</p>
+ * <p>A TTL index on {@code expiresAt} (expireAfterSeconds = 0) removes expired documents
+ * automatically, following the same pattern as {@link RefreshTokenDocument} and
+ * {@link RevokedTokenDocument}. Index is created by {@link AuthTokenIndexInitializer}
+ * at startup (Tema B2).</p>
  */
 @Document(collection = "verification_tokens")
 @Getter
