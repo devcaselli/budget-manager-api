@@ -32,7 +32,7 @@ public class JwtTokenGenerator implements TokenGeneratorPort {
     }
 
     @Override
-    public TokenOutput generate(String userId, String email, String displayName) {
+    public TokenOutput generate(String userId, String email, String displayName, boolean emailVerified) {
         Instant now = Instant.now();
         Instant expiresAt = now.plusSeconds(expirationSeconds);
 
@@ -45,6 +45,10 @@ public class JwtTokenGenerator implements TokenGeneratorPort {
                 .expiresAt(expiresAt)
                 .id(UUID.randomUUID().toString())
                 .claim("email", email)
+                // Standard OIDC "email_verified" claim (Sword & Shield B7). Unlike "name"
+                // below, this is a primitive boolean with a real default (false) — never
+                // null — so it is always included, never omitted.
+                .claim("email_verified", emailVerified)
                 .audience(List.of(issuer));
 
         // Standard OIDC "name" claim. Omitted entirely (not "name": null / "") when the
@@ -59,6 +63,6 @@ public class JwtTokenGenerator implements TokenGeneratorPort {
 
         // refreshToken and refreshExpiresIn are populated by the use case layer,
         // not here — this generator is responsible only for the JWT access token.
-        return new TokenOutput(tokenValue, "Bearer", expirationSeconds, null, 0, displayName);
+        return new TokenOutput(tokenValue, "Bearer", expirationSeconds, null, 0, displayName, emailVerified);
     }
 }

@@ -60,8 +60,8 @@ class AuthenticateUserUseCaseTest {
     void execute_validCredentials_returnsToken() {
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(user()));
         when(passwordEncoder.matches(PASSWORD, HASH)).thenReturn(true);
-        when(tokenGenerator.generate(USER_ID, EMAIL, null))
-                .thenReturn(new TokenOutput("tok", "Bearer", 900, null, 0, null));
+        when(tokenGenerator.generate(USER_ID, EMAIL, null, false))
+                .thenReturn(new TokenOutput("tok", "Bearer", 900, null, 0, null, false));
 
         TokenOutput result = useCase.execute(new AuthInput(EMAIL, PASSWORD));
 
@@ -79,12 +79,12 @@ class AuthenticateUserUseCaseTest {
                 "Ada Lovelace", false, null, null);
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(userWithName));
         when(passwordEncoder.matches(PASSWORD, HASH)).thenReturn(true);
-        when(tokenGenerator.generate(USER_ID, EMAIL, "Ada Lovelace"))
-                .thenReturn(new TokenOutput("tok", "Bearer", 900, null, 0, "Ada Lovelace"));
+        when(tokenGenerator.generate(USER_ID, EMAIL, "Ada Lovelace", false))
+                .thenReturn(new TokenOutput("tok", "Bearer", 900, null, 0, "Ada Lovelace", false));
 
         TokenOutput result = useCase.execute(new AuthInput(EMAIL, PASSWORD));
 
-        verify(tokenGenerator).generate(USER_ID, EMAIL, "Ada Lovelace");
+        verify(tokenGenerator).generate(USER_ID, EMAIL, "Ada Lovelace", false);
         assertThat(result.displayName()).isEqualTo("Ada Lovelace");
     }
 
@@ -93,13 +93,46 @@ class AuthenticateUserUseCaseTest {
         // user() already has displayName=null — the legacy-user shape (A2).
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(user()));
         when(passwordEncoder.matches(PASSWORD, HASH)).thenReturn(true);
-        when(tokenGenerator.generate(USER_ID, EMAIL, null))
-                .thenReturn(new TokenOutput("tok", "Bearer", 900, null, 0, null));
+        when(tokenGenerator.generate(USER_ID, EMAIL, null, false))
+                .thenReturn(new TokenOutput("tok", "Bearer", 900, null, 0, null, false));
 
         TokenOutput result = useCase.execute(new AuthInput(EMAIL, PASSWORD));
 
-        verify(tokenGenerator).generate(USER_ID, EMAIL, null);
+        verify(tokenGenerator).generate(USER_ID, EMAIL, null, false);
         assertThat(result.displayName()).isNull();
+    }
+
+    // -----------------------------------------------------------------------
+    // B7 — emailVerified propagation to the token generator and response
+    // -----------------------------------------------------------------------
+
+    @Test
+    void execute_userEmailVerifiedTrue_passesTrueToTokenGeneratorAndReturnsItInOutput() {
+        User verifiedUser = new User(USER_ID, EMAIL, HASH, LocalDateTime.of(2026, 1, 1, 0, 0),
+                null, true, null, null);
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(verifiedUser));
+        when(passwordEncoder.matches(PASSWORD, HASH)).thenReturn(true);
+        when(tokenGenerator.generate(USER_ID, EMAIL, null, true))
+                .thenReturn(new TokenOutput("tok", "Bearer", 900, null, 0, null, true));
+
+        TokenOutput result = useCase.execute(new AuthInput(EMAIL, PASSWORD));
+
+        verify(tokenGenerator).generate(USER_ID, EMAIL, null, true);
+        assertThat(result.emailVerified()).isTrue();
+    }
+
+    @Test
+    void execute_userEmailVerifiedFalse_passesFalseToTokenGeneratorAndReturnsItInOutput() {
+        // user() already has emailVerified=false.
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(user()));
+        when(passwordEncoder.matches(PASSWORD, HASH)).thenReturn(true);
+        when(tokenGenerator.generate(USER_ID, EMAIL, null, false))
+                .thenReturn(new TokenOutput("tok", "Bearer", 900, null, 0, null, false));
+
+        TokenOutput result = useCase.execute(new AuthInput(EMAIL, PASSWORD));
+
+        verify(tokenGenerator).generate(USER_ID, EMAIL, null, false);
+        assertThat(result.emailVerified()).isFalse();
     }
 
     // -----------------------------------------------------------------------
@@ -117,7 +150,7 @@ class AuthenticateUserUseCaseTest {
                 .isInstanceOf(InvalidCredentialsException.class);
 
         verify(passwordEncoder).matches(PASSWORD, AuthenticateUserUseCase.DUMMY_BCRYPT_HASH);
-        verify(tokenGenerator, never()).generate(any(), any(), any());
+        verify(tokenGenerator, never()).generate(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
     }
 
     @Test
@@ -128,7 +161,7 @@ class AuthenticateUserUseCaseTest {
         assertThatThrownBy(() -> useCase.execute(new AuthInput(EMAIL, PASSWORD)))
                 .isInstanceOf(InvalidCredentialsException.class);
 
-        verify(tokenGenerator, never()).generate(any(), any(), any());
+        verify(tokenGenerator, never()).generate(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
     }
 
     @Test

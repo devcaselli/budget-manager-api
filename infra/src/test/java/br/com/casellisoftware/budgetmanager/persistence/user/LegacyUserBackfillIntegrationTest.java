@@ -116,7 +116,8 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
         return new AuthenticateUserUseCase(
                 userRepository,
                 new BCryptPasswordEncoderAdapter(),
-                (userId, email, displayName) -> new TokenOutput("access-token", "Bearer", 900, null, 0, displayName),
+                (userId, email, displayName, emailVerified) ->
+                        new TokenOutput("access-token", "Bearer", 900, null, 0, displayName, emailVerified),
                 refreshTokenRepository,
                 604_800L
         );

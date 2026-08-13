@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 public class DisabledSecurityTokenGenerator implements TokenGeneratorPort {
 
     @Override
-    public TokenOutput generate(String userId, String email, String displayName) {
-        return new TokenOutput("security-disabled", "Bearer", 0, null, 0, displayName);
+    public TokenOutput generate(String userId, String email, String displayName, boolean emailVerified) {
+        return new TokenOutput("security-disabled", "Bearer", 0, null, 0, displayName, emailVerified);
     }
 }

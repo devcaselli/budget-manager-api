@@ -71,7 +71,7 @@ class AuthControllerTest {
     @Test
     void token_userHasDisplayName_responseIncludesDisplayName() throws Exception {
         when(authenticateUserBoundary.execute(any(AuthInput.class)))
-                .thenReturn(new TokenOutput("access-token", "Bearer", 900, "refresh-token", 604_800, "Ada Lovelace"));
+                .thenReturn(new TokenOutput("access-token", "Bearer", 900, "refresh-token", 604_800, "Ada Lovelace", false));
 
         mockMvc.perform(post("/auth/token")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -84,7 +84,7 @@ class AuthControllerTest {
     @Test
     void token_legacyUserWithNullDisplayName_responseHasNullDisplayName() throws Exception {
         when(authenticateUserBoundary.execute(any(AuthInput.class)))
-                .thenReturn(new TokenOutput("access-token", "Bearer", 900, "refresh-token", 604_800, null));
+                .thenReturn(new TokenOutput("access-token", "Bearer", 900, "refresh-token", 604_800, null, false));
 
         // Unlike the JWT "name" claim (omitted entirely when absent — see
         // JwtTokenGeneratorTest), this is a plain JSON response field: the project
@@ -97,6 +97,39 @@ class AuthControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").value("access-token"))
                 .andExpect(jsonPath("$.displayName").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    // -----------------------------------------------------------------------
+    // B7 — emailVerified field on POST /auth/token's response body
+    // -----------------------------------------------------------------------
+
+    @Test
+    void token_userEmailVerifiedTrue_responseIncludesEmailVerifiedTrue() throws Exception {
+        when(authenticateUserBoundary.execute(any(AuthInput.class)))
+                .thenReturn(new TokenOutput("access-token", "Bearer", 900, "refresh-token", 604_800, null, true));
+
+        mockMvc.perform(post("/auth/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(TOKEN_BODY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").value("access-token"))
+                .andExpect(jsonPath("$.emailVerified").value(true));
+    }
+
+    @Test
+    void token_userEmailVerifiedFalse_responseIncludesEmailVerifiedFalse() throws Exception {
+        when(authenticateUserBoundary.execute(any(AuthInput.class)))
+                .thenReturn(new TokenOutput("access-token", "Bearer", 900, "refresh-token", 604_800, null, false));
+
+        // Unlike displayName, emailVerified is a primitive boolean with a real default:
+        // it must always be present in the response body as an explicit true/false, never
+        // absent or null.
+        mockMvc.perform(post("/auth/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(TOKEN_BODY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").value("access-token"))
+                .andExpect(jsonPath("$.emailVerified").value(false));
     }
 
     // -----------------------------------------------------------------------

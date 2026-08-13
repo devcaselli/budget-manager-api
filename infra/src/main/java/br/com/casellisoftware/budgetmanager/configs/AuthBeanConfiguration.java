@@ -7,6 +7,7 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenGener
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenPort;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.RefreshUseCase;
 import br.com.casellisoftware.budgetmanager.configs.security.JtiRevocationValidator;
+import br.com.casellisoftware.budgetmanager.domain.user.UserRepository;
 import br.com.casellisoftware.budgetmanager.persistence.auth.RefreshTokenMongoRepository;
 import br.com.casellisoftware.budgetmanager.persistence.auth.RefreshTokenRepositoryImpl;
 import br.com.casellisoftware.budgetmanager.persistence.auth.RevokedTokenMongoRepository;
@@ -44,7 +45,8 @@ public class AuthBeanConfiguration {
     public RefreshBoundary refreshBoundary(
             RefreshTokenPort refreshTokenPort,
             TokenGeneratorPort tokenGeneratorPort,
+            UserRepository userRepository,
             @Value("${app.jwt.refresh-expiration-seconds:604800}") long refreshExpirationSeconds) {
-        return new RefreshUseCase(refreshTokenPort, tokenGeneratorPort, refreshExpirationSeconds);
+        return new RefreshUseCase(refreshTokenPort, tokenGeneratorPort, userRepository, refreshExpirationSeconds);
     }
 }

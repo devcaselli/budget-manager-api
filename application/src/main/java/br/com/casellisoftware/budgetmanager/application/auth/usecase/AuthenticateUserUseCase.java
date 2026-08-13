@@ -76,7 +76,8 @@ public class AuthenticateUserUseCase implements AuthenticateUserBoundary {
             throw new InvalidCredentialsException();
         }
 
-        TokenOutput accessTokenOutput = tokenGenerator.generate(user.getId(), user.getEmail(), user.getDisplayName());
+        TokenOutput accessTokenOutput = tokenGenerator.generate(
+                user.getId(), user.getEmail(), user.getDisplayName(), user.isEmailVerified());
 
         String refreshToken = UUID.randomUUID().toString();
         Instant refreshExpiry = Instant.now().plusSeconds(refreshExpirationSeconds);
@@ -88,7 +89,8 @@ public class AuthenticateUserUseCase implements AuthenticateUserBoundary {
                 accessTokenOutput.expiresIn(),
                 refreshToken,
                 refreshExpirationSeconds,
-                accessTokenOutput.displayName()
+                accessTokenOutput.displayName(),
+                accessTokenOutput.emailVerified()
         );
     }
 }
