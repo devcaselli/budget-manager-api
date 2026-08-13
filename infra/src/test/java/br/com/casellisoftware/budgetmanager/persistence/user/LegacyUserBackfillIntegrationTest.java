@@ -4,14 +4,18 @@ import br.com.casellisoftware.budgetmanager.AbstractMongoIntegrationTest;
 import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenIssuer;
 import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenHasher;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.AuthInput;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ForgotPasswordInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.PasswordEncoderPort;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationInput;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResetPasswordInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenOutput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailInput;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.AuthenticateUserUseCase;
+import br.com.casellisoftware.budgetmanager.application.auth.usecase.ForgotPasswordUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.RegisterUserUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.ResendVerificationUseCase;
+import br.com.casellisoftware.budgetmanager.application.auth.usecase.ResetPasswordUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.VerifyEmailUseCase;
 import br.com.casellisoftware.budgetmanager.application.email.BestEffortEmailSender;
 import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailContentRendererPort;
@@ -19,6 +23,7 @@ import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailPort
 import br.com.casellisoftware.budgetmanager.application.email.boundary.SendEmailCommand;
 import br.com.casellisoftware.budgetmanager.configs.security.BCryptPasswordEncoderAdapter;
 import br.com.casellisoftware.budgetmanager.domain.user.User;
+import br.com.casellisoftware.budgetmanager.domain.user.exception.InvalidCredentialsException;
 import br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException;
 import br.com.casellisoftware.budgetmanager.domain.verification.TokenPurpose;
 import br.com.casellisoftware.budgetmanager.persistence.auth.RefreshTokenRepositoryImpl;
@@ -317,5 +322,103 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
         // (5) Replay of the same (now-consumed) token must fail — not succeed idempotently.
         assertThatThrownBy(() -> verifyUseCase.execute(new VerifyEmailInput(newToken)))
                 .isInstanceOf(InvalidOrExpiredTokenException.class);
+    }
+
+    // -----------------------------------------------------------------------
+    // Sword & Shield C3/C4 — end-to-end password-reset flow against a real Mongo
+    // instance: forgot-password -> reset-password -> old refresh tokens gone -> new
+    // login (old password fails, new password succeeds).
+    //
+    // Placed in this class for the same reason as the B9 flow test above: reuses the
+    // already-imported UserRepositoryImpl/RefreshTokenRepositoryImpl/
+    // VerificationTokenRepositoryImpl beans and the already-owned UserDocument cleanup,
+    // avoiding a class-count-driven Testcontainers teardown race (see
+    // [[project_mongo_testcontainers_class_count_flake]]).
+    // -----------------------------------------------------------------------
+
+    private static final class PlainPasswordResetUrlRenderer implements EmailContentRendererPort {
+        @Override
+        public String renderVerificationEmail(String displayName, String verificationUrl) {
+            return verificationUrl; // not exercised by this flow
+        }
+
+        @Override
+        public String renderPasswordResetEmail(String displayName, String resetUrl) {
+            return resetUrl;
+        }
+    }
+
+    private AuthenticateUserUseCase newAuthenticateUseCaseWithFastEncoder() {
+        return new AuthenticateUserUseCase(
+                userRepository,
+                FAST_PASSWORD_ENCODER,
+                (userId, email, displayName, emailVerified) ->
+                        new TokenOutput("access-token", "Bearer", 900, null, 0, displayName, emailVerified),
+                refreshTokenRepository,
+                604_800L
+        );
+    }
+
+    @Test
+    void forgotPasswordThenResetPassword_realMongo_oldRefreshTokensRevoked_newLoginRequiresNewPassword() {
+        RecordingEmailPort emailPort = new RecordingEmailPort();
+        VerificationTokenIssuer issuer = new VerificationTokenIssuer(
+                verificationTokenRepository, new BestEffortEmailSender(emailPort),
+                new PlainPasswordResetUrlRenderer(), FIXED_CLOCK, "http://localhost:3000");
+        String email = "reset-flow-user@example.com";
+        String oldPassword = "old-password-123456";
+        String newPassword = "new-password-654321";
+
+        // Register directly as an already-verified user (bypassing the email-verification
+        // flow itself, which is B5/B9's concern, not this one) via the real repository, so
+        // ForgotPasswordUseCase's emailVerified gate — see its own javadoc — lets the reset
+        // flow proceed.
+        User verifiedUser = User.create(email, FAST_PASSWORD_ENCODER.encode(oldPassword), "Reset Flow User", FIXED_CLOCK)
+                .withEmailVerified(true);
+        userRepository.save(verifiedUser);
+
+        AuthenticateUserUseCase authenticateUseCase = newAuthenticateUseCaseWithFastEncoder();
+
+        // (1) Log in with the OLD password before any reset — establishes a real refresh
+        // token in Mongo that the reset flow must later revoke.
+        TokenOutput preResetLogin = authenticateUseCase.execute(new AuthInput(email, oldPassword));
+        assertThat(refreshTokenRepository.findByToken(preResetLogin.refreshToken())).isPresent();
+
+        // (2) Forgot-password -> a genuine PASSWORD_RESET token persisted in real Mongo.
+        ForgotPasswordUseCase forgotPasswordUseCase =
+                new ForgotPasswordUseCase(userRepository, verificationTokenRepository, issuer);
+        forgotPasswordUseCase.execute(new ForgotPasswordInput(email));
+
+        assertThat(emailPort.sent).hasSize(1);
+        String plaintextResetToken = extractToken(emailPort.sent.get(0).htmlBody());
+        String resetTokenHash = VerificationTokenHasher.sha256Hex(plaintextResetToken);
+        assertThat(verificationTokenRepository.findByTokenHash(resetTokenHash)).isPresent();
+        assertThat(verificationTokenRepository.findByTokenHash(resetTokenHash).orElseThrow().purpose())
+                .isEqualTo(TokenPurpose.PASSWORD_RESET);
+
+        // (3) Reset-password -> real use case, real Mongo: consumes the token, re-hashes
+        // via the real repository, and revokes every refresh token for this user.
+        ResetPasswordUseCase resetPasswordUseCase = new ResetPasswordUseCase(
+                verificationTokenRepository, userRepository, FAST_PASSWORD_ENCODER,
+                refreshTokenRepository, FIXED_CLOCK);
+        resetPasswordUseCase.execute(new ResetPasswordInput(plaintextResetToken, newPassword));
+
+        // (4) The pre-reset refresh token must be genuinely gone from Mongo — C4's core
+        // guarantee, not just returned as revoked in-memory.
+        assertThat(refreshTokenRepository.findByToken(preResetLogin.refreshToken())).isEmpty();
+
+        // (5) The reset token itself must now be consumed — a replay must fail.
+        assertThatThrownBy(() -> resetPasswordUseCase.execute(new ResetPasswordInput(plaintextResetToken, newPassword)))
+                .isInstanceOf(InvalidOrExpiredTokenException.class);
+
+        // (6) Old password no longer works.
+        assertThatThrownBy(() -> authenticateUseCase.execute(new AuthInput(email, oldPassword)))
+                .isInstanceOf(InvalidCredentialsException.class);
+
+        // (7) New password works and establishes a fresh, genuinely-persisted refresh
+        // token — the account is fully usable again, just not with the old credential
+        // or the old sessions.
+        TokenOutput postResetLogin = authenticateUseCase.execute(new AuthInput(email, newPassword));
+        assertThat(refreshTokenRepository.findByToken(postResetLogin.refreshToken())).isPresent();
     }
 }

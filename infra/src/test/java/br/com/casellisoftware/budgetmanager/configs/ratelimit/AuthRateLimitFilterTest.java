@@ -45,13 +45,24 @@ class AuthRateLimitFilterTest {
                                                   long verifyEmailIpRpm,
                                                   long resendVerificationIpRph, long resendVerificationEmailRph,
                                                   long forgotPasswordIpRph, long forgotPasswordEmailRph) {
+        return filterWithLimits(tokenIpRpm, tokenEmailRph, registerIpRph, verifyEmailIpRpm,
+                resendVerificationIpRph, resendVerificationEmailRph, forgotPasswordIpRph,
+                forgotPasswordEmailRph, 30L);
+    }
+
+    private AuthRateLimitFilter filterWithLimits(long tokenIpRpm, long tokenEmailRph, long registerIpRph,
+                                                  long verifyEmailIpRpm,
+                                                  long resendVerificationIpRph, long resendVerificationEmailRph,
+                                                  long forgotPasswordIpRph, long forgotPasswordEmailRph,
+                                                  long resetPasswordIpRpm) {
         RateLimitProperties props = new RateLimitProperties(
                 true, false, 10_000L, 3600L,
                 new RateLimitProperties.Token(tokenIpRpm, tokenEmailRph),
                 new RateLimitProperties.Register(registerIpRph),
                 new RateLimitProperties.VerifyEmail(verifyEmailIpRpm),
                 new RateLimitProperties.ResendVerification(resendVerificationIpRph, resendVerificationEmailRph),
-                new RateLimitProperties.ForgotPassword(forgotPasswordIpRph, forgotPasswordEmailRph)
+                new RateLimitProperties.ForgotPassword(forgotPasswordIpRph, forgotPasswordEmailRph),
+                new RateLimitProperties.ResetPassword(resetPasswordIpRpm)
         );
         return new AuthRateLimitFilter(props, MAPPER);
     }
@@ -63,7 +74,8 @@ class AuthRateLimitFilterTest {
                 new RateLimitProperties.Register(1L),
                 new RateLimitProperties.VerifyEmail(1L),
                 new RateLimitProperties.ResendVerification(1L, 1L),
-                new RateLimitProperties.ForgotPassword(1L, 1L)
+                new RateLimitProperties.ForgotPassword(1L, 1L),
+                new RateLimitProperties.ResetPassword(1L)
         );
         return new AuthRateLimitFilter(props, MAPPER);
     }
@@ -116,6 +128,15 @@ class AuthRateLimitFilterTest {
         req.setRemoteAddr(ip);
         req.setContentType("application/json");
         req.setContent(("{\"email\":\"" + email + "\"}").getBytes());
+        return req;
+    }
+
+    private MockHttpServletRequest resetPasswordRequest(String ip) {
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", "/auth/reset-password");
+        req.setServletPath("/auth/reset-password");
+        req.setRemoteAddr(ip);
+        req.setContentType("application/json");
+        req.setContent("{\"token\":\"deadbeef\",\"newPassword\":\"password123456\"}".getBytes());
         return req;
     }
 
@@ -273,7 +294,8 @@ class AuthRateLimitFilterTest {
                 new RateLimitProperties.Register(100L),
                 new RateLimitProperties.VerifyEmail(100L),
                 new RateLimitProperties.ResendVerification(100L, 100L),
-                new RateLimitProperties.ForgotPassword(100L, 100L)
+                new RateLimitProperties.ForgotPassword(100L, 100L),
+                new RateLimitProperties.ResetPassword(100L)
         );
         AuthRateLimitFilter filter = new AuthRateLimitFilter(props, MAPPER);
         FilterChain chain = mock(FilterChain.class);
@@ -465,18 +487,53 @@ class AuthRateLimitFilterTest {
         verify(chain, times(2)).doFilter(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 
+    // -----------------------------------------------------------------------
+    // C3/C4 — reset-password policy (mirrors verify-email's no-email-dimension
+    // treatment: the request body carries a token, not an email address)
+    // -----------------------------------------------------------------------
+
+    @Test
+    void resetPassword_firstRequest_passesThrough() throws Exception {
+        AuthRateLimitFilter filter = filterWithLimits(100, 100, 100, 100, 100, 100, 100, 100, 5);
+        FilterChain chain = mock(FilterChain.class);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(resetPasswordRequest("10.5.1.1"), response, chain);
+
+        verify(chain, times(1)).doFilter(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        assertThat(response.getStatus()).isNotEqualTo(429);
+    }
+
+    @Test
+    void resetPassword_exceedsIpLimit_returns429() throws Exception {
+        AuthRateLimitFilter filter = filterWithLimits(100, 100, 100, 100, 100, 100, 100, 100, 2);
+        FilterChain chain = mock(FilterChain.class);
+        String ip = "10.5.2.2";
+
+        filter.doFilter(resetPasswordRequest(ip), new MockHttpServletResponse(), chain);
+        filter.doFilter(resetPasswordRequest(ip), new MockHttpServletResponse(), chain);
+
+        MockHttpServletResponse throttled = new MockHttpServletResponse();
+        filter.doFilter(resetPasswordRequest(ip), throttled, chain);
+
+        assertThat(throttled.getStatus()).isEqualTo(429);
+        assertThat(throttled.getHeader("Retry-After")).isNotNull();
+        verify(chain, times(2)).doFilter(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
     @Test
     void shouldNotFilter_semanticsNotInverted_authPathsFiltered_nonAuthPathsSkipped() throws Exception {
         // Direct assertion on shouldNotFilter itself (via reflection-free protected-method
         // access through the same package) — guards against the skip-list/apply-list
         // inversion class of bug called out in the B8 task brief.
-        AuthRateLimitFilter filter = filterWithLimits(100, 100, 100, 100, 100, 100, 100, 100);
+        AuthRateLimitFilter filter = filterWithLimits(100, 100, 100, 100, 100, 100, 100, 100, 100);
 
         assertThat(filter.shouldNotFilter(tokenRequest("1.1.1.1", "a@b.com"))).isFalse();
         assertThat(filter.shouldNotFilter(registerRequest("1.1.1.1"))).isFalse();
         assertThat(filter.shouldNotFilter(verifyEmailRequest("1.1.1.1"))).isFalse();
         assertThat(filter.shouldNotFilter(resendVerificationRequest("1.1.1.1", "a@b.com"))).isFalse();
         assertThat(filter.shouldNotFilter(forgotPasswordRequest("1.1.1.1", "a@b.com"))).isFalse();
+        assertThat(filter.shouldNotFilter(resetPasswordRequest("1.1.1.1"))).isFalse();
         assertThat(filter.shouldNotFilter(otherRequest("/wallets"))).isTrue();
         assertThat(filter.shouldNotFilter(otherRequest("/auth/refresh"))).isTrue();
     }
@@ -502,6 +559,7 @@ class AuthRateLimitFilterTest {
         assertThat(filter.shouldNotFilter(otherRequest("/auth//register"))).isFalse();
         assertThat(filter.shouldNotFilter(otherRequest("/auth//token"))).isFalse();
         assertThat(filter.shouldNotFilter(otherRequest("/auth//forgot-password"))).isFalse();
+        assertThat(filter.shouldNotFilter(otherRequest("/auth//reset-password"))).isFalse();
         // Trailing-slash variant too, since the same normalizer strips it.
         assertThat(filter.shouldNotFilter(otherRequest("/auth/resend-verification/"))).isFalse();
     }

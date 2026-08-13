@@ -7,6 +7,7 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.PasswordEn
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshTokenPort;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResetPasswordBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenGeneratorPort;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenPort;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailBoundary;
@@ -14,6 +15,7 @@ import br.com.casellisoftware.budgetmanager.application.auth.usecase.Authenticat
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.ForgotPasswordUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.RegisterUserUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.ResendVerificationUseCase;
+import br.com.casellisoftware.budgetmanager.application.auth.usecase.ResetPasswordUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.VerifyEmailUseCase;
 import br.com.casellisoftware.budgetmanager.application.email.BestEffortEmailSender;
 import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailContentRendererPort;
@@ -93,5 +95,22 @@ public class UserBeanConfiguration {
                                                     UserRepository userRepository,
                                                     Clock clock) {
         return new VerifyEmailUseCase(verificationTokenPort, userRepository, clock);
+    }
+
+    /**
+     * Sword &amp; Shield C3/C4 — mirrors {@link #verifyEmailBoundary}'s shape (same
+     * validate/atomic-consume/act-on-success pattern) plus the two extra collaborators
+     * C3/C4 need: {@link PasswordEncoderPort} to re-hash the new password (same bean
+     * {@link #registerUserBoundary} already uses) and {@link RefreshTokenPort} to revoke
+     * every session (C4) in the same call.
+     */
+    @Bean
+    public ResetPasswordBoundary resetPasswordBoundary(VerificationTokenPort verificationTokenPort,
+                                                        UserRepository userRepository,
+                                                        PasswordEncoderPort passwordEncoder,
+                                                        RefreshTokenPort refreshTokenPort,
+                                                        Clock clock) {
+        return new ResetPasswordUseCase(
+                verificationTokenPort, userRepository, passwordEncoder, refreshTokenPort, clock);
     }
 }

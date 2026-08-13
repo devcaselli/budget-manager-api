@@ -32,6 +32,8 @@ app:
     forgot-password:
       ip-requests-per-hour: ${APP_RATE_LIMIT_FORGOT_PASSWORD_IP_RPH:5}
       email-requests-per-hour: ${APP_RATE_LIMIT_FORGOT_PASSWORD_EMAIL_RPH:3}
+    reset-password:
+      ip-requests-per-minute: ${APP_RATE_LIMIT_RESET_PASSWORD_IP_RPM:30}
   security:
     enabled: ${APP_SECURITY_ENABLED:true}
   cors:

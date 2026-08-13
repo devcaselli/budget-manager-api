@@ -39,4 +39,28 @@ public interface RefreshTokenPort {
      * <p>Must be called before issuing a replacement to enforce single-use semantics.</p>
      */
     void delete(String token);
+
+    /**
+     * Deletes every refresh token belonging to the given user — revokes all of that
+     * user's active sessions in one call.
+     *
+     * <p>Added for Sword &amp; Shield Tema C4: a password reset must invalidate every
+     * outstanding refresh token for the account, not just the one used in the current
+     * request, following the same {@code deleteAllByUserId} naming convention already
+     * established by {@link VerificationTokenPort#deleteAllByUserId}. No-op if the user
+     * has no refresh tokens — mirrors the dumb-adapter, caller-checks-existence
+     * convention used throughout this port ({@link #delete} above).</p>
+     *
+     * <p>Does NOT revoke already-issued access tokens (JWTs) — those are stateless and
+     * self-expire per {@code app.jwt.expiration-seconds} (900s / 15 min in this
+     * project). See {@code ResetPasswordUseCase}'s javadoc for the full reasoning on why
+     * that window is accepted rather than closed here.</p>
+     *
+     * @implNote Time complexity: O(log n + k) where n is the collection size and k the
+     *     number of matched documents — requires a {@code userId} index on
+     *     {@code refresh_tokens} (added alongside this method by
+     *     {@code AuthTokenIndexInitializer}); without it this would be an unindexed
+     *     O(n) collection scan on a shared, unbounded-growth collection.
+     */
+    void deleteAllByUserId(String userId);
 }

@@ -1,0 +1,147 @@
+package br.com.casellisoftware.budgetmanager.application.auth.usecase;
+
+import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenHasher;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.PasswordEncoderPort;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshTokenPort;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResetPasswordBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResetPasswordInput;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenData;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenPort;
+import br.com.casellisoftware.budgetmanager.domain.user.User;
+import br.com.casellisoftware.budgetmanager.domain.user.UserRepository;
+import br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException;
+import br.com.casellisoftware.budgetmanager.domain.verification.TokenPurpose;
+
+import java.time.Clock;
+import java.time.Instant;
+
+/**
+ * Consumes a plaintext {@code PASSWORD_RESET} token to set a new password and revoke
+ * every active session for the account (Sword &amp; Shield C3/C4 — dispatched as one
+ * task since C4, session revocation, is the critical security step of the same
+ * endpoint C3 builds, not a separable follow-up).
+ *
+ * <h2>Anti-enumeration discipline</h2>
+ * <p>Same discipline as {@link VerifyEmailUseCase} (B5): every rejection path — unknown
+ * token hash, expired token, already-consumed token, wrong {@link TokenPurpose} (a
+ * token issued for {@code EMAIL_VERIFICATION} or {@code ACCOUNT_DELETION} must not work
+ * here) — throws the same {@link InvalidOrExpiredTokenException} with the same generic
+ * message. A password-policy violation on {@code newPassword} is a genuinely different
+ * kind of 400 (standard Bean Validation failure via {@code @Valid} on the DTO, enforced
+ * before this use case is even invoked) — not an anti-enumeration concern, since the
+ * caller already holds a token and is mid-reset-flow, not probing for account
+ * existence.</p>
+ *
+ * <h2>Order of operations — why this order, specifically</h2>
+ * <ol>
+ *   <li><b>Atomically consume the token first</b> via {@link VerificationTokenPort#tryConsume}
+ *       (the same Mongo CAS gate {@code VerifyEmailUseCase} uses, from Tema B review M1).
+ *       If this fails — unknown/expired/consumed/wrong-purpose, or a racing loser —
+ *       reject immediately and do nothing else: no password change attempted, no
+ *       sessions touched. This is the single security-relevant gate the rest of the
+ *       method is conditioned on.</li>
+ *   <li><b>Only if the CAS won</b>: look up the user via the consumed token's
+ *       {@code userId}, re-hash {@code newPassword} via {@link PasswordEncoderPort}, and
+ *       save the user with the new hash.</li>
+ *   <li><b>Revoke every refresh token for that user</b> ({@link RefreshTokenPort#deleteAllByUserId},
+ *       C4) — in the same request, not a separate follow-up call a client could fail to
+ *       make. This must happen after the password is actually changed (so a mid-request
+ *       crash between password-save and session-revocation leaves, at worst, a changed
+ *       password with still-valid old sessions — recoverable by the user reasoning about
+ *       "did my reset actually take" — rather than a revoked session with an unchanged
+ *       password, which would be a confusing false "you're logged out" with no visible
+ *       cause). Token consumption still happens first regardless, because it is the
+ *       step that must never be skippable or replayable — the password/session steps
+ *       are ordered relative to each other only after that gate is already won.</li>
+ * </ol>
+ *
+ * <h2>Access-token (JWT) window — deliberate, documented acceptance, not an oversight</h2>
+ * <p>This method revokes refresh tokens (long-lived, persisted, and the only artifact
+ * capable of minting new access tokens going forward), but does <b>not</b> revoke
+ * already-issued access tokens (JWTs) still inside their validity window. Access tokens
+ * in this project are stateless — validated by signature alone, not by a database
+ * lookup on every request — and expire after {@code app.jwt.expiration-seconds}, 900
+ * seconds (15 minutes) in both {@code application-dev.yaml} and
+ * {@code application-prod.yaml}. An attacker (or a legitimate second device) holding a
+ * still-valid access token issued before this reset keeps working for up to 15 more
+ * minutes after the password reset completes, even though the password that produced it
+ * is no longer valid and every refresh token is gone.</p>
+ *
+ * <p>This window is accepted deliberately for this task, not fixed, for two reasons:
+ * <ul>
+ *   <li>Closing it requires a JWT revocation/blocklist mechanism (e.g. a per-user
+ *       "tokens issued before timestamp X are invalid" check on every authenticated
+ *       request, or extending the existing {@code jti}-based revocation used by
+ *       {@code /auth/logout} to a bulk per-user form) — infrastructure this epic has not
+ *       built and which is explicitly out of scope for C3/C4.</li>
+ *   <li>15 minutes is the same worst-case exposure window every other stateless-JWT
+ *       flow in this codebase already accepts (e.g. {@code /auth/logout} itself only
+ *       revokes the one presented {@code jti}, not any other access token the same user
+ *       might be holding on another device) — this is consistent with, not a
+ *       regression from, the existing security posture.</li>
+ * </ul>
+ * A future task can close this gap (bulk per-user JWT revocation) if the accepted
+ * 15-minute window is later judged unacceptable; until then, the true, current guarantee
+ * this endpoint provides is "no NEW session can be established with the old password or
+ * old refresh tokens," not "the old password stops working within a database
+ * round-trip."</p>
+ */
+public class ResetPasswordUseCase implements ResetPasswordBoundary {
+
+    private final VerificationTokenPort verificationTokenPort;
+    private final UserRepository userRepository;
+    private final PasswordEncoderPort passwordEncoder;
+    private final RefreshTokenPort refreshTokenPort;
+    private final Clock clock;
+
+    public ResetPasswordUseCase(VerificationTokenPort verificationTokenPort,
+                                 UserRepository userRepository,
+                                 PasswordEncoderPort passwordEncoder,
+                                 RefreshTokenPort refreshTokenPort,
+                                 Clock clock) {
+        this.verificationTokenPort = verificationTokenPort;
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.refreshTokenPort = refreshTokenPort;
+        this.clock = clock;
+    }
+
+    @Override
+    public void execute(ResetPasswordInput input) {
+        String tokenHash = VerificationTokenHasher.sha256Hex(input.plaintextToken());
+        Instant now = Instant.now(clock);
+
+        VerificationTokenData token = verificationTokenPort.findByTokenHash(tokenHash)
+                .orElseThrow(InvalidOrExpiredTokenException::new);
+
+        if (token.purpose() != TokenPurpose.PASSWORD_RESET) {
+            throw new InvalidOrExpiredTokenException();
+        }
+        if (token.consumedAt() != null) {
+            throw new InvalidOrExpiredTokenException();
+        }
+        if (token.expiresAt().isBefore(now)) {
+            throw new InvalidOrExpiredTokenException();
+        }
+
+        User user = userRepository.findById(token.userId())
+                .orElseThrow(InvalidOrExpiredTokenException::new);
+
+        // Atomic gate first: only the caller that genuinely wins the compare-and-swap
+        // may proceed to change the password and revoke sessions. A racing loser
+        // (consumedAt already set by the winner between our read above and this call)
+        // is rejected uniformly, with no side effects — same discipline as
+        // VerifyEmailUseCase (Tema B review M1).
+        boolean wonRace = verificationTokenPort.tryConsume(tokenHash, now);
+        if (!wonRace) {
+            throw new InvalidOrExpiredTokenException();
+        }
+
+        String newPasswordHash = passwordEncoder.encode(input.newPassword());
+        userRepository.save(user.withPasswordHash(newPasswordHash));
+
+        // C4 — the critical security step: revoke every active session for this user in
+        // the same request, so a client cannot fail to make a separate follow-up call.
+        refreshTokenPort.deleteAllByUserId(user.getId());
+    }
+}

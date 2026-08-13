@@ -134,7 +134,10 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
                 "/auth/forgot-password", RateLimitPolicy.ipAndEmail(
                         props.forgotPassword().ipRequestsPerHour(), Duration.ofHours(1),
                         props.forgotPassword().emailRequestsPerHour(), Duration.ofHours(1),
-                        "forgot-password")
+                        "forgot-password"),
+                "/auth/reset-password", RateLimitPolicy.ipOnly(
+                        props.resetPassword().ipRequestsPerMinute(), Duration.ofMinutes(1),
+                        "reset-password")
         );
     }
 

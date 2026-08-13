@@ -48,6 +48,7 @@ public class AuthTokenIndexInitializer {
         log.info("TTL index on verification_tokens.expiresAt ensured");
 
         ensureVerificationTokenUserIdPurposeIndex();
+        ensureRefreshTokenUserIdIndex();
     }
 
     /**
@@ -66,5 +67,19 @@ public class AuthTokenIndexInitializer {
 
         mongoTemplate.indexOps(VerificationTokenDocument.class).ensureIndex(userIdPurposeIndex);
         log.info("Compound index on verification_tokens.{{userId, purpose}} ensured");
+    }
+
+    /**
+     * Sword &amp; Shield Tema C4: {@code deleteAllByUserId} (session revocation on
+     * password reset) queries {@code refresh_tokens} by {@code userId} with no
+     * supporting index — same unindexed-collection-scan risk M3 fixed for
+     * {@code verification_tokens}, on a collection that grows with every active
+     * session across every user. Same idempotent {@code ensureIndex} pattern.
+     */
+    private void ensureRefreshTokenUserIdIndex() {
+        Index userIdIndex = new Index("userId", Sort.Direction.ASC);
+
+        mongoTemplate.indexOps(RefreshTokenDocument.class).ensureIndex(userIdIndex);
+        log.info("Index on refresh_tokens.userId ensured");
     }
 }

@@ -73,4 +73,26 @@ class RefreshTokenRepositoryImplTest extends AbstractMongoIntegrationTest {
 
         assertThat(repository.findByToken(TOKEN)).isPresent();
     }
+
+    // -----------------------------------------------------------------------
+    // deleteAllByUserId (Sword & Shield C4 — session revocation on password reset)
+    // -----------------------------------------------------------------------
+
+    @Test
+    void deleteAllByUserId_removesEveryTokenForThatUser_leavesOtherUsersIntact() {
+        repository.save(TOKEN, USER_ID, EMAIL, EXPIRES);
+        repository.save("second-token-same-user", USER_ID, EMAIL, EXPIRES);
+        repository.save("other-user-token", "user-2", "other@example.com", EXPIRES);
+
+        repository.deleteAllByUserId(USER_ID);
+
+        assertThat(repository.findByToken(TOKEN)).isEmpty();
+        assertThat(repository.findByToken("second-token-same-user")).isEmpty();
+        assertThat(repository.findByToken("other-user-token")).isPresent();
+    }
+
+    @Test
+    void deleteAllByUserId_userWithNoTokens_noException() {
+        repository.deleteAllByUserId("user-with-no-tokens"); // must not throw
+    }
 }

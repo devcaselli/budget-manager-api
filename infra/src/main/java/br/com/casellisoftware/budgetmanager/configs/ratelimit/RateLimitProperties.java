@@ -43,7 +43,8 @@ public record RateLimitProperties(
         Register register,
         VerifyEmail verifyEmail,
         ResendVerification resendVerification,
-        ForgotPassword forgotPassword
+        ForgotPassword forgotPassword,
+        ResetPassword resetPassword
 
 ) {
 
@@ -105,6 +106,21 @@ public record RateLimitProperties(
             long emailRequestsPerHour
     ) {}
 
+    public record ResetPassword(
+            /**
+             * Requests per minute per IP on POST /auth/reset-password. Default: 30.
+             * No email dimension — same reasoning as {@link VerifyEmail}: the request
+             * body carries a token, not an email address. Mirrors verify-email's IP
+             * limit rather than forgot-password's, since the abuse profile is identical
+             * (defense-in-depth against automated hammering of an unguessable 256-bit
+             * token, not a realistic brute-force defense — the token space, not this
+             * limit, is what actually prevents guessing). Sword &amp; Shield C6 reviews/
+             * tunes this; C3/C4 ship a reasonable starting point rather than none, same
+             * discipline C1 established for forgot-password.
+             */
+            long ipRequestsPerMinute
+    ) {}
+
     /** Defaults applied when properties are absent. */
     public static RateLimitProperties defaults() {
         return new RateLimitProperties(
@@ -116,7 +132,8 @@ public record RateLimitProperties(
                 new Register(5L),
                 new VerifyEmail(30L),
                 new ResendVerification(5L, 3L),
-                new ForgotPassword(5L, 3L)
+                new ForgotPassword(5L, 3L),
+                new ResetPassword(30L)
         );
     }
 }

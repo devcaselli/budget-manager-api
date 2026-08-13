@@ -52,6 +52,11 @@ public final class User {
                 totpSecret, recoveryCodeHashes);
     }
 
+    public User withPasswordHash(String passwordHash) {
+        return new User(id, email, passwordHash, createdAt, displayName, emailVerified,
+                totpSecret, recoveryCodeHashes);
+    }
+
     public User withTotpSecret(String totpSecret) {
         return new User(id, email, passwordHash, createdAt, displayName, emailVerified,
                 totpSecret, recoveryCodeHashes);

@@ -8,6 +8,8 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshTok
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationInput;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResetPasswordBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResetPasswordInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenRevocationPort;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailInput;
@@ -20,6 +22,8 @@ import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RegisterRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RegisterResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.ResendVerificationRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.ResendVerificationResponseDto;
+import br.com.casellisoftware.budgetmanager.rest.auth.dtos.ResetPasswordRequestDto;
+import br.com.casellisoftware.budgetmanager.rest.auth.dtos.ResetPasswordResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.TokenResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.VerifyEmailRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.VerifyEmailResponseDto;
@@ -66,6 +70,16 @@ public class AuthController {
             new ForgotPasswordResponseDto(
                     "If an account exists, a password reset email has been sent.");
 
+    /**
+     * Success response for {@code POST /auth/reset-password} (Sword &amp; Shield C3/C4).
+     * Unlike the register/resend/forgot-password responses above, this one is NOT a
+     * generic anti-enumeration response — by the time this response is returned, the
+     * caller has already proven possession of a valid, unconsumed reset token, so there
+     * is no account-existence signal left to protect here.
+     */
+    private static final ResetPasswordResponseDto RESET_PASSWORD_RESPONSE =
+            new ResetPasswordResponseDto("Password reset successfully. Please log in again.");
+
     private final RegisterUserBoundary registerUserBoundary;
     private final AuthenticateUserBoundary authenticateUserBoundary;
     private final RefreshBoundary refreshBoundary;
@@ -73,6 +87,7 @@ public class AuthController {
     private final VerifyEmailBoundary verifyEmailBoundary;
     private final ResendVerificationBoundary resendVerificationBoundary;
     private final ForgotPasswordBoundary forgotPasswordBoundary;
+    private final ResetPasswordBoundary resetPasswordBoundary;
     private final AuthRestMapper authRestMapper;
 
     @PostMapping("/register")
@@ -198,6 +213,45 @@ public class AuthController {
             @Valid @RequestBody ForgotPasswordRequestDto body) {
         forgotPasswordBoundary.execute(new ForgotPasswordInput(body.email()));
         return ResponseEntity.ok(FORGOT_PASSWORD_RESPONSE);
+    }
+
+    /**
+     * Consumes a plaintext password-reset token (Sword &amp; Shield C3/C4) — the second
+     * step of the reset flow started by {@code /auth/forgot-password}. Re-hashes the new
+     * password via BCrypt and revokes every refresh token (active session) belonging to
+     * the account, in the same request. Public endpoint — the caller has no session at
+     * this point, possibly never did if this is a first-time forgotten password.
+     *
+     * <p>Unknown, expired, already-consumed, and wrong-purpose tokens (e.g. a token
+     * issued for {@code EMAIL_VERIFICATION} or {@code ACCOUNT_DELETION}) all surface as
+     * the same {@link br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException},
+     * handled centrally by {@link br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler}
+     * — this method has nothing case-specific to do beyond delegating. A password-policy
+     * violation on {@code newPassword} is a distinct, standard {@code @Valid} 400
+     * (different response shape/field) — not an anti-enumeration concern, since the
+     * caller already holds a token. {@code @Valid} runs before this method body, so a
+     * validation failure never reaches {@link ResetPasswordBoundary#execute} at all —
+     * the token is NOT consumed by a request that fails only because of a
+     * too-short/malformed new password.</p>
+     *
+     * <p>See {@code ResetPasswordUseCase}'s javadoc for the full order-of-operations
+     * reasoning and the deliberate, documented decision to accept a residual window
+     * (up to 900s / 15 min, this project's JWT TTL) during which an already-issued
+     * access token minted with the old password remains valid — access tokens are
+     * stateless and out of scope for revocation here.</p>
+     *
+     * <p>Rate-limited both per-IP and per-token by
+     * {@link br.com.casellisoftware.budgetmanager.configs.ratelimit.AuthRateLimitFilter}
+     * — added in C3/C4 itself rather than deferred to C6, same discipline as C1
+     * established for {@code /auth/forgot-password}. No email dimension: the request
+     * body carries a token, not an email address (same reasoning as
+     * {@code /auth/verify-email}).</p>
+     */
+    @PostMapping("/reset-password")
+    public ResponseEntity<ResetPasswordResponseDto> resetPassword(
+            @Valid @RequestBody ResetPasswordRequestDto body) {
+        resetPasswordBoundary.execute(new ResetPasswordInput(body.token(), body.newPassword()));
+        return ResponseEntity.ok(RESET_PASSWORD_RESPONSE);
     }
 
     @PostMapping("/logout")
