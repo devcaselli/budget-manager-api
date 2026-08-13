@@ -116,9 +116,9 @@ public class AuthController {
      * handled centrally by {@link br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler}
      * — this method has nothing case-specific to do beyond delegating.</p>
      *
-     * <p><strong>Known gap:</strong> this endpoint is not yet covered by
-     * {@link br.com.casellisoftware.budgetmanager.configs.ratelimit.AuthRateLimitFilter}'s
-     * allowlist — rate-limiting wiring for it is Tema B8, not in scope here.</p>
+     * <p>Rate-limited per-IP by {@link br.com.casellisoftware.budgetmanager.configs.ratelimit.AuthRateLimitFilter}
+     * (Sword &amp; Shield B8) — no email dimension, since the request body carries only
+     * an unguessable 256-bit token, not an email address.</p>
      */
     @PostMapping("/verify-email")
     public ResponseEntity<VerifyEmailResponseDto> verifyEmail(@Valid @RequestBody VerifyEmailRequestDto body) {
@@ -138,13 +138,13 @@ public class AuthController {
      * for the full anti-enumeration reasoning. This method has nothing case-specific to do
      * beyond delegating; the boundary itself never throws for a "not found" input.</p>
      *
-     * <p><strong>Known gap:</strong> like {@code /auth/verify-email}, this endpoint is not
-     * yet covered by
-     * {@link br.com.casellisoftware.budgetmanager.configs.ratelimit.AuthRateLimitFilter}'s
-     * allowlist — rate-limiting wiring is Tema B8, not in scope here. This endpoint is a
-     * <strong>higher-value abuse target</strong> than verify-email itself: unrated, an
-     * attacker could hammer it to spam a victim's inbox with verification emails, so B8
-     * closing this gap is more urgent here than for most other public endpoints.</p>
+     * <p>Rate-limited both per-IP and per-email by
+     * {@link br.com.casellisoftware.budgetmanager.configs.ratelimit.AuthRateLimitFilter}
+     * (Sword &amp; Shield B8) — stricter than {@code /auth/token}'s per-email limit, since
+     * this endpoint's abuse cost is external (spamming a victim's real inbox, burning
+     * Resend sending reputation/quota) rather than just wasted DB cycles. The per-email
+     * dimension stops an attacker from hammering one victim's inbox even while rotating
+     * IPs; the per-IP dimension stops one attacker from spraying many victims.</p>
      */
     @PostMapping("/resend-verification")
     public ResponseEntity<ResendVerificationResponseDto> resendVerification(
