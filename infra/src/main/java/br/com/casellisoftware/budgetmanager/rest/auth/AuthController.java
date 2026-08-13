@@ -4,6 +4,8 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.Authentica
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshTokenInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenRevocationPort;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailInput;
@@ -12,6 +14,8 @@ import br.com.casellisoftware.budgetmanager.rest.auth.dtos.AuthRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RefreshRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RegisterRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RegisterResponseDto;
+import br.com.casellisoftware.budgetmanager.rest.auth.dtos.ResendVerificationRequestDto;
+import br.com.casellisoftware.budgetmanager.rest.auth.dtos.ResendVerificationResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.TokenResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.VerifyEmailRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.VerifyEmailResponseDto;
@@ -39,11 +43,21 @@ public class AuthController {
     private static final RegisterResponseDto REGISTER_RESPONSE =
             new RegisterResponseDto("If this email is not yet registered, your account has been created.");
 
+    /**
+     * Generic resend-verification response (Sword &amp; Shield B6) — intentionally
+     * identical whether the email doesn't exist, already belongs to a verified account,
+     * or genuinely got a new verification email. See {@link ResendVerificationResponseDto}.
+     */
+    private static final ResendVerificationResponseDto RESEND_VERIFICATION_RESPONSE =
+            new ResendVerificationResponseDto(
+                    "If an account exists and needs verification, a new email has been sent.");
+
     private final RegisterUserBoundary registerUserBoundary;
     private final AuthenticateUserBoundary authenticateUserBoundary;
     private final RefreshBoundary refreshBoundary;
     private final TokenRevocationPort tokenRevocationPort;
     private final VerifyEmailBoundary verifyEmailBoundary;
+    private final ResendVerificationBoundary resendVerificationBoundary;
     private final AuthRestMapper authRestMapper;
 
     @PostMapping("/register")
@@ -110,6 +124,33 @@ public class AuthController {
     public ResponseEntity<VerifyEmailResponseDto> verifyEmail(@Valid @RequestBody VerifyEmailRequestDto body) {
         verifyEmailBoundary.execute(new VerifyEmailInput(body.token()));
         return ResponseEntity.ok(new VerifyEmailResponseDto(true));
+    }
+
+    /**
+     * Requests a fresh email-verification email (Sword &amp; Shield B6) — lets a user who
+     * didn't get, or lost, the original verification email from {@code /auth/register}
+     * ask for a new one. Public endpoint, same reasoning as {@code /auth/verify-email}: a
+     * just-registered user has no session yet.
+     *
+     * <p>Always returns {@code 200} with the same generic body regardless of whether the
+     * email exists, is already verified, or genuinely triggers a new email — see {@link
+     * br.com.casellisoftware.budgetmanager.application.auth.usecase.ResendVerificationUseCase}
+     * for the full anti-enumeration reasoning. This method has nothing case-specific to do
+     * beyond delegating; the boundary itself never throws for a "not found" input.</p>
+     *
+     * <p><strong>Known gap:</strong> like {@code /auth/verify-email}, this endpoint is not
+     * yet covered by
+     * {@link br.com.casellisoftware.budgetmanager.configs.ratelimit.AuthRateLimitFilter}'s
+     * allowlist — rate-limiting wiring is Tema B8, not in scope here. This endpoint is a
+     * <strong>higher-value abuse target</strong> than verify-email itself: unrated, an
+     * attacker could hammer it to spam a victim's inbox with verification emails, so B8
+     * closing this gap is more urgent here than for most other public endpoints.</p>
+     */
+    @PostMapping("/resend-verification")
+    public ResponseEntity<ResendVerificationResponseDto> resendVerification(
+            @Valid @RequestBody ResendVerificationRequestDto body) {
+        resendVerificationBoundary.execute(new ResendVerificationInput(body.email()));
+        return ResponseEntity.ok(RESEND_VERIFICATION_RESPONSE);
     }
 
     @PostMapping("/logout")

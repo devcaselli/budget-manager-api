@@ -4,6 +4,8 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.AuthInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.AuthenticateUserBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenOutput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenRevocationPort;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailBoundary;
@@ -58,6 +60,9 @@ class AuthControllerTest {
 
     @MockitoBean
     private VerifyEmailBoundary verifyEmailBoundary;
+
+    @MockitoBean
+    private ResendVerificationBoundary resendVerificationBoundary;
 
     private static final String TOKEN_BODY = """
             {"email":"user@example.com","password":"correct horse battery staple"}
@@ -140,5 +145,74 @@ class AuthControllerTest {
                                 """))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").value("Invalid or expired token"));
+    }
+
+    // -----------------------------------------------------------------------
+    // B6 — POST /auth/resend-verification
+    // -----------------------------------------------------------------------
+
+    private static final String GENERIC_RESEND_MESSAGE =
+            "If an account exists and needs verification, a new email has been sent.";
+
+    @Test
+    void resendVerification_alwaysReturnsOkWithGenericMessage() throws Exception {
+        mockMvc.perform(post("/auth/resend-verification")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"user@example.com"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(GENERIC_RESEND_MESSAGE));
+
+        verify(resendVerificationBoundary).execute(eq(new ResendVerificationInput("user@example.com")));
+    }
+
+    /**
+     * Even when the boundary throws (it shouldn't per its contract, but this proves the
+     * controller does not have any branch-specific handling that could leak which
+     * server-side case ran) the point of this test is really just that the response shape
+     * is wired identically regardless of boundary outcome for the success path — the
+     * boundary itself is what enforces "never throws for not-found/already-verified"
+     * (covered by {@code ResendVerificationUseCaseTest}). This test only proves the
+     * controller's happy-path response shape/status is exactly the generic one.
+     */
+    @Test
+    void resendVerification_responseBodyHasNoFieldsBeyondGenericMessage() throws Exception {
+        mockMvc.perform(post("/auth/resend-verification")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"nonexistent@example.com"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(GENERIC_RESEND_MESSAGE))
+                .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test
+    void resendVerification_blankEmail_returns400ValidationError() throws Exception {
+        mockMvc.perform(post("/auth/resend-verification")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":""}
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void resendVerification_malformedEmail_returns400ValidationError() throws Exception {
+        mockMvc.perform(post("/auth/resend-verification")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"not-an-email"}
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void resendVerification_missingEmailField_returns400ValidationError() throws Exception {
+        mockMvc.perform(post("/auth/resend-verification")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
     }
 }
