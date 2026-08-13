@@ -89,6 +89,47 @@ class SecurityConfigurationTest {
                 .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(401));
     }
 
+    /**
+     * Sword &amp; Shield B9 — the same "genuinely reachable without a JWT" proof as
+     * {@link #authRegister_withStaleAuthorizationHeader_isNotRejectedWith401}, extended to
+     * the other 3 new/changed public paths this epic's Tema B added
+     * ({@code SecurityConfiguration}'s public-matcher list). Without a request actually
+     * hitting the real {@code oauth2ResourceServer}-backed filter chain and coming back
+     * non-401, "this path is in the permitAll list" is only proven by reading the
+     * matcher list — not by an assertion that a request genuinely got past it. No
+     * {@code AuthController} bean exists in this slice context (only
+     * {@code SecurityConfiguration} + supporting security beans are imported), so these
+     * requests 404 past the filter chain rather than reaching real business logic — the
+     * point under test is exclusively "did the security layer let this through",
+     * identical in spirit to the pre-existing {@code /auth/register} test above.
+     */
+    @Test
+    void authToken_withStaleAuthorizationHeader_isNotRejectedWith401() throws Exception {
+        mockMvc.perform(post("/auth/token")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer stale-or-invalid-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(401));
+    }
+
+    @Test
+    void authVerifyEmail_withStaleAuthorizationHeader_isNotRejectedWith401() throws Exception {
+        mockMvc.perform(post("/auth/verify-email")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer stale-or-invalid-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(401));
+    }
+
+    @Test
+    void authResendVerification_withStaleAuthorizationHeader_isNotRejectedWith401() throws Exception {
+        mockMvc.perform(post("/auth/resend-verification")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer stale-or-invalid-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(401));
+    }
+
     @RestController
     static class DummyController {
 
