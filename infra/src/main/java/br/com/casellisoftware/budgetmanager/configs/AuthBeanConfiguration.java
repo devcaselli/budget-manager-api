@@ -17,6 +17,7 @@ import br.com.casellisoftware.budgetmanager.persistence.auth.VerificationTokenRe
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.mongodb.core.MongoTemplate;
 
 @Configuration
 public class AuthBeanConfiguration {
@@ -37,8 +38,9 @@ public class AuthBeanConfiguration {
     }
 
     @Bean
-    public VerificationTokenPort verificationTokenPort(VerificationTokenMongoRepository mongoRepository) {
-        return new VerificationTokenRepositoryImpl(mongoRepository);
+    public VerificationTokenPort verificationTokenPort(
+            VerificationTokenMongoRepository mongoRepository, MongoTemplate mongoTemplate) {
+        return new VerificationTokenRepositoryImpl(mongoRepository, mongoTemplate);
     }
 
     @Bean
