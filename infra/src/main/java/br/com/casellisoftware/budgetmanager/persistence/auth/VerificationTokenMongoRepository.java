@@ -9,4 +9,11 @@ public interface VerificationTokenMongoRepository extends MongoRepository<Verifi
     Optional<VerificationTokenDocument> findByTokenHash(String tokenHash);
     void deleteAllByUserId(String userId);
     void deleteByUserIdAndPurpose(String userId, TokenPurpose purpose);
+
+    /**
+     * Sword &amp; Shield Tema B review, M2 — deletes every token for {@code userId} +
+     * {@code purpose} except the one identified by {@code tokenHash}. Derived-query name
+     * follows Spring Data's {@code Not} keyword convention for the excluded id.
+     */
+    void deleteByUserIdAndPurposeAndTokenHashNot(String userId, TokenPurpose purpose, String tokenHash);
 }

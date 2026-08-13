@@ -34,7 +34,9 @@ import static org.mockito.Mockito.when;
  * them; the REST layer ({@code AuthController.resendVerification}) always returns the
  * same generic 200 body regardless. What these tests assert instead is the collaborator
  * interaction pattern per branch: zero side effects for branches 1/2, and the correct
- * ordering (delete-before-issue) for branch 3.</p>
+ * ordering for branch 3 — issue-before-delete-others, reordered from the original
+ * delete-before-issue by Sword &amp; Shield Tema B review finding M2 (delete-then-issue
+ * left a zero-valid-token window if the process died between the two steps).</p>
  */
 @ExtendWith(MockitoExtension.class)
 class ResendVerificationUseCaseTest {
@@ -110,25 +112,31 @@ class ResendVerificationUseCaseTest {
     // -----------------------------------------------------------------------
 
     @Test
-    void execute_unverifiedEmail_deletesOldTokenAndIssuesNewOne() {
+    void execute_unverifiedEmail_issuesNewTokenAndDeletesOthers() {
+        String newTokenHash = "new-token-hash";
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(unverifiedUser()));
+        when(verificationTokenIssuer.issueAndSend(any(User.class))).thenReturn(newTokenHash);
 
         useCase.execute(new ResendVerificationInput(EMAIL));
 
-        verify(verificationTokenPort, times(1))
-                .deleteByUserIdAndPurpose(USER_ID, TokenPurpose.EMAIL_VERIFICATION);
         verify(verificationTokenIssuer, times(1)).issueAndSend(any(User.class));
+        verify(verificationTokenPort, times(1))
+                .deleteByUserIdAndPurposeExcept(USER_ID, TokenPurpose.EMAIL_VERIFICATION, newTokenHash);
     }
 
     @Test
-    void execute_unverifiedEmail_deletesOldTokenBeforeIssuingNew() {
+    void execute_unverifiedEmail_issuesNewTokenBeforeDeletingOthers() {
+        // M2: issue-then-delete-others, not delete-then-issue — a crash between the two
+        // calls must never leave the user with zero valid tokens.
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(unverifiedUser()));
+        when(verificationTokenIssuer.issueAndSend(any(User.class))).thenReturn("new-token-hash");
 
         useCase.execute(new ResendVerificationInput(EMAIL));
 
         InOrder order = inOrder(verificationTokenPort, verificationTokenIssuer);
-        order.verify(verificationTokenPort).deleteByUserIdAndPurpose(USER_ID, TokenPurpose.EMAIL_VERIFICATION);
         order.verify(verificationTokenIssuer).issueAndSend(any(User.class));
+        order.verify(verificationTokenPort)
+                .deleteByUserIdAndPurposeExcept(USER_ID, TokenPurpose.EMAIL_VERIFICATION, "new-token-hash");
     }
 
     @Test

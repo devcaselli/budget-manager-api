@@ -22,8 +22,9 @@ import java.util.Optional;
  *   <li>Email exists but {@code emailVerified} is already {@code true} — no-op; there is
  *       nothing left to verify, and re-sending would only leak "this address already has
  *       a verified account" if timing or side effects differed from branch 1.</li>
- *   <li>Email exists and is unverified — the real path: invalidate any prior unconsumed
- *       {@code EMAIL_VERIFICATION} token, then issue and send a new one.</li>
+ *   <li>Email exists and is unverified — the real path: issue and send a new
+ *       {@code EMAIL_VERIFICATION} token, then invalidate any other prior unconsumed
+ *       one.</li>
  * </ol>
  *
  * <p>This mirrors the precedent set by {@code RegisterUserUseCase}'s duplicate-email
@@ -80,7 +81,17 @@ public class ResendVerificationUseCase implements ResendVerificationBoundary {
             return;
         }
 
-        verificationTokenPort.deleteByUserIdAndPurpose(user.getId(), TokenPurpose.EMAIL_VERIFICATION);
-        verificationTokenIssuer.issueAndSend(user);
+        // Sword & Shield Tema B review, M2: issue-then-delete-others, not
+        // delete-then-issue. The old order left a window — if the process died between
+        // the delete and the issue — where the user had ZERO valid EMAIL_VERIFICATION
+        // tokens and no new email had gone out (self-healing only via another resend
+        // attempt). Issuing first means the new token always exists in Mongo before any
+        // old one is removed; worst case on a crash between these two calls is a brief
+        // window with two valid tokens (the new one plus a stale one that should have
+        // been invalidated) — strictly better than zero, and both remain single-use
+        // regardless via VerifyEmailUseCase's tryConsume gate.
+        String newTokenHash = verificationTokenIssuer.issueAndSend(user);
+        verificationTokenPort.deleteByUserIdAndPurposeExcept(
+                user.getId(), TokenPurpose.EMAIL_VERIFICATION, newTokenHash);
     }
 }

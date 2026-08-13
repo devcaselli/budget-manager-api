@@ -41,12 +41,17 @@ public class EmailVerificationTokenIssuer {
     private static final Duration VERIFICATION_TOKEN_TTL = Duration.ofHours(24);
     private static final int TOKEN_BYTES = 32; // 256 bits
 
+    // Sword & Shield Tema B review, m3 (minor): static rather than per-instance — this
+    // class is a singleton @Bean anyway so it made no functional difference, but static
+    // is the more conventional form for a shared SecureRandom and avoids the appearance
+    // of a per-instance seed/state concern on future re-reads of this class.
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
     private final VerificationTokenPort verificationTokenPort;
     private final BestEffortEmailSender emailSender;
     private final EmailContentRendererPort emailContentRenderer;
     private final Clock clock;
     private final String appBaseUrl;
-    private final SecureRandom secureRandom;
 
     public EmailVerificationTokenIssuer(VerificationTokenPort verificationTokenPort,
                                          BestEffortEmailSender emailSender,
@@ -58,14 +63,21 @@ public class EmailVerificationTokenIssuer {
         this.emailContentRenderer = emailContentRenderer;
         this.clock = clock;
         this.appBaseUrl = appBaseUrl;
-        this.secureRandom = new SecureRandom();
     }
 
     /**
      * Generates a fresh token, persists its hash, and sends the verification email to
      * {@code user}. Does not check for or delete any prior token — see class javadoc.
+     *
+     * @return the SHA-256 hash of the newly-issued token, as persisted via {@link
+     *     VerificationTokenPort#save}. Added for Sword &amp; Shield Tema B review finding
+     *     M2: {@code ResendVerificationUseCase} needs this to exclude the just-issued
+     *     token when invalidating the user's other {@code EMAIL_VERIFICATION} tokens
+     *     (issue-then-delete-others, not delete-then-issue). Callers that don't need it
+     *     (e.g. {@code RegisterUserUseCase}, which has no prior token to invalidate) are
+     *     free to ignore the return value.
      */
-    public void issueAndSend(User user) {
+    public String issueAndSend(User user) {
         String plaintextToken = generatePlaintextToken();
         String tokenHash = VerificationTokenHasher.sha256Hex(plaintextToken);
         Instant now = Instant.now(clock);
@@ -77,11 +89,13 @@ public class EmailVerificationTokenIssuer {
         String verificationUrl = appBaseUrl + "/confirm-email?token=" + plaintextToken;
         String htmlBody = emailContentRenderer.renderVerificationEmail(user.getDisplayName(), verificationUrl);
         emailSender.send(EMAIL_TYPE, new SendEmailCommand(user.getEmail(), VERIFICATION_SUBJECT, htmlBody));
+
+        return tokenHash;
     }
 
     private String generatePlaintextToken() {
         byte[] randomBytes = new byte[TOKEN_BYTES];
-        secureRandom.nextBytes(randomBytes);
+        SECURE_RANDOM.nextBytes(randomBytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
     }
 }
