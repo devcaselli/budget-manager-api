@@ -6,7 +6,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * Rate-limit configuration bound from {@code app.rate-limit.*}.
  *
  * <p>All duration fields are in seconds. Limits are per-IP (and optionally per-email
- * for the token endpoint). Set {@code enabled=false} to disable entirely (dev/test).</p>
+ * for endpoints that carry an email in the request body). Set {@code enabled=false}
+ * to disable entirely (dev/test).</p>
  */
 @ConfigurationProperties(prefix = "app.rate-limit")
 public record RateLimitProperties(
@@ -39,7 +40,9 @@ public record RateLimitProperties(
         long cacheExpirySeconds,
 
         Token token,
-        Register register
+        Register register,
+        VerifyEmail verifyEmail,
+        ResendVerification resendVerification
 
 ) {
 
@@ -55,6 +58,33 @@ public record RateLimitProperties(
             long ipRequestsPerHour
     ) {}
 
+    public record VerifyEmail(
+            /**
+             * Requests per minute per IP on POST /auth/verify-email. Default: 30.
+             * No email dimension — the request body carries only an unguessable
+             * 256-bit token, not an email address. This limit is defense-in-depth
+             * against automated hammering, not a realistic brute-force defense.
+             */
+            long ipRequestsPerMinute
+    ) {}
+
+    public record ResendVerification(
+            /**
+             * Requests per hour per IP on POST /auth/resend-verification. Default: 5.
+             * Mirrors register's IP limit — stops one attacker from spraying many
+             * distinct victim emails.
+             */
+            long ipRequestsPerHour,
+            /**
+             * Requests per hour per email on POST /auth/resend-verification. Default: 3.
+             * Stricter than /auth/token's per-email limit (10/hour) — this endpoint's
+             * abuse cost is external (spamming a victim's real inbox, burning Resend
+             * sending reputation/quota), not just internal DB cycles. Stops an attacker
+             * from hammering ONE victim's email even while rotating IPs.
+             */
+            long emailRequestsPerHour
+    ) {}
+
     /** Defaults applied when properties are absent. */
     public static RateLimitProperties defaults() {
         return new RateLimitProperties(
@@ -63,7 +93,9 @@ public record RateLimitProperties(
                 10_000L,
                 3600L,
                 new Token(20L, 10L),
-                new Register(5L)
+                new Register(5L),
+                new VerifyEmail(30L),
+                new ResendVerification(5L, 3L)
         );
     }
 }

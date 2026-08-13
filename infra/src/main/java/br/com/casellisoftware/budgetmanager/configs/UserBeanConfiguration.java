@@ -1,12 +1,20 @@
 package br.com.casellisoftware.budgetmanager.configs;
 
+import br.com.casellisoftware.budgetmanager.application.auth.EmailVerificationTokenIssuer;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.AuthenticateUserBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.PasswordEncoderPort;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshTokenPort;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenGeneratorPort;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenPort;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.AuthenticateUserUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.RegisterUserUseCase;
+import br.com.casellisoftware.budgetmanager.application.auth.usecase.ResendVerificationUseCase;
+import br.com.casellisoftware.budgetmanager.application.auth.usecase.VerifyEmailUseCase;
+import br.com.casellisoftware.budgetmanager.application.email.BestEffortEmailSender;
+import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailContentRendererPort;
 import br.com.casellisoftware.budgetmanager.domain.user.UserRepository;
 import br.com.casellisoftware.budgetmanager.persistence.user.UserMongoRepository;
 import br.com.casellisoftware.budgetmanager.persistence.user.UserRepositoryImpl;
@@ -27,10 +35,30 @@ public class UserBeanConfiguration {
     }
 
     @Bean
+    public EmailVerificationTokenIssuer emailVerificationTokenIssuer(
+            VerificationTokenPort verificationTokenPort,
+            BestEffortEmailSender bestEffortEmailSender,
+            EmailContentRendererPort emailContentRendererPort,
+            Clock clock,
+            @Value("${app.resend.app-base-url}") String appBaseUrl) {
+        return new EmailVerificationTokenIssuer(
+                verificationTokenPort, bestEffortEmailSender, emailContentRendererPort, clock, appBaseUrl);
+    }
+
+    @Bean
     public RegisterUserBoundary registerUserBoundary(UserRepository userRepository,
                                                      PasswordEncoderPort passwordEncoder,
-                                                     Clock clock) {
-        return new RegisterUserUseCase(userRepository, passwordEncoder, clock);
+                                                     Clock clock,
+                                                     EmailVerificationTokenIssuer emailVerificationTokenIssuer) {
+        return new RegisterUserUseCase(userRepository, passwordEncoder, clock, emailVerificationTokenIssuer);
+    }
+
+    @Bean
+    public ResendVerificationBoundary resendVerificationBoundary(
+            UserRepository userRepository,
+            VerificationTokenPort verificationTokenPort,
+            EmailVerificationTokenIssuer emailVerificationTokenIssuer) {
+        return new ResendVerificationUseCase(userRepository, verificationTokenPort, emailVerificationTokenIssuer);
     }
 
     @Bean
@@ -43,5 +71,12 @@ public class UserBeanConfiguration {
         return new AuthenticateUserUseCase(
                 userRepository, passwordEncoder, tokenGenerator,
                 refreshTokenPort, refreshExpirationSeconds);
+    }
+
+    @Bean
+    public VerifyEmailBoundary verifyEmailBoundary(VerificationTokenPort verificationTokenPort,
+                                                    UserRepository userRepository,
+                                                    Clock clock) {
+        return new VerifyEmailUseCase(verificationTokenPort, userRepository, clock);
     }
 }

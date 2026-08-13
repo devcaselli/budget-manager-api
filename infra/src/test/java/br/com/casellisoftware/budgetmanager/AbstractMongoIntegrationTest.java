@@ -3,6 +3,7 @@ package br.com.casellisoftware.budgetmanager;
 import br.com.casellisoftware.budgetmanager.configs.MongoConfiguration;
 import br.com.casellisoftware.budgetmanager.persistence.auth.RefreshTokenDocument;
 import br.com.casellisoftware.budgetmanager.persistence.auth.RevokedTokenDocument;
+import br.com.casellisoftware.budgetmanager.persistence.auth.VerificationTokenDocument;
 import br.com.casellisoftware.budgetmanager.persistence.bullet.BulletDocument;
 import br.com.casellisoftware.budgetmanager.persistence.creditcard.CreditCardDocument;
 import br.com.casellisoftware.budgetmanager.persistence.expense.ExpenseDocument;
@@ -36,6 +37,7 @@ public abstract class AbstractMongoIntegrationTest {
     private static final Class<?>[] DOCUMENT_TYPES = {
             RefreshTokenDocument.class,
             RevokedTokenDocument.class,
+            VerificationTokenDocument.class,
             BulletDocument.class,
             CreditCardDocument.class,
             ExpenseDocument.class,

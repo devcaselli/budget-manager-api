@@ -1,9 +1,11 @@
 package br.com.casellisoftware.budgetmanager.configs;
 
 import br.com.casellisoftware.budgetmanager.application.email.BestEffortEmailSender;
+import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailContentRendererPort;
 import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailPort;
 import br.com.casellisoftware.budgetmanager.configs.properties.ResendProperties;
 import br.com.casellisoftware.budgetmanager.email.ResendEmailClient;
+import br.com.casellisoftware.budgetmanager.email.template.VerificationEmailTemplate;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -64,5 +66,15 @@ public class ResendBeanConfiguration {
     @Bean
     public BestEffortEmailSender bestEffortEmailSender(EmailPort emailPort) {
         return new BestEffortEmailSender(emailPort);
+    }
+
+    /**
+     * Renders the email-verification email (task B4). Registered here, alongside the
+     * other Resend/email beans, rather than in {@code UserBeanConfiguration} — this class
+     * is the one place that already wires the "compose HTML for a real email" concern.
+     */
+    @Bean
+    public EmailContentRendererPort emailContentRendererPort() {
+        return new VerificationEmailTemplate();
     }
 }

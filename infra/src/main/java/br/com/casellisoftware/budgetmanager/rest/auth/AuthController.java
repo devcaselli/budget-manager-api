@@ -4,13 +4,21 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.Authentica
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshTokenInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenRevocationPort;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailInput;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.UserAlreadyExistsException;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.AuthRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RefreshRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RegisterRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RegisterResponseDto;
+import br.com.casellisoftware.budgetmanager.rest.auth.dtos.ResendVerificationRequestDto;
+import br.com.casellisoftware.budgetmanager.rest.auth.dtos.ResendVerificationResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.TokenResponseDto;
+import br.com.casellisoftware.budgetmanager.rest.auth.dtos.VerifyEmailRequestDto;
+import br.com.casellisoftware.budgetmanager.rest.auth.dtos.VerifyEmailResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.mappers.AuthRestMapper;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -35,10 +43,21 @@ public class AuthController {
     private static final RegisterResponseDto REGISTER_RESPONSE =
             new RegisterResponseDto("If this email is not yet registered, your account has been created.");
 
+    /**
+     * Generic resend-verification response (Sword &amp; Shield B6) — intentionally
+     * identical whether the email doesn't exist, already belongs to a verified account,
+     * or genuinely got a new verification email. See {@link ResendVerificationResponseDto}.
+     */
+    private static final ResendVerificationResponseDto RESEND_VERIFICATION_RESPONSE =
+            new ResendVerificationResponseDto(
+                    "If an account exists and needs verification, a new email has been sent.");
+
     private final RegisterUserBoundary registerUserBoundary;
     private final AuthenticateUserBoundary authenticateUserBoundary;
     private final RefreshBoundary refreshBoundary;
     private final TokenRevocationPort tokenRevocationPort;
+    private final VerifyEmailBoundary verifyEmailBoundary;
+    private final ResendVerificationBoundary resendVerificationBoundary;
     private final AuthRestMapper authRestMapper;
 
     @PostMapping("/register")
@@ -85,6 +104,53 @@ public class AuthController {
                 refreshBoundary.execute(new RefreshTokenInput(body.refreshToken()))
         );
         return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Consumes a plaintext email-verification token (Sword &amp; Shield B5). Public
+     * endpoint — a just-registered user has no session yet, and the link may be opened
+     * in a browser with no active token.
+     *
+     * <p>Unknown, expired, already-consumed, and wrong-purpose tokens all surface as
+     * the same {@link br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException},
+     * handled centrally by {@link br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler}
+     * — this method has nothing case-specific to do beyond delegating.</p>
+     *
+     * <p>Rate-limited per-IP by {@link br.com.casellisoftware.budgetmanager.configs.ratelimit.AuthRateLimitFilter}
+     * (Sword &amp; Shield B8) — no email dimension, since the request body carries only
+     * an unguessable 256-bit token, not an email address.</p>
+     */
+    @PostMapping("/verify-email")
+    public ResponseEntity<VerifyEmailResponseDto> verifyEmail(@Valid @RequestBody VerifyEmailRequestDto body) {
+        verifyEmailBoundary.execute(new VerifyEmailInput(body.token()));
+        return ResponseEntity.ok(new VerifyEmailResponseDto(true));
+    }
+
+    /**
+     * Requests a fresh email-verification email (Sword &amp; Shield B6) — lets a user who
+     * didn't get, or lost, the original verification email from {@code /auth/register}
+     * ask for a new one. Public endpoint, same reasoning as {@code /auth/verify-email}: a
+     * just-registered user has no session yet.
+     *
+     * <p>Always returns {@code 200} with the same generic body regardless of whether the
+     * email exists, is already verified, or genuinely triggers a new email — see {@link
+     * br.com.casellisoftware.budgetmanager.application.auth.usecase.ResendVerificationUseCase}
+     * for the full anti-enumeration reasoning. This method has nothing case-specific to do
+     * beyond delegating; the boundary itself never throws for a "not found" input.</p>
+     *
+     * <p>Rate-limited both per-IP and per-email by
+     * {@link br.com.casellisoftware.budgetmanager.configs.ratelimit.AuthRateLimitFilter}
+     * (Sword &amp; Shield B8) — stricter than {@code /auth/token}'s per-email limit, since
+     * this endpoint's abuse cost is external (spamming a victim's real inbox, burning
+     * Resend sending reputation/quota) rather than just wasted DB cycles. The per-email
+     * dimension stops an attacker from hammering one victim's inbox even while rotating
+     * IPs; the per-IP dimension stops one attacker from spraying many victims.</p>
+     */
+    @PostMapping("/resend-verification")
+    public ResponseEntity<ResendVerificationResponseDto> resendVerification(
+            @Valid @RequestBody ResendVerificationRequestDto body) {
+        resendVerificationBoundary.execute(new ResendVerificationInput(body.email()));
+        return ResponseEntity.ok(RESEND_VERIFICATION_RESPONSE);
     }
 
     @PostMapping("/logout")

@@ -24,6 +24,11 @@ app:
       email-requests-per-hour: ${APP_RATE_LIMIT_TOKEN_EMAIL_RPH:10}
     register:
       ip-requests-per-hour: ${APP_RATE_LIMIT_REGISTER_IP_RPH:5}
+    verify-email:
+      ip-requests-per-minute: ${APP_RATE_LIMIT_VERIFY_EMAIL_IP_RPM:30}
+    resend-verification:
+      ip-requests-per-hour: ${APP_RATE_LIMIT_RESEND_VERIFICATION_IP_RPH:5}
+      email-requests-per-hour: ${APP_RATE_LIMIT_RESEND_VERIFICATION_EMAIL_RPH:3}
   security:
     enabled: ${APP_SECURITY_ENABLED:true}
   cors:

@@ -1,12 +1,28 @@
 package br.com.casellisoftware.budgetmanager.persistence.user;
 
 import br.com.casellisoftware.budgetmanager.AbstractMongoIntegrationTest;
+import br.com.casellisoftware.budgetmanager.application.auth.EmailVerificationTokenIssuer;
+import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenHasher;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.AuthInput;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.PasswordEncoderPort;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserInput;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenOutput;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailInput;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.AuthenticateUserUseCase;
+import br.com.casellisoftware.budgetmanager.application.auth.usecase.RegisterUserUseCase;
+import br.com.casellisoftware.budgetmanager.application.auth.usecase.ResendVerificationUseCase;
+import br.com.casellisoftware.budgetmanager.application.auth.usecase.VerifyEmailUseCase;
+import br.com.casellisoftware.budgetmanager.application.email.BestEffortEmailSender;
+import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailContentRendererPort;
+import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailPort;
+import br.com.casellisoftware.budgetmanager.application.email.boundary.SendEmailCommand;
 import br.com.casellisoftware.budgetmanager.configs.security.BCryptPasswordEncoderAdapter;
 import br.com.casellisoftware.budgetmanager.domain.user.User;
+import br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException;
+import br.com.casellisoftware.budgetmanager.domain.verification.TokenPurpose;
 import br.com.casellisoftware.budgetmanager.persistence.auth.RefreshTokenRepositoryImpl;
+import br.com.casellisoftware.budgetmanager.persistence.auth.VerificationTokenRepositoryImpl;
 import br.com.casellisoftware.budgetmanager.persistence.user.mappers.UserPersistenceMapper;
 import br.com.casellisoftware.budgetmanager.persistence.user.mappers.UserPersistenceMapperImpl;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,9 +33,15 @@ import org.springframework.data.mongodb.core.MongoOperations;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Sword & Shield A2 — proves the "leave null, don't block login" backfill decision
@@ -32,7 +54,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * what a real pre-A1 document looks like in Mongo. Spring Data then has to
  * deserialize that document with no help from application code.</p>
  */
-@Import({UserRepositoryImpl.class, UserPersistenceMapperImpl.class, RefreshTokenRepositoryImpl.class})
+@Import({UserRepositoryImpl.class, UserPersistenceMapperImpl.class, RefreshTokenRepositoryImpl.class,
+        VerificationTokenRepositoryImpl.class})
 class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
 
     private static final String LEGACY_EMAIL    = "legacy-user@example.com";
@@ -51,6 +74,9 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
 
     @Autowired
     private RefreshTokenRepositoryImpl refreshTokenRepository;
+
+    @Autowired
+    private VerificationTokenRepositoryImpl verificationTokenRepository;
 
     // UserDocument is not covered by AbstractMongoIntegrationTest.cleanDatabase()
     // (auth-related collections are cleaned per their own test classes' needs), so
@@ -116,7 +142,8 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
         return new AuthenticateUserUseCase(
                 userRepository,
                 new BCryptPasswordEncoderAdapter(),
-                (userId, email, displayName) -> new TokenOutput("access-token", "Bearer", 900, null, 0, displayName),
+                (userId, email, displayName, emailVerified) ->
+                        new TokenOutput("access-token", "Bearer", 900, null, 0, displayName, emailVerified),
                 refreshTokenRepository,
                 604_800L
         );
@@ -158,5 +185,129 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                         useCase.execute(new AuthInput(LEGACY_EMAIL, "wrong-password")))
                 .isInstanceOf(br.com.casellisoftware.budgetmanager.domain.user.exception.InvalidCredentialsException.class);
+    }
+
+    // -----------------------------------------------------------------------
+    // Sword & Shield B9 — end-to-end email-verification flow against a real Mongo
+    // instance.
+    //
+    // B4/B5/B6's own Obsidian entries explicitly scoped themselves to unit + controller
+    // (@WebMvcTest, mocked collaborators) tests, deferring a real Mongo-backed
+    // register -> token-persisted -> verify -> emailVerified=true chain. Every individual
+    // piece (RegisterUserUseCase, VerifyEmailUseCase, ResendVerificationUseCase,
+    // VerificationTokenRepositoryImpl, UserRepositoryImpl) has solid unit/repo-level
+    // coverage, but nothing before this proved the pieces are wired together correctly
+    // end-to-end against a real database — exactly the class of gap no individual task's
+    // own unit tests can catch.
+    //
+    // Placed in THIS class rather than a new/other @DataMongoTest class: this class
+    // already imports UserRepositoryImpl + UserPersistenceMapperImpl and already owns
+    // UserDocument cleanup (see cleanUsers() above), so no additional Testcontainers
+    // Mongo container is spun up for the whole infra suite (see
+    // [[project_mongo_testcontainers_class_count_flake]] in this repo's agent memory —
+    // adding a class-count-neutral test here rather than to VerificationTokenRepositoryImplTest
+    // avoided a reproducible container-teardown-race regression measured empirically
+    // during this task on a memory-constrained host).
+    // -----------------------------------------------------------------------
+
+    private static final Clock FIXED_CLOCK =
+            Clock.fixed(Instant.parse("2026-08-13T09:00:00Z"), ZoneOffset.UTC);
+
+    // A trivial fake, not the real BCryptPasswordEncoderAdapter (strength 12, ~200ms/call):
+    // this flow test exercises the verification-token chain, never password hashing or
+    // matching, so paying BCrypt's real cost buys zero extra coverage here.
+    private static final PasswordEncoderPort FAST_PASSWORD_ENCODER = new PasswordEncoderPort() {
+        @Override
+        public String encode(String rawPassword) {
+            return "encoded:" + rawPassword;
+        }
+
+        @Override
+        public boolean matches(String rawPassword, String encodedPassword) {
+            return encode(rawPassword).equals(encodedPassword);
+        }
+    };
+
+    /**
+     * Records every {@link SendEmailCommand} handed to it instead of making a real
+     * network call — lets the flow test below assert an email was (attempted to be)
+     * sent, and pull the plaintext token out of the rendered URL, without any real
+     * Resend/HTTP dependency.
+     */
+    private static final class RecordingEmailPort implements EmailPort {
+        final List<SendEmailCommand> sent = new ArrayList<>();
+
+        @Override
+        public void send(SendEmailCommand command) {
+            sent.add(command);
+        }
+    }
+
+    private static final class PlainVerificationUrlRenderer implements EmailContentRendererPort {
+        @Override
+        public String renderVerificationEmail(String displayName, String verificationUrl) {
+            // No HTML needed for this test — just carry the URL (and therefore the
+            // plaintext token) through untouched so it can be extracted below.
+            return verificationUrl;
+        }
+    }
+
+    private static String extractToken(String renderedBody) {
+        int idx = renderedBody.indexOf("token=");
+        return renderedBody.substring(idx + "token=".length());
+    }
+
+    @Test
+    void registerThenResendThenVerify_realMongo_endToEndChainWorks() {
+        RecordingEmailPort emailPort = new RecordingEmailPort();
+        EmailVerificationTokenIssuer issuer = new EmailVerificationTokenIssuer(
+                verificationTokenRepository, new BestEffortEmailSender(emailPort),
+                new PlainVerificationUrlRenderer(), FIXED_CLOCK, "http://localhost:3000");
+        RegisterUserUseCase registerUseCase = new RegisterUserUseCase(
+                userRepository, FAST_PASSWORD_ENCODER, FIXED_CLOCK, issuer);
+        VerifyEmailUseCase verifyUseCase =
+                new VerifyEmailUseCase(verificationTokenRepository, userRepository, FIXED_CLOCK);
+        ResendVerificationUseCase resendUseCase =
+                new ResendVerificationUseCase(userRepository, verificationTokenRepository, issuer);
+        String email = "flow-user@example.com";
+
+        // (1) Register -> user persisted unverified, token genuinely persisted in Mongo
+        // (not just returned in-memory).
+        registerUseCase.execute(new RegisterUserInput(email, "password123", "Flow User"));
+
+        User registered = userRepository.findByEmail(email).orElseThrow();
+        assertThat(registered.isEmailVerified()).isFalse();
+        assertThat(emailPort.sent).hasSize(1);
+        String originalToken = extractToken(emailPort.sent.get(0).htmlBody());
+        String originalHash = VerificationTokenHasher.sha256Hex(originalToken);
+        assertThat(verificationTokenRepository.findByTokenHash(originalHash)).isPresent();
+        assertThat(verificationTokenRepository.findByTokenHash(originalHash).orElseThrow().purpose())
+                .isEqualTo(TokenPurpose.EMAIL_VERIFICATION);
+
+        // (2) Resend -> old token gone from Mongo, a genuinely new one sent and persisted.
+        resendUseCase.execute(new ResendVerificationInput(email));
+
+        assertThat(verificationTokenRepository.findByTokenHash(originalHash)).isEmpty();
+        assertThat(emailPort.sent).hasSize(2);
+        String newToken = extractToken(emailPort.sent.get(1).htmlBody());
+        assertThat(newToken).isNotEqualTo(originalToken);
+        String newHash = VerificationTokenHasher.sha256Hex(newToken);
+        assertThat(verificationTokenRepository.findByTokenHash(newHash)).isPresent();
+
+        // (3) The old (now-deleted) token must not verify either.
+        assertThatThrownBy(() -> verifyUseCase.execute(new VerifyEmailInput(originalToken)))
+                .isInstanceOf(InvalidOrExpiredTokenException.class);
+
+        // (4) Verify with the new token -> consumes it through the real use case + real
+        // Mongo, and flips the real user's emailVerified through the real repository.
+        verifyUseCase.execute(new VerifyEmailInput(newToken));
+
+        User verified = userRepository.findByEmail(email).orElseThrow();
+        assertThat(verified.isEmailVerified()).isTrue();
+        assertThat(verificationTokenRepository.findByTokenHash(newHash).orElseThrow().consumedAt()).isNotNull();
+
+        // (5) Replay of the same (now-consumed) token must fail — not succeed idempotently.
+        assertThatThrownBy(() -> verifyUseCase.execute(new VerifyEmailInput(newToken)))
+                .isInstanceOf(InvalidOrExpiredTokenException.class);
     }
 }
