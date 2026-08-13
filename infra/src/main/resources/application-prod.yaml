@@ -29,6 +29,9 @@ app:
     resend-verification:
       ip-requests-per-hour: ${APP_RATE_LIMIT_RESEND_VERIFICATION_IP_RPH:5}
       email-requests-per-hour: ${APP_RATE_LIMIT_RESEND_VERIFICATION_EMAIL_RPH:3}
+    forgot-password:
+      ip-requests-per-hour: ${APP_RATE_LIMIT_FORGOT_PASSWORD_IP_RPH:5}
+      email-requests-per-hour: ${APP_RATE_LIMIT_FORGOT_PASSWORD_EMAIL_RPH:3}
   security:
     enabled: ${APP_SECURITY_ENABLED:true}
   cors:

@@ -72,7 +72,8 @@ public class SecurityConfiguration implements WebMvcConfigurer {
                         "/auth/token",
                         "/auth/refresh",
                         "/auth/verify-email",
-                        "/auth/resend-verification"))
+                        "/auth/resend-verification",
+                        "/auth/forgot-password"))
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .cors(Customizer.withDefaults())

@@ -1,6 +1,8 @@
 package br.com.casellisoftware.budgetmanager.rest.auth;
 
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.AuthenticateUserBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ForgotPasswordBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ForgotPasswordInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshTokenInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
@@ -11,6 +13,8 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmai
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailInput;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.UserAlreadyExistsException;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.AuthRequestDto;
+import br.com.casellisoftware.budgetmanager.rest.auth.dtos.ForgotPasswordRequestDto;
+import br.com.casellisoftware.budgetmanager.rest.auth.dtos.ForgotPasswordResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RefreshRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RegisterRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.auth.dtos.RegisterResponseDto;
@@ -52,12 +56,23 @@ public class AuthController {
             new ResendVerificationResponseDto(
                     "If an account exists and needs verification, a new email has been sent.");
 
+    /**
+     * Generic forgot-password response (Sword &amp; Shield C1) — intentionally identical
+     * whether the email doesn't exist, belongs to an account that hasn't verified its
+     * email yet, or genuinely got a password-reset email sent. See {@link
+     * ForgotPasswordResponseDto}.
+     */
+    private static final ForgotPasswordResponseDto FORGOT_PASSWORD_RESPONSE =
+            new ForgotPasswordResponseDto(
+                    "If an account exists, a password reset email has been sent.");
+
     private final RegisterUserBoundary registerUserBoundary;
     private final AuthenticateUserBoundary authenticateUserBoundary;
     private final RefreshBoundary refreshBoundary;
     private final TokenRevocationPort tokenRevocationPort;
     private final VerifyEmailBoundary verifyEmailBoundary;
     private final ResendVerificationBoundary resendVerificationBoundary;
+    private final ForgotPasswordBoundary forgotPasswordBoundary;
     private final AuthRestMapper authRestMapper;
 
     @PostMapping("/register")
@@ -151,6 +166,38 @@ public class AuthController {
             @Valid @RequestBody ResendVerificationRequestDto body) {
         resendVerificationBoundary.execute(new ResendVerificationInput(body.email()));
         return ResponseEntity.ok(RESEND_VERIFICATION_RESPONSE);
+    }
+
+    /**
+     * Requests a password-reset email (Sword &amp; Shield C1) — the first step of the
+     * reset flow; only issues a token, never consumes one (see {@code
+     * /auth/reset-password}, Tema C3). Public endpoint, same reasoning as {@code
+     * /auth/resend-verification}: a user who forgot their password has no session.
+     *
+     * <p>Always returns {@code 200} with the same generic body regardless of whether the
+     * email exists, hasn't confirmed its address yet, or genuinely triggers a reset email
+     * — see {@link br.com.casellisoftware.budgetmanager.application.auth.usecase.ForgotPasswordUseCase}
+     * for the full anti-enumeration reasoning, including why the unverified-email branch
+     * is a no-op (a confirmed decision, not a cosmetic one: password reset is one of only
+     * two flows in this epic gated on a confirmed email). This method has nothing
+     * case-specific to do beyond delegating; the boundary itself never throws for a "not
+     * found" or "not verified" input.</p>
+     *
+     * <p>Rate-limited both per-IP and per-email by
+     * {@link br.com.casellisoftware.budgetmanager.configs.ratelimit.AuthRateLimitFilter}
+     * — same dual-dimension treatment as {@code /auth/resend-verification} (Sword &amp;
+     * Shield B8), since this endpoint has an identical external-cost profile: spamming a
+     * victim's real inbox and burning Resend sending reputation/quota, not just wasted DB
+     * cycles. Added in C1 itself rather than deferred to C6 (which the plan doc scopes as
+     * rate-limit review/tuning) — B5/B6 shipping with no rate limit until B8 landed was
+     * flagged as an increasingly costly gap across two tasks; C1 does not repeat that
+     * pattern. Numbers here are a reasonable starting policy, not final tuning.</p>
+     */
+    @PostMapping("/forgot-password")
+    public ResponseEntity<ForgotPasswordResponseDto> forgotPassword(
+            @Valid @RequestBody ForgotPasswordRequestDto body) {
+        forgotPasswordBoundary.execute(new ForgotPasswordInput(body.email()));
+        return ResponseEntity.ok(FORGOT_PASSWORD_RESPONSE);
     }
 
     @PostMapping("/logout")

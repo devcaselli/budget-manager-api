@@ -1,6 +1,6 @@
 package br.com.casellisoftware.budgetmanager.application.auth.usecase;
 
-import br.com.casellisoftware.budgetmanager.application.auth.EmailVerificationTokenIssuer;
+import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenIssuer;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.PasswordEncoderPort;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.UserOutput;
@@ -32,8 +32,8 @@ import static org.mockito.Mockito.when;
 /**
  * Sword &amp; Shield B6 note: the B4-era tests asserting on token/email side-effect
  * *content* (token TTL, purpose, URL composition, display name passthrough, best-effort
- * send-failure swallowing) moved to {@code EmailVerificationTokenIssuerTest} once that
- * logic was extracted from this class into {@link EmailVerificationTokenIssuer} — a
+ * send-failure swallowing) moved to {@code VerificationTokenIssuerTest} once that
+ * logic was extracted from this class into {@link VerificationTokenIssuer} — a
  * second caller ({@code ResendVerificationUseCase}) needing the identical sequence made
  * duplicating it stop being reasonable. What remains here is this class's own
  * responsibility: the duplicate-email timing-safe guard, and that the issuer is invoked
@@ -52,7 +52,7 @@ class RegisterUserUseCaseTest {
 
     @Mock private UserRepository userRepository;
     @Mock private PasswordEncoderPort passwordEncoder;
-    @Mock private EmailVerificationTokenIssuer verificationTokenIssuer;
+    @Mock private VerificationTokenIssuer verificationTokenIssuer;
 
     private RegisterUserUseCase useCase;
 
@@ -205,7 +205,7 @@ class RegisterUserUseCaseTest {
 
         useCase.execute(new RegisterUserInput(EMAIL, PASSWORD, DISPLAY_NAME));
 
-        verify(verificationTokenIssuer, times(1)).issueAndSend(any(User.class));
+        verify(verificationTokenIssuer, times(1)).issueAndSendEmailVerification(any(User.class));
 
         // Branch 2: duplicate email — issuer never invoked
         reset(userRepository, passwordEncoder, verificationTokenIssuer);
@@ -232,7 +232,7 @@ class RegisterUserUseCaseTest {
     }
 
     // -----------------------------------------------------------------------
-    // B4/B6 — verification token issuance delegated to EmailVerificationTokenIssuer
+    // B4/B6 — verification token issuance delegated to VerificationTokenIssuer
     // -----------------------------------------------------------------------
 
     @Test
@@ -245,7 +245,7 @@ class RegisterUserUseCaseTest {
         useCase.execute(new RegisterUserInput(EMAIL, PASSWORD, DISPLAY_NAME));
 
         ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
-        verify(verificationTokenIssuer).issueAndSend(captor.capture());
+        verify(verificationTokenIssuer).issueAndSendEmailVerification(captor.capture());
         assertThat(captor.getValue().getId()).isEqualTo(saved.getId());
         assertThat(captor.getValue().getEmail()).isEqualTo(EMAIL);
     }

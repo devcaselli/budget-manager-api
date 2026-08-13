@@ -42,7 +42,8 @@ public record RateLimitProperties(
         Token token,
         Register register,
         VerifyEmail verifyEmail,
-        ResendVerification resendVerification
+        ResendVerification resendVerification,
+        ForgotPassword forgotPassword
 
 ) {
 
@@ -85,6 +86,25 @@ public record RateLimitProperties(
             long emailRequestsPerHour
     ) {}
 
+    public record ForgotPassword(
+            /**
+             * Requests per hour per IP on POST /auth/forgot-password. Default: 5.
+             * Same starting policy as resend-verification's IP limit — identical abuse
+             * profile (stops one attacker from spraying many distinct victim emails).
+             * Sword &amp; Shield C6 reviews/tunes this; C1 ships a reasonable starting
+             * point rather than no protection at all (the B5/B6-then-B8 gap this project
+             * already paid for once).
+             */
+            long ipRequestsPerHour,
+            /**
+             * Requests per hour per email on POST /auth/forgot-password. Default: 3.
+             * Same starting policy as resend-verification's email limit — stops an
+             * attacker from hammering ONE victim's inbox with reset emails even while
+             * rotating IPs.
+             */
+            long emailRequestsPerHour
+    ) {}
+
     /** Defaults applied when properties are absent. */
     public static RateLimitProperties defaults() {
         return new RateLimitProperties(
@@ -95,7 +115,8 @@ public record RateLimitProperties(
                 new Token(20L, 10L),
                 new Register(5L),
                 new VerifyEmail(30L),
-                new ResendVerification(5L, 3L)
+                new ResendVerification(5L, 3L),
+                new ForgotPassword(5L, 3L)
         );
     }
 }

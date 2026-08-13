@@ -2,6 +2,8 @@ package br.com.casellisoftware.budgetmanager.rest.auth;
 
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.AuthInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.AuthenticateUserBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ForgotPasswordBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ForgotPasswordInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationBoundary;
@@ -63,6 +65,9 @@ class AuthControllerTest {
 
     @MockitoBean
     private ResendVerificationBoundary resendVerificationBoundary;
+
+    @MockitoBean
+    private ForgotPasswordBoundary forgotPasswordBoundary;
 
     private static final String TOKEN_BODY = """
             {"email":"user@example.com","password":"correct horse battery staple"}
@@ -244,6 +249,73 @@ class AuthControllerTest {
     @Test
     void resendVerification_missingEmailField_returns400ValidationError() throws Exception {
         mockMvc.perform(post("/auth/resend-verification")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    // -----------------------------------------------------------------------
+    // C1 — POST /auth/forgot-password
+    // -----------------------------------------------------------------------
+
+    private static final String GENERIC_FORGOT_PASSWORD_MESSAGE =
+            "If an account exists, a password reset email has been sent.";
+
+    @Test
+    void forgotPassword_alwaysReturnsOkWithGenericMessage() throws Exception {
+        mockMvc.perform(post("/auth/forgot-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"user@example.com"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(GENERIC_FORGOT_PASSWORD_MESSAGE));
+
+        verify(forgotPasswordBoundary).execute(eq(new ForgotPasswordInput("user@example.com")));
+    }
+
+    /**
+     * Same reasoning as {@code resendVerification_responseBodyHasNoFieldsBeyondGenericMessage}:
+     * proves the controller's response shape/status is exactly the generic one regardless
+     * of which server-side branch the boundary took — anti-enumeration is the boundary's
+     * job ({@code ForgotPasswordUseCaseTest}), this only proves the REST layer doesn't leak
+     * anything extra.
+     */
+    @Test
+    void forgotPassword_responseBodyHasNoFieldsBeyondGenericMessage() throws Exception {
+        mockMvc.perform(post("/auth/forgot-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"nonexistent@example.com"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(GENERIC_FORGOT_PASSWORD_MESSAGE))
+                .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test
+    void forgotPassword_blankEmail_returns400ValidationError() throws Exception {
+        mockMvc.perform(post("/auth/forgot-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":""}
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void forgotPassword_malformedEmail_returns400ValidationError() throws Exception {
+        mockMvc.perform(post("/auth/forgot-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"not-an-email"}
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void forgotPassword_missingEmailField_returns400ValidationError() throws Exception {
+        mockMvc.perform(post("/auth/forgot-password")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isBadRequest());

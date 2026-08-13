@@ -130,7 +130,11 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
                 "/auth/resend-verification", RateLimitPolicy.ipAndEmail(
                         props.resendVerification().ipRequestsPerHour(), Duration.ofHours(1),
                         props.resendVerification().emailRequestsPerHour(), Duration.ofHours(1),
-                        "resend-verification")
+                        "resend-verification"),
+                "/auth/forgot-password", RateLimitPolicy.ipAndEmail(
+                        props.forgotPassword().ipRequestsPerHour(), Duration.ofHours(1),
+                        props.forgotPassword().emailRequestsPerHour(), Duration.ofHours(1),
+                        "forgot-password")
         );
     }
 

@@ -11,9 +11,9 @@ package br.com.casellisoftware.budgetmanager.application.email.boundary;
  * VerificationTokenPort} to traffic in a boundary record ({@code VerificationTokenData})
  * instead of the {@code infra}-owned {@code VerificationTokenDocument} (Tema B3).</p>
  *
- * <p>One method per real email the epic needs (verification B4, password reset C2,
- * account-deletion warning E1); only the first is added here, others are added by their
- * own tasks rather than speculatively stubbed now.</p>
+ * <p>One method per real email the epic needs (verification B4, password reset C1,
+ * account-deletion warning E1). The account-deletion warning is not added yet — added by
+ * its own task rather than speculatively stubbed now.</p>
  */
 public interface EmailContentRendererPort {
 
@@ -31,4 +31,17 @@ public interface EmailContentRendererPort {
      *         SendEmailCommand.htmlBody()}
      */
     String renderVerificationEmail(String displayName, String verificationUrl);
+
+    /**
+     * Renders the password-reset email sent by {@code ForgotPasswordUseCase} (Sword &amp;
+     * Shield C1).
+     *
+     * @param displayName recipient's display name; may be {@code null} — same fallback
+     *                     and HTML-escaping obligation as {@link #renderVerificationEmail}
+     * @param resetUrl    absolute URL the recipient clicks to reset their password,
+     *                     already containing the plaintext token as a query parameter
+     * @return the fully-rendered HTML document, ready to pass as {@code
+     *         SendEmailCommand.htmlBody()}
+     */
+    String renderPasswordResetEmail(String displayName, String resetUrl);
 }

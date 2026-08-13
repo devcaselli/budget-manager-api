@@ -1,7 +1,7 @@
 package br.com.casellisoftware.budgetmanager.persistence.user;
 
 import br.com.casellisoftware.budgetmanager.AbstractMongoIntegrationTest;
-import br.com.casellisoftware.budgetmanager.application.auth.EmailVerificationTokenIssuer;
+import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenIssuer;
 import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenHasher;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.AuthInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.PasswordEncoderPort;
@@ -250,6 +250,14 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
             // plaintext token) through untouched so it can be extracted below.
             return verificationUrl;
         }
+
+        @Override
+        public String renderPasswordResetEmail(String displayName, String resetUrl) {
+            // Not exercised by this flow (register -> resend -> verify); implemented
+            // only so this test double satisfies the interface after Tema C1 added
+            // the method.
+            return resetUrl;
+        }
     }
 
     private static String extractToken(String renderedBody) {
@@ -260,7 +268,7 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
     @Test
     void registerThenResendThenVerify_realMongo_endToEndChainWorks() {
         RecordingEmailPort emailPort = new RecordingEmailPort();
-        EmailVerificationTokenIssuer issuer = new EmailVerificationTokenIssuer(
+        VerificationTokenIssuer issuer = new VerificationTokenIssuer(
                 verificationTokenRepository, new BestEffortEmailSender(emailPort),
                 new PlainVerificationUrlRenderer(), FIXED_CLOCK, "http://localhost:3000");
         RegisterUserUseCase registerUseCase = new RegisterUserUseCase(
