@@ -56,17 +56,23 @@ public class SecurityConfiguration implements WebMvcConfigurer {
      * <p>CSRF is disabled because the API is stateless JSON. CORS is constrained
      * by {@link #corsConfigurationSource(String)} instead of relying on permissive
      * framework defaults. Security headers are applied on both chains.</p>
+     *
+     * <p>Matches via {@link NormalizedPathRequestMatcher} rather than the raw
+     * {@code securityMatcher(String...)} exact-string overload — see that class's
+     * javadoc for why (Sword &amp; Shield Tema B review finding C1: a doubled-slash
+     * path like {@code /auth//resend-verification} bypassed the old exact-string
+     * matcher and reached the controller with no authentication).</p>
      */
     @Bean
     @Order(Ordered.HIGHEST_PRECEDENCE)
     SecurityFilterChain publicFilterChain(HttpSecurity http) throws Exception {
         return http
-                .securityMatcher(
+                .securityMatcher(new NormalizedPathRequestMatcher(
                         "/auth/register",
                         "/auth/token",
                         "/auth/refresh",
                         "/auth/verify-email",
-                        "/auth/resend-verification")
+                        "/auth/resend-verification"))
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .cors(Customizer.withDefaults())

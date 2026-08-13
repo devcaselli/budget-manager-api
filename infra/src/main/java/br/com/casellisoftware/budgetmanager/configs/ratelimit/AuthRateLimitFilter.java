@@ -1,6 +1,7 @@
 package br.com.casellisoftware.budgetmanager.configs.ratelimit;
 
 import tools.jackson.databind.ObjectMapper;
+import br.com.casellisoftware.budgetmanager.configs.RequestPathNormalizer;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import io.github.bucket4j.Bandwidth;
@@ -136,7 +137,7 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         if (!props.enabled()) return true;
-        return !policies.containsKey(request.getServletPath());
+        return !policies.containsKey(RequestPathNormalizer.resolveNormalizedPath(request));
     }
 
     @Override
@@ -144,7 +145,7 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
 
-        String path = request.getServletPath();
+        String path = RequestPathNormalizer.resolveNormalizedPath(request);
         RateLimitPolicy policy = policies.get(path);
         if (policy == null) {
             // Defensive — shouldNotFilter already guarantees this branch is unreachable
@@ -174,7 +175,15 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
         CachedBodyHttpServletRequest cached = new CachedBodyHttpServletRequest(request);
         String email = extractEmail(cached);
         if (email != null && !email.isBlank()) {
-            Bucket emailBucket = bucketCache.get("email:" + policy.cacheKeyNamespace() + ":" + email.toLowerCase(),
+            // m1 (Tema B review, minor): .trim() before .toLowerCase() — " victim@test.com"
+            // and "victim@test.com " used to bucket independently from the canonical form,
+            // giving up to 3x the intended quota per victim email (proven: 9 requests passed
+            // a nominal 3/hr limit across 3 whitespace variants). @Email validation on the
+            // DTO already rejects the padded variants with 400 before any mail sends, so the
+            // impact was quota-burn on a victim's legitimate resend budget, not actual inbox
+            // flooding — but the bucket key should still be canonical.
+            Bucket emailBucket = bucketCache.get(
+                    "email:" + policy.cacheKeyNamespace() + ":" + email.trim().toLowerCase(),
                     k -> newBucket(policy.emailCapacity(), policy.emailWindow()));
             if (!emailBucket.tryConsume(1)) {
                 long waitSeconds = estimateWaitSeconds(emailBucket);

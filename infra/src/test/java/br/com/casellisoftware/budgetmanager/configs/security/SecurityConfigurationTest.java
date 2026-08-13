@@ -98,10 +98,24 @@ class SecurityConfigurationTest {
      * non-401, "this path is in the permitAll list" is only proven by reading the
      * matcher list — not by an assertion that a request genuinely got past it. No
      * {@code AuthController} bean exists in this slice context (only
-     * {@code SecurityConfiguration} + supporting security beans are imported), so these
-     * requests 404 past the filter chain rather than reaching real business logic — the
-     * point under test is exclusively "did the security layer let this through",
-     * identical in spirit to the pre-existing {@code /auth/register} test above.
+     * {@code SecurityConfiguration} + supporting security beans are imported), so a
+     * request that genuinely got past the security chain falls through Spring MVC's
+     * "no handler" resolution ({@code NoResourceFoundException}) into this slice's
+     * still-active {@code GlobalExceptionHandler} (a {@code @RestControllerAdvice},
+     * auto-detected by {@code @WebMvcTest} regardless of the explicit {@code @Import}
+     * list), whose catch-all {@code @ExceptionHandler(Exception.class)} converts it to
+     * {@code 500} — the point under test is exclusively "did the security layer let
+     * this through", identical in spirit to the pre-existing {@code /auth/register}
+     * test above.
+     *
+     * <p>m2 (Tema B review, minor): asserts the real expected status ({@code 500}, per
+     * the above — verified empirically, not assumed; an earlier draft of this fix
+     * assumed {@code 404} and that assumption was wrong) rather than the original bare
+     * {@code isNotEqualTo(401)}, which would also silently pass if the path were
+     * removed/renamed from the matcher list and rejected as 404 (a genuine Spring
+     * Security {@code AccessDeniedException} path, or the authenticated chain's 401,
+     * would still fail this assertion, so the tightened check still catches the
+     * regression class m2 was written for).</p>
      */
     @Test
     void authToken_withStaleAuthorizationHeader_isNotRejectedWith401() throws Exception {
@@ -109,7 +123,7 @@ class SecurityConfigurationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer stale-or-invalid-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
-                .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(401));
+                .andExpect(status().isInternalServerError());
     }
 
     @Test
@@ -118,7 +132,7 @@ class SecurityConfigurationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer stale-or-invalid-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
-                .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(401));
+                .andExpect(status().isInternalServerError());
     }
 
     @Test
@@ -127,7 +141,29 @@ class SecurityConfigurationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer stale-or-invalid-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
-                .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(401));
+                .andExpect(status().isInternalServerError());
+    }
+
+    /**
+     * Sword &amp; Shield Tema B review, C1 (CRITICAL): the reviewer proved
+     * {@code /auth//resend-verification} (doubled inner slash) is routed to the real
+     * controller by Spring's router, but used to fall through the old exact-string
+     * {@code securityMatcher(String...)} list — landing on the fully-authenticated
+     * chain instead, meaning a garbage bearer token got a 401 where the equivalent
+     * canonical path (permitAll, no oauth2ResourceServer registered) would not. Proves
+     * the doubled-slash variant now gets the SAME public-chain treatment as its
+     * canonical counterpart above (same {@code 500}, per {@link
+     * #authToken_withStaleAuthorizationHeader_isNotRejectedWith401}'s javadoc) —
+     * genuinely reachable through the real filter chain without a valid JWT, not
+     * bounced to the authenticated chain's 401.
+     */
+    @Test
+    void authResendVerification_doubledSlashVariant_getsSamePublicChainTreatment_notRejectedWith401() throws Exception {
+        mockMvc.perform(post("/auth//resend-verification")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer stale-or-invalid-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isInternalServerError());
     }
 
     @RestController

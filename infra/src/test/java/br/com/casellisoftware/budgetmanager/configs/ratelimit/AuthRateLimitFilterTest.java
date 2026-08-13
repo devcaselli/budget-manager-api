@@ -5,8 +5,14 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -14,6 +20,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 class AuthRateLimitFilterTest {
 
@@ -381,5 +388,152 @@ class AuthRateLimitFilterTest {
         assertThat(filter.shouldNotFilter(resendVerificationRequest("1.1.1.1", "a@b.com"))).isFalse();
         assertThat(filter.shouldNotFilter(otherRequest("/wallets"))).isTrue();
         assertThat(filter.shouldNotFilter(otherRequest("/auth/refresh"))).isTrue();
+    }
+
+    // -----------------------------------------------------------------------
+    // C1 — doubled-slash path bypass (Sword & Shield Tema B review, CRITICAL)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Reviewer-proven bypass: {@code /auth//resend-verification} (doubled inner slash)
+     * still routes to the real controller via Spring's {@code PathPatternParser}, but
+     * used to fail the filter's raw exact-string {@code Map<String, RateLimitPolicy>}
+     * lookup — so {@code shouldNotFilter} wrongly returned {@code true} (skip) instead
+     * of {@code false} (must be filtered). Same bypass applied to
+     * {@code /auth//verify-email}, {@code /auth//register}, {@code /auth//token}.
+     */
+    @Test
+    void shouldNotFilter_doubledSlashVariant_stillMatchesPolicy_notBypassed() {
+        AuthRateLimitFilter filter = filterWithLimits(100, 100, 100, 100, 100, 100);
+
+        assertThat(filter.shouldNotFilter(otherRequest("/auth//resend-verification"))).isFalse();
+        assertThat(filter.shouldNotFilter(otherRequest("/auth//verify-email"))).isFalse();
+        assertThat(filter.shouldNotFilter(otherRequest("/auth//register"))).isFalse();
+        assertThat(filter.shouldNotFilter(otherRequest("/auth//token"))).isFalse();
+        // Trailing-slash variant too, since the same normalizer strips it.
+        assertThat(filter.shouldNotFilter(otherRequest("/auth/resend-verification/"))).isFalse();
+    }
+
+    /**
+     * Full-filter-chain proof, mirroring how the reviewer actually found the bug: probe
+     * requests through the real {@code doFilter} entry point (not just the boolean
+     * predicate) and prove the doubled-slash variant is genuinely throttled once its IP
+     * bucket is exhausted — the bug lived at the intersection of routing and exact-match
+     * lookup, so the regression test exercises that same intersection.
+     */
+    @Test
+    void doubledSlashResendVerificationPath_isGenuinelyThrottled_notBypassed() throws Exception {
+        AuthRateLimitFilter filter = filterWithLimits(100, 100, 100, 100, 2, 100);
+        FilterChain chain = mock(FilterChain.class);
+        String ip = "13.13.13.13";
+
+        MockHttpServletRequest req1 = resendVerificationRequest(ip, "a@test.com");
+        req1.setServletPath("/auth//resend-verification");
+        filter.doFilter(req1, new MockHttpServletResponse(), chain);
+
+        MockHttpServletRequest req2 = resendVerificationRequest(ip, "b@test.com");
+        req2.setServletPath("/auth//resend-verification");
+        filter.doFilter(req2, new MockHttpServletResponse(), chain);
+
+        MockHttpServletRequest req3 = resendVerificationRequest(ip, "c@test.com");
+        req3.setServletPath("/auth//resend-verification");
+        MockHttpServletResponse throttled = new MockHttpServletResponse();
+        filter.doFilter(req3, throttled, chain);
+
+        assertThat(throttled.getStatus()).isEqualTo(429);
+        verify(chain, times(2)).doFilter(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    /**
+     * Real {@code MockMvc} dispatch, not a hand-built {@link MockHttpServletRequest}
+     * with {@code setServletPath(...)} called directly. This matters: while fixing
+     * C1's sibling bug in {@code SecurityConfigurationTest}, a real dispatch through
+     * {@code MockMvc} exposed that {@code request.getServletPath()} can legitimately
+     * return an EMPTY string under this app's default {@code /} dispatcher-servlet
+     * mapping, with the real path only present in {@code getPathInfo()} — a gap none
+     * of this class's other tests would catch, since they all set {@code servletPath}
+     * by hand. This filter's {@code shouldNotFilter}/policy lookup reads {@code
+     * getServletPath()} directly (see class javadoc), so if this app's real
+     * request-dispatch path ever exhibits that same empty-servletPath behavior, this
+     * test — not the hand-built-request ones above — is what would catch the filter
+     * silently never matching any policy and letting every request through unthrottled.
+     * It currently passes, proving {@code getServletPath()} is populated correctly for
+     * this filter's actual position in the chain (registered as a plain
+     * {@code OncePerRequestFilter} bean, auto-added ahead of {@code DispatcherServlet}
+     * — unlike {@code SecurityConfiguration}'s matcher, which sits inside {@code
+     * FilterChainProxy} under a different servlet-path resolution).
+     */
+    @Test
+    void realMockMvcDispatch_tokenEndpoint_ipBucketGenuinelyThrottles() throws Exception {
+        AuthRateLimitFilter filter = filterWithLimits(2, 100, 100);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new DummyAuthController())
+                .addFilter(filter)
+                .build();
+
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(post("/auth/token")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"real-dispatch@test.com\",\"password\":\"secret\"}")
+                            .with(req -> {
+                                req.setRemoteAddr("20.20.20.20");
+                                return req;
+                            }))
+                    .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(429));
+        }
+
+        mockMvc.perform(post("/auth/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"real-dispatch@test.com\",\"password\":\"secret\"}")
+                        .with(req -> {
+                            req.setRemoteAddr("20.20.20.20");
+                            return req;
+                        }))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(429));
+    }
+
+    /**
+     * Same real-dispatch proof as above, specifically for the C1 doubled-slash bypass —
+     * this is the strongest form of the required regression test: not a hand-built
+     * request, not a direct {@code doFilter} call, but an actual {@code MockMvc} POST
+     * to the literal doubled-slash URL, proving the bypass is closed all the way through
+     * real request dispatch.
+     */
+    @Test
+    void realMockMvcDispatch_doubledSlashTokenPath_stillThrottled() throws Exception {
+        AuthRateLimitFilter filter = filterWithLimits(2, 100, 100);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new DummyAuthController())
+                .addFilter(filter)
+                .build();
+        String body = "{\"email\":\"doubled-slash@test.com\",\"password\":\"secret\"}";
+
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(post("/auth//token")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body)
+                            .with(req -> {
+                                req.setRemoteAddr("21.21.21.21");
+                                return req;
+                            }))
+                    .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(429));
+        }
+
+        mockMvc.perform(post("/auth//token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body)
+                        .with(req -> {
+                            req.setRemoteAddr("21.21.21.21");
+                            return req;
+                        }))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(429));
+    }
+
+    @RestController
+    @RequestMapping("/auth")
+    static class DummyAuthController {
+
+        @PostMapping("/token")
+        String token() {
+            return "ok";
+        }
     }
 }
