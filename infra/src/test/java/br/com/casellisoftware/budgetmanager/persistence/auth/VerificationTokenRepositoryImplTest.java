@@ -9,7 +9,14 @@ import org.springframework.context.annotation.Import;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -125,5 +132,127 @@ class VerificationTokenRepositoryImplTest extends AbstractMongoIntegrationTest {
         repository.deleteByUserIdAndPurpose(USER_ID, TokenPurpose.ACCOUNT_DELETION); // must not throw
 
         assertThat(repository.findByTokenHash("hash-untouched")).isPresent();
+    }
+
+    // -----------------------------------------------------------------------
+    // deleteByUserIdAndPurposeExcept (Sword & Shield Tema B review, M2)
+    // -----------------------------------------------------------------------
+
+    @Test
+    void deleteByUserIdAndPurposeExcept_removesMatchingTokens_exceptExcludedOne() {
+        repository.save(new VerificationTokenData(
+                "hash-old", USER_ID, TokenPurpose.EMAIL_VERIFICATION, EXPIRES_AT, null));
+        repository.save(new VerificationTokenData(
+                "hash-new", USER_ID, TokenPurpose.EMAIL_VERIFICATION, EXPIRES_AT, null));
+        repository.save(new VerificationTokenData(
+                "hash-same-user-different-purpose", USER_ID, TokenPurpose.PASSWORD_RESET, EXPIRES_AT, null));
+        repository.save(new VerificationTokenData(
+                "hash-different-user", "user-2", TokenPurpose.EMAIL_VERIFICATION, EXPIRES_AT, null));
+
+        repository.deleteByUserIdAndPurposeExcept(USER_ID, TokenPurpose.EMAIL_VERIFICATION, "hash-new");
+
+        assertThat(repository.findByTokenHash("hash-old")).isEmpty();
+        assertThat(repository.findByTokenHash("hash-new")).isPresent();
+        assertThat(repository.findByTokenHash("hash-same-user-different-purpose")).isPresent();
+        assertThat(repository.findByTokenHash("hash-different-user")).isPresent();
+    }
+
+    @Test
+    void deleteByUserIdAndPurposeExcept_noOtherTokens_noExceptionAndExcludedSurvives() {
+        repository.save(new VerificationTokenData(
+                "hash-only", USER_ID, TokenPurpose.EMAIL_VERIFICATION, EXPIRES_AT, null));
+
+        repository.deleteByUserIdAndPurposeExcept(USER_ID, TokenPurpose.EMAIL_VERIFICATION, "hash-only");
+
+        assertThat(repository.findByTokenHash("hash-only")).isPresent();
+    }
+
+    // -----------------------------------------------------------------------
+    // tryConsume (Sword & Shield Tema B review, M1 — atomic compare-and-swap)
+    // -----------------------------------------------------------------------
+
+    @Test
+    void tryConsume_unconsumedToken_returnsTrueAndSetsConsumedAt() {
+        repository.save(new VerificationTokenData(
+                TOKEN_HASH, USER_ID, TokenPurpose.EMAIL_VERIFICATION, EXPIRES_AT, null));
+        Instant consumedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+
+        boolean won = repository.tryConsume(TOKEN_HASH, consumedAt);
+
+        assertThat(won).isTrue();
+        VerificationTokenData found = repository.findByTokenHash(TOKEN_HASH).orElseThrow();
+        assertThat(found.consumedAt()).isEqualTo(consumedAt);
+        assertThat(found.userId()).isEqualTo(USER_ID);
+        assertThat(found.purpose()).isEqualTo(TokenPurpose.EMAIL_VERIFICATION);
+        assertThat(found.expiresAt()).isEqualTo(EXPIRES_AT);
+    }
+
+    @Test
+    void tryConsume_alreadyConsumedToken_returnsFalseAndDoesNotOverwriteConsumedAt() {
+        Instant firstConsumedAt = Instant.now().minusSeconds(60).truncatedTo(ChronoUnit.MILLIS);
+        repository.save(new VerificationTokenData(
+                TOKEN_HASH, USER_ID, TokenPurpose.EMAIL_VERIFICATION, EXPIRES_AT, firstConsumedAt));
+
+        boolean won = repository.tryConsume(TOKEN_HASH, Instant.now().truncatedTo(ChronoUnit.MILLIS));
+
+        assertThat(won).isFalse();
+        assertThat(repository.findByTokenHash(TOKEN_HASH).orElseThrow().consumedAt())
+                .isEqualTo(firstConsumedAt);
+    }
+
+    @Test
+    void tryConsume_unknownTokenHash_returnsFalse_noException() {
+        boolean won = repository.tryConsume("unknown-hash", Instant.now()); // must not throw
+
+        assertThat(won).isFalse();
+    }
+
+    /**
+     * Required regression test for M1: a genuine concurrency race, not a sequential
+     * "call twice" test (that's {@link #tryConsume_alreadyConsumedToken_returnsFalseAndDoesNotOverwriteConsumedAt},
+     * which proves replay-after-completion, not the race itself). Two threads race
+     * {@code tryConsume} on the SAME still-unconsumed token hash, synchronized via a
+     * {@link CountDownLatch} so both call {@code tryConsume} as close to simultaneously
+     * as the JVM allows. Against a real MongoDB (Testcontainers, not a mock), Mongo's
+     * {@code findAndModify} is document-level atomic, so exactly one thread must observe
+     * {@code true} and the other {@code false} — never both true (double-consume) and
+     * never both false (the token silently unconsumable).
+     */
+    @Test
+    void tryConsume_concurrentRaceOnSameToken_exactlyOneWinner() throws Exception {
+        repository.save(new VerificationTokenData(
+                TOKEN_HASH, USER_ID, TokenPurpose.EMAIL_VERIFICATION, EXPIRES_AT, null));
+
+        int threadCount = 8;
+        ExecutorService pool = Executors.newFixedThreadPool(threadCount);
+        CountDownLatch ready = new CountDownLatch(threadCount);
+        CountDownLatch go = new CountDownLatch(1);
+        AtomicInteger winners = new AtomicInteger(0);
+
+        try {
+            List<Future<Boolean>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < threadCount; i++) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    go.await();
+                    boolean won = repository.tryConsume(TOKEN_HASH, Instant.now().truncatedTo(ChronoUnit.MILLIS));
+                    if (won) {
+                        winners.incrementAndGet();
+                    }
+                    return won;
+                }));
+            }
+
+            ready.await(5, TimeUnit.SECONDS);
+            go.countDown(); // release all threads at once
+            for (Future<Boolean> f : futures) {
+                f.get(10, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdown();
+        }
+
+        assertThat(winners.get()).isEqualTo(1);
+        assertThat(repository.findByTokenHash(TOKEN_HASH).orElseThrow().consumedAt()).isNotNull();
     }
 }

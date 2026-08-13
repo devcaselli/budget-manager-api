@@ -26,14 +26,22 @@ import java.time.Instant;
  * distinctions leaked back to an attacker would aid token-guessing or account probing.</p>
  *
  * <h2>Single-use enforcement</h2>
- * <p>The token is looked up, validated, and then marked consumed via
- * {@link VerificationTokenPort#markConsumed}. There is no compare-and-swap here: a
- * genuine race between two concurrent requests for the same still-valid token could
- * both pass validation before either marks it consumed. Accepted for B5 — the
- * verification link is emailed to one address and normally opened once; closing this
- * race would need either a Mongo findAndModify-style atomic consume or an optimistic
- * lock, neither of which {@link VerificationTokenPort} currently exposes. Flagged as a
- * candidate hardening item, not a blocker for this task.</p>
+ * <p>Sword &amp; Shield Tema B review finding M1: {@link VerificationTokenPort#tryConsume}
+ * is the authoritative, atomic gate — a Mongo {@code findAndModify}-style
+ * compare-and-swap that sets {@code consumedAt} ONLY WHERE it is still {@code null}.
+ * The token is validated (purpose/expiry) first via a plain read, but the actual
+ * single-use enforcement happens at the {@code tryConsume} call: only then is the
+ * user's {@code emailVerified} flipped, and only if {@code tryConsume} reports it won
+ * the race. Two simultaneous requests for the same token can both pass the initial
+ * read-only validation, but at most one of them can win {@code tryConsume} — the loser
+ * gets the same {@link InvalidOrExpiredTokenException} as any other rejection path,
+ * preserving anti-enumeration discipline even under a race. This was a plain
+ * fetch-then-resave with no CAS before this fix (see {@code B5}'s original javadoc,
+ * preserved in {@link VerificationTokenPort#markConsumed}'s own javadoc) — accepted at
+ * the time partly on the assumption that rate-limiting made the race hard to exploit;
+ * Tema B review finding C1 showed that assumption didn't hold (the rate limiter itself
+ * had a bypass), so this is now closed for real rather than re-documented as accepted
+ * risk.</p>
  */
 public class VerifyEmailUseCase implements VerifyEmailBoundary {
 
@@ -70,7 +78,14 @@ public class VerifyEmailUseCase implements VerifyEmailBoundary {
         User user = userRepository.findById(token.userId())
                 .orElseThrow(InvalidOrExpiredTokenException::new);
 
+        // Atomic gate first: only the caller that genuinely wins the compare-and-swap
+        // may proceed to flip emailVerified. A racing loser (consumedAt already set by
+        // the winner between our read above and this call) is rejected uniformly.
+        boolean wonRace = verificationTokenPort.tryConsume(tokenHash, now);
+        if (!wonRace) {
+            throw new InvalidOrExpiredTokenException();
+        }
+
         userRepository.save(user.withEmailVerified(true));
-        verificationTokenPort.markConsumed(tokenHash, now);
     }
 }
