@@ -145,6 +145,40 @@ class SecurityConfigurationTest {
     }
 
     /**
+     * Sword &amp; Shield C6: same "genuinely reachable without a JWT" proof, extended to
+     * the two Tema C endpoints. This test would have caught the {@code
+     * /auth/reset-password} gap found during C6 (see {@link SecurityConfiguration}'s
+     * public-chain javadoc) — before the fix, this request landed on the fully
+     * authenticated chain and got a real {@code 401}, failing this assertion.
+     */
+    @Test
+    void authForgotPassword_withStaleAuthorizationHeader_isNotRejectedWith401() throws Exception {
+        mockMvc.perform(post("/auth/forgot-password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer stale-or-invalid-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isInternalServerError());
+    }
+
+    /**
+     * Sword &amp; Shield C6: proves {@code /auth/reset-password} is reachable without a
+     * JWT. Found missing from {@link SecurityConfiguration}'s public matcher list while
+     * verifying C6's task-brief instruction to confirm this endpoint's path-normalization
+     * coverage — without this fix, this test fails with a real {@code 401} instead of the
+     * expected {@code 500} (no {@code AuthController} bean in this slice, so a request
+     * that genuinely gets past the security chain falls through to a 404-turned-500 via
+     * the catch-all exception handler, same as every other public-chain test above).
+     */
+    @Test
+    void authResetPassword_withStaleAuthorizationHeader_isNotRejectedWith401() throws Exception {
+        mockMvc.perform(post("/auth/reset-password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer stale-or-invalid-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isInternalServerError());
+    }
+
+    /**
      * Sword &amp; Shield Tema B review, C1 (CRITICAL): the reviewer proved
      * {@code /auth//resend-verification} (doubled inner slash) is routed to the real
      * controller by Spring's router, but used to fall through the old exact-string
@@ -160,6 +194,31 @@ class SecurityConfigurationTest {
     @Test
     void authResendVerification_doubledSlashVariant_getsSamePublicChainTreatment_notRejectedWith401() throws Exception {
         mockMvc.perform(post("/auth//resend-verification")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer stale-or-invalid-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isInternalServerError());
+    }
+
+    /**
+     * Sword &amp; Shield C6: same doubled-slash bypass proof, extended to the two Tema C
+     * endpoints — completes the path-normalization coverage verification this task's
+     * brief explicitly asked for (endpoints must be reachable via the SAME normalized
+     * matching mechanism proven correct for B's endpoints, not just present in the
+     * rate-limit map).
+     */
+    @Test
+    void authForgotPassword_doubledSlashVariant_getsSamePublicChainTreatment_notRejectedWith401() throws Exception {
+        mockMvc.perform(post("/auth//forgot-password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer stale-or-invalid-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isInternalServerError());
+    }
+
+    @Test
+    void authResetPassword_doubledSlashVariant_getsSamePublicChainTreatment_notRejectedWith401() throws Exception {
+        mockMvc.perform(post("/auth//reset-password")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer stale-or-invalid-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))

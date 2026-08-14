@@ -7,4 +7,5 @@ import java.util.Optional;
 public interface RefreshTokenMongoRepository extends MongoRepository<RefreshTokenDocument, String> {
     Optional<RefreshTokenDocument> findByToken(String token);
     void deleteByToken(String token);
+    void deleteAllByUserId(String userId);
 }

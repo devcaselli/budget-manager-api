@@ -1,7 +1,7 @@
 package br.com.casellisoftware.budgetmanager.application.auth.usecase;
 
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.PasswordEncoderPort;
-import br.com.casellisoftware.budgetmanager.application.auth.EmailVerificationTokenIssuer;
+import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenIssuer;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.UserOutput;
@@ -23,7 +23,7 @@ import java.time.Clock;
  *
  * <h2>Email verification (Sword &amp; Shield B4)</h2>
  * <p>On successful registration only, a verification token is generated and an
- * email-verification email is sent, via the shared {@link EmailVerificationTokenIssuer}
+ * email-verification email is sent, via the shared {@link VerificationTokenIssuer}
  * (extracted in B6 once {@link ResendVerificationUseCase} became a second caller needing
  * the identical "generate token, save, compose, send" sequence). The "already exists"
  * branch does neither: the REST layer's {@code AuthController.register} already swallows
@@ -51,12 +51,12 @@ public class RegisterUserUseCase implements RegisterUserBoundary {
     private final UserRepository userRepository;
     private final PasswordEncoderPort passwordEncoder;
     private final Clock clock;
-    private final EmailVerificationTokenIssuer verificationTokenIssuer;
+    private final VerificationTokenIssuer verificationTokenIssuer;
 
     public RegisterUserUseCase(UserRepository userRepository,
                                 PasswordEncoderPort passwordEncoder,
                                 Clock clock,
-                                EmailVerificationTokenIssuer verificationTokenIssuer) {
+                                VerificationTokenIssuer verificationTokenIssuer) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.clock = clock;
@@ -76,7 +76,7 @@ public class RegisterUserUseCase implements RegisterUserBoundary {
         User user = User.create(input.email(), passwordHash, input.displayName(), clock);
         User saved = userRepository.save(user);
 
-        verificationTokenIssuer.issueAndSend(saved);
+        verificationTokenIssuer.issueAndSendEmailVerification(saved);
 
         return new UserOutput(saved.getId(), saved.getEmail(), saved.getCreatedAt());
     }

@@ -1,6 +1,6 @@
 package br.com.casellisoftware.budgetmanager.application.auth.usecase;
 
-import br.com.casellisoftware.budgetmanager.application.auth.EmailVerificationTokenIssuer;
+import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenIssuer;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenPort;
 import br.com.casellisoftware.budgetmanager.domain.user.User;
@@ -46,7 +46,7 @@ class ResendVerificationUseCaseTest {
 
     @Mock private UserRepository userRepository;
     @Mock private VerificationTokenPort verificationTokenPort;
-    @Mock private EmailVerificationTokenIssuer verificationTokenIssuer;
+    @Mock private VerificationTokenIssuer verificationTokenIssuer;
 
     private ResendVerificationUseCase useCase;
 
@@ -115,11 +115,11 @@ class ResendVerificationUseCaseTest {
     void execute_unverifiedEmail_issuesNewTokenAndDeletesOthers() {
         String newTokenHash = "new-token-hash";
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(unverifiedUser()));
-        when(verificationTokenIssuer.issueAndSend(any(User.class))).thenReturn(newTokenHash);
+        when(verificationTokenIssuer.issueAndSendEmailVerification(any(User.class))).thenReturn(newTokenHash);
 
         useCase.execute(new ResendVerificationInput(EMAIL));
 
-        verify(verificationTokenIssuer, times(1)).issueAndSend(any(User.class));
+        verify(verificationTokenIssuer, times(1)).issueAndSendEmailVerification(any(User.class));
         verify(verificationTokenPort, times(1))
                 .deleteByUserIdAndPurposeExcept(USER_ID, TokenPurpose.EMAIL_VERIFICATION, newTokenHash);
     }
@@ -129,12 +129,12 @@ class ResendVerificationUseCaseTest {
         // M2: issue-then-delete-others, not delete-then-issue — a crash between the two
         // calls must never leave the user with zero valid tokens.
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(unverifiedUser()));
-        when(verificationTokenIssuer.issueAndSend(any(User.class))).thenReturn("new-token-hash");
+        when(verificationTokenIssuer.issueAndSendEmailVerification(any(User.class))).thenReturn("new-token-hash");
 
         useCase.execute(new ResendVerificationInput(EMAIL));
 
         InOrder order = inOrder(verificationTokenPort, verificationTokenIssuer);
-        order.verify(verificationTokenIssuer).issueAndSend(any(User.class));
+        order.verify(verificationTokenIssuer).issueAndSendEmailVerification(any(User.class));
         order.verify(verificationTokenPort)
                 .deleteByUserIdAndPurposeExcept(USER_ID, TokenPurpose.EMAIL_VERIFICATION, "new-token-hash");
     }
@@ -146,7 +146,7 @@ class ResendVerificationUseCaseTest {
 
         useCase.execute(new ResendVerificationInput(EMAIL));
 
-        verify(verificationTokenIssuer).issueAndSend(user);
+        verify(verificationTokenIssuer).issueAndSendEmailVerification(user);
     }
 
     @Test

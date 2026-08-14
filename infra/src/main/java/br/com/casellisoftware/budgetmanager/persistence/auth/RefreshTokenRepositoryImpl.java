@@ -27,4 +27,9 @@ public class RefreshTokenRepositoryImpl implements RefreshTokenPort {
     public void delete(String token) {
         mongoRepository.deleteByToken(token);
     }
+
+    @Override
+    public void deleteAllByUserId(String userId) {
+        mongoRepository.deleteAllByUserId(userId);
+    }
 }

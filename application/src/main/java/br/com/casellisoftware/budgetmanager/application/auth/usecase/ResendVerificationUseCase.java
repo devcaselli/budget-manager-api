@@ -1,6 +1,6 @@
 package br.com.casellisoftware.budgetmanager.application.auth.usecase;
 
-import br.com.casellisoftware.budgetmanager.application.auth.EmailVerificationTokenIssuer;
+import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenIssuer;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenPort;
@@ -59,11 +59,11 @@ public class ResendVerificationUseCase implements ResendVerificationBoundary {
 
     private final UserRepository userRepository;
     private final VerificationTokenPort verificationTokenPort;
-    private final EmailVerificationTokenIssuer verificationTokenIssuer;
+    private final VerificationTokenIssuer verificationTokenIssuer;
 
     public ResendVerificationUseCase(UserRepository userRepository,
                                       VerificationTokenPort verificationTokenPort,
-                                      EmailVerificationTokenIssuer verificationTokenIssuer) {
+                                      VerificationTokenIssuer verificationTokenIssuer) {
         this.userRepository = userRepository;
         this.verificationTokenPort = verificationTokenPort;
         this.verificationTokenIssuer = verificationTokenIssuer;
@@ -90,7 +90,7 @@ public class ResendVerificationUseCase implements ResendVerificationBoundary {
         // window with two valid tokens (the new one plus a stale one that should have
         // been invalidated) — strictly better than zero, and both remain single-use
         // regardless via VerifyEmailUseCase's tryConsume gate.
-        String newTokenHash = verificationTokenIssuer.issueAndSend(user);
+        String newTokenHash = verificationTokenIssuer.issueAndSendEmailVerification(user);
         verificationTokenPort.deleteByUserIdAndPurposeExcept(
                 user.getId(), TokenPurpose.EMAIL_VERIFICATION, newTokenHash);
     }

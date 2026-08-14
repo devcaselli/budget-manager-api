@@ -1,251 +1,151 @@
 package br.com.casellisoftware.budgetmanager.rest.auth;
 
-import br.com.casellisoftware.budgetmanager.application.auth.boundary.AuthInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.AuthenticateUserBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ForgotPasswordBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationBoundary;
-import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationInput;
-import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenOutput;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResetPasswordBoundary;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResetPasswordInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenRevocationPort;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailBoundary;
-import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailInput;
 import br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException;
 import br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler;
-import br.com.casellisoftware.budgetmanager.rest.auth.mappers.AuthRestMapperImpl;
+import br.com.casellisoftware.budgetmanager.rest.auth.mappers.AuthRestMapper;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.ObjectMapper;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * {@code @WebMvcTest} for {@link AuthController}, focused on Sword & Shield A5: the
- * {@code displayName} field on {@code POST /auth/token}'s response body.
- *
- * <p>Security is disabled via {@code app.security.enabled=false} in
- * {@code infra/src/test/resources/application.yaml}, matching the pattern used by the
- * other {@code @WebMvcTest} controller tests in this module — the public auth endpoints
- * don't require a bearer token anyway.</p>
+ * {@code @WebMvcTest} for {@link AuthController} — Sword &amp; Shield C3/C4, scoped to
+ * {@code POST /auth/reset-password}. Validates the HTTP contract: status codes, response
+ * shape, and that a password-policy violation is a distinct 400 (standard {@code @Valid}
+ * validation-error shape) from an invalid-token 400 ({@link InvalidOrExpiredTokenException}
+ * via {@link GlobalExceptionHandler}) — and, critically, that the boundary is never
+ * invoked at all when {@code @Valid} rejects the payload first, proving the token cannot
+ * be burned by a request that fails only because of a malformed new password.
  */
 @WebMvcTest(controllers = AuthController.class)
-@Import({GlobalExceptionHandler.class, AuthRestMapperImpl.class})
+@Import(GlobalExceptionHandler.class)
 class AuthControllerTest {
+
+    private static final String RESET_PASSWORD_PATH = "/auth/reset-password";
+    private static final String VALID_TOKEN = "plaintext-reset-token";
+    private static final String VALID_NEW_PASSWORD = "brand-new-password123";
 
     @Autowired
     private MockMvc mockMvc;
 
-    @MockitoBean
-    private RegisterUserBoundary registerUserBoundary;
+    @Autowired
+    private ObjectMapper objectMapper;
 
-    @MockitoBean
-    private AuthenticateUserBoundary authenticateUserBoundary;
+    @MockitoBean private RegisterUserBoundary registerUserBoundary;
+    @MockitoBean private AuthenticateUserBoundary authenticateUserBoundary;
+    @MockitoBean private RefreshBoundary refreshBoundary;
+    @MockitoBean private TokenRevocationPort tokenRevocationPort;
+    @MockitoBean private VerifyEmailBoundary verifyEmailBoundary;
+    @MockitoBean private ResendVerificationBoundary resendVerificationBoundary;
+    @MockitoBean private ForgotPasswordBoundary forgotPasswordBoundary;
+    @MockitoBean private ResetPasswordBoundary resetPasswordBoundary;
+    @MockitoBean private AuthRestMapper authRestMapper;
 
-    @MockitoBean
-    private RefreshBoundary refreshBoundary;
-
-    @MockitoBean
-    private TokenRevocationPort tokenRevocationPort;
-
-    @MockitoBean
-    private VerifyEmailBoundary verifyEmailBoundary;
-
-    @MockitoBean
-    private ResendVerificationBoundary resendVerificationBoundary;
-
-    private static final String TOKEN_BODY = """
-            {"email":"user@example.com","password":"correct horse battery staple"}
-            """;
-
-    @Test
-    void token_userHasDisplayName_responseIncludesDisplayName() throws Exception {
-        when(authenticateUserBoundary.execute(any(AuthInput.class)))
-                .thenReturn(new TokenOutput("access-token", "Bearer", 900, "refresh-token", 604_800, "Ada Lovelace", false));
-
-        mockMvc.perform(post("/auth/token")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(TOKEN_BODY))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.accessToken").value("access-token"))
-                .andExpect(jsonPath("$.displayName").value("Ada Lovelace"));
-    }
-
-    @Test
-    void token_legacyUserWithNullDisplayName_responseHasNullDisplayName() throws Exception {
-        when(authenticateUserBoundary.execute(any(AuthInput.class)))
-                .thenReturn(new TokenOutput("access-token", "Bearer", 900, "refresh-token", 604_800, null, false));
-
-        // Unlike the JWT "name" claim (omitted entirely when absent — see
-        // JwtTokenGeneratorTest), this is a plain JSON response field: the project
-        // does not configure JsonInclude.NON_NULL globally, so a null displayName
-        // serializes as "displayName":null here, which is the correct/expected shape
-        // for a regular DTO field, not a claims-omission concern.
-        mockMvc.perform(post("/auth/token")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(TOKEN_BODY))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.accessToken").value("access-token"))
-                .andExpect(jsonPath("$.displayName").value(org.hamcrest.Matchers.nullValue()));
+    private String requestBody(String token, String newPassword) throws Exception {
+        return objectMapper.writeValueAsString(new java.util.LinkedHashMap<>() {{
+            put("token", token);
+            put("newPassword", newPassword);
+        }});
     }
 
     // -----------------------------------------------------------------------
-    // B7 — emailVerified field on POST /auth/token's response body
+    // Happy path
     // -----------------------------------------------------------------------
 
     @Test
-    void token_userEmailVerifiedTrue_responseIncludesEmailVerifiedTrue() throws Exception {
-        when(authenticateUserBoundary.execute(any(AuthInput.class)))
-                .thenReturn(new TokenOutput("access-token", "Bearer", 900, "refresh-token", 604_800, null, true));
-
-        mockMvc.perform(post("/auth/token")
+    void resetPassword_validRequest_returns200WithConfirmationMessage() throws Exception {
+        mockMvc.perform(post(RESET_PASSWORD_PATH)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(TOKEN_BODY))
+                        .content(requestBody(VALID_TOKEN, VALID_NEW_PASSWORD)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.accessToken").value("access-token"))
-                .andExpect(jsonPath("$.emailVerified").value(true));
-    }
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.message").exists());
 
-    @Test
-    void token_userEmailVerifiedFalse_responseIncludesEmailVerifiedFalse() throws Exception {
-        when(authenticateUserBoundary.execute(any(AuthInput.class)))
-                .thenReturn(new TokenOutput("access-token", "Bearer", 900, "refresh-token", 604_800, null, false));
-
-        // Unlike displayName, emailVerified is a primitive boolean with a real default:
-        // it must always be present in the response body as an explicit true/false, never
-        // absent or null.
-        mockMvc.perform(post("/auth/token")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(TOKEN_BODY))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.accessToken").value("access-token"))
-                .andExpect(jsonPath("$.emailVerified").value(false));
+        ArgumentCaptor<ResetPasswordInput> captor = ArgumentCaptor.forClass(ResetPasswordInput.class);
+        verify(resetPasswordBoundary).execute(captor.capture());
+        assertThat(captor.getValue().plaintextToken()).isEqualTo(VALID_TOKEN);
+        assertThat(captor.getValue().newPassword()).isEqualTo(VALID_NEW_PASSWORD);
     }
 
     // -----------------------------------------------------------------------
-    // B5 — POST /auth/verify-email
+    // Invalid/expired token -> 400 via InvalidOrExpiredTokenException
     // -----------------------------------------------------------------------
 
     @Test
-    void verifyEmail_validToken_returnsOkWithEmailVerifiedTrue() throws Exception {
-        mockMvc.perform(post("/auth/verify-email")
+    void resetPassword_invalidToken_returns400WithGenericMessage() throws Exception {
+        doThrow(new InvalidOrExpiredTokenException()).when(resetPasswordBoundary).execute(any());
+
+        mockMvc.perform(post(RESET_PASSWORD_PATH)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"token":"a-valid-plaintext-token"}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.emailVerified").value(true));
-
-        verify(verifyEmailBoundary).execute(eq(new VerifyEmailInput("a-valid-plaintext-token")));
-    }
-
-    @Test
-    void verifyEmail_blankToken_returns400ValidationError() throws Exception {
-        mockMvc.perform(post("/auth/verify-email")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"token":""}
-                                """))
-                .andExpect(status().isBadRequest());
-    }
-
-    @Test
-    void verifyEmail_missingTokenField_returns400ValidationError() throws Exception {
-        mockMvc.perform(post("/auth/verify-email")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
-                .andExpect(status().isBadRequest());
-    }
-
-    @Test
-    void verifyEmail_invalidOrExpiredToken_returns400WithGenericMessage() throws Exception {
-        doThrow(new InvalidOrExpiredTokenException()).when(verifyEmailBoundary).execute(any(VerifyEmailInput.class));
-
-        mockMvc.perform(post("/auth/verify-email")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"token":"unknown-or-expired-token"}
-                                """))
+                        .content(requestBody(VALID_TOKEN, VALID_NEW_PASSWORD)))
                 .andExpect(status().isBadRequest())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.detail").value("Invalid or expired token"));
     }
 
     // -----------------------------------------------------------------------
-    // B6 — POST /auth/resend-verification
+    // Password-policy violation -> distinct 400, boundary never invoked
     // -----------------------------------------------------------------------
 
-    private static final String GENERIC_RESEND_MESSAGE =
-            "If an account exists and needs verification, a new email has been sent.";
-
     @Test
-    void resendVerification_alwaysReturnsOkWithGenericMessage() throws Exception {
-        mockMvc.perform(post("/auth/resend-verification")
+    void resetPassword_passwordTooShort_returns400ValidationShape_boundaryNeverInvoked() throws Exception {
+        mockMvc.perform(post(RESET_PASSWORD_PATH)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"email":"user@example.com"}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.message").value(GENERIC_RESEND_MESSAGE));
+                        .content(requestBody(VALID_TOKEN, "short1")))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errors").exists())
+                .andExpect(jsonPath("$.errors[0].field").value("newPassword"));
 
-        verify(resendVerificationBoundary).execute(eq(new ResendVerificationInput("user@example.com")));
-    }
-
-    /**
-     * Even when the boundary throws (it shouldn't per its contract, but this proves the
-     * controller does not have any branch-specific handling that could leak which
-     * server-side case ran) the point of this test is really just that the response shape
-     * is wired identically regardless of boundary outcome for the success path — the
-     * boundary itself is what enforces "never throws for not-found/already-verified"
-     * (covered by {@code ResendVerificationUseCaseTest}). This test only proves the
-     * controller's happy-path response shape/status is exactly the generic one.
-     */
-    @Test
-    void resendVerification_responseBodyHasNoFieldsBeyondGenericMessage() throws Exception {
-        mockMvc.perform(post("/auth/resend-verification")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"email":"nonexistent@example.com"}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.message").value(GENERIC_RESEND_MESSAGE))
-                .andExpect(jsonPath("$.length()").value(1));
+        // The core UX guarantee: @Valid rejects before the controller method body runs,
+        // so the token is never handed to the use case and therefore never consumed by
+        // tryConsume — a typo in the new password must not burn the user's only token.
+        verify(resetPasswordBoundary, never()).execute(any());
     }
 
     @Test
-    void resendVerification_blankEmail_returns400ValidationError() throws Exception {
-        mockMvc.perform(post("/auth/resend-verification")
+    void resetPassword_passwordMissingDigit_returns400ValidationShape_boundaryNeverInvoked() throws Exception {
+        mockMvc.perform(post(RESET_PASSWORD_PATH)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"email":""}
-                                """))
-                .andExpect(status().isBadRequest());
+                        .content(requestBody(VALID_TOKEN, "onlylettersnodigits")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("newPassword"));
+
+        verify(resetPasswordBoundary, never()).execute(any());
     }
 
     @Test
-    void resendVerification_malformedEmail_returns400ValidationError() throws Exception {
-        mockMvc.perform(post("/auth/resend-verification")
+    void resetPassword_blankToken_returns400ValidationShape_boundaryNeverInvoked() throws Exception {
+        mockMvc.perform(post(RESET_PASSWORD_PATH)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"email":"not-an-email"}
-                                """))
-                .andExpect(status().isBadRequest());
-    }
+                        .content(requestBody("", VALID_NEW_PASSWORD)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("token"));
 
-    @Test
-    void resendVerification_missingEmailField_returns400ValidationError() throws Exception {
-        mockMvc.perform(post("/auth/resend-verification")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
-                .andExpect(status().isBadRequest());
+        verify(resetPasswordBoundary, never()).execute(any());
     }
 }

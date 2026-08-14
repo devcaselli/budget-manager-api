@@ -48,6 +48,16 @@ public class SecurityConfiguration implements WebMvcConfigurer {
      * Public chain matched first. Covers endpoints that must remain reachable
      * without a bearer token: registration, login, token refresh.
      *
+     * <p>Sword &amp; Shield C6: {@code /auth/reset-password} was missing from this list
+     * (present in {@link br.com.casellisoftware.budgetmanager.configs.ratelimit.AuthRateLimitFilter}'s
+     * policy map since C3/C4, but never added here) — meaning it fell through to the
+     * authenticated chain and would 401 the very unauthenticated, token-holding caller
+     * it's meant to serve. Found while verifying C6's task-brief instruction to confirm
+     * both new C-tema endpoints are reachable via the same normalized matching proven
+     * correct for B's endpoints, not just present in the rate-limit map. Fixed here since
+     * it makes the endpoint entirely non-functional in production, a more severe gap than
+     * anything else in this task's nominal rate-limit-only scope.</p>
+     *
      * <p>Critically, this chain does <strong>not</strong> register the
      * {@code oauth2ResourceServer} filter. Without it, a stale or malformed
      * {@code Authorization: Bearer ...} header sent by a client is ignored
@@ -72,7 +82,9 @@ public class SecurityConfiguration implements WebMvcConfigurer {
                         "/auth/token",
                         "/auth/refresh",
                         "/auth/verify-email",
-                        "/auth/resend-verification"))
+                        "/auth/resend-verification",
+                        "/auth/forgot-password",
+                        "/auth/reset-password"))
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .cors(Customizer.withDefaults())
