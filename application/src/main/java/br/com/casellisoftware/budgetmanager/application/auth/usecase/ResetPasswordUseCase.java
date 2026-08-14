@@ -14,6 +14,8 @@ import br.com.casellisoftware.budgetmanager.domain.user.User;
 import br.com.casellisoftware.budgetmanager.domain.user.UserRepository;
 import br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException;
 import br.com.casellisoftware.budgetmanager.domain.verification.TokenPurpose;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -98,8 +100,11 @@ import java.time.Instant;
  * gates, rolls back, or delays the already-committed password change and session
  * revocation, the same "never fail the business operation" principle {@link
  * BestEffortEmailSender} exists to enforce for every other outbound email in this epic. If
- * the send fails, {@link BestEffortEmailSender} logs it and swallows the exception —
- * {@code execute} still returns normally.</p>
+ * the send itself fails, {@link BestEffortEmailSender} logs it and swallows the exception.
+ * Rendering the body happens one line above that call, outside {@code
+ * BestEffortEmailSender}'s reach — {@link #execute} wraps both the render and the send in
+ * its own {@code catch (RuntimeException)} (C7 audit finding) so a renderer failure gets
+ * the identical treatment: logged, swallowed, {@code execute} still returns normally.</p>
  *
  * <p>Unlike {@link ForgotPasswordUseCase} (which goes through {@link
  * br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenIssuer} because
@@ -110,6 +115,8 @@ import java.time.Instant;
  * simplest shape for a "just send an email, no token involved" case.</p>
  */
 public class ResetPasswordUseCase implements ResetPasswordBoundary {
+
+    private static final Logger log = LoggerFactory.getLogger(ResetPasswordUseCase.class);
 
     private static final String PASSWORD_CHANGED_EMAIL_TYPE = "PASSWORD_CHANGED_CONFIRMATION";
     private static final String PASSWORD_CHANGED_SUBJECT = "Your password was changed";
@@ -178,9 +185,22 @@ public class ResetPasswordUseCase implements ResetPasswordBoundary {
 
         // C5 — best-effort notification, sent only after the password change and session
         // revocation above are already committed. Never gates or rolls back those steps;
-        // see class javadoc.
-        String htmlBody = emailContentRenderer.renderPasswordChangedConfirmation(user.getDisplayName());
-        emailSender.send(PASSWORD_CHANGED_EMAIL_TYPE,
-                new SendEmailCommand(user.getEmail(), PASSWORD_CHANGED_SUBJECT, htmlBody));
+        // see class javadoc. BestEffortEmailSender only guards the EmailPort#send call
+        // itself (catches EmailSendException) — it has no visibility into rendering, which
+        // happens here, one line above it. Without this try/catch, a renderer failure would
+        // propagate straight out of execute() despite the reset already being fully
+        // committed, contradicting this method's own documented guarantee. Caught broadly
+        // (RuntimeException) rather than a specific type, since EmailContentRendererPort's
+        // contract makes no promise about what a future implementation might throw — the
+        // one thing that must never vary is that a confirmation-notification failure cannot
+        // surface as a failure of the reset itself. C7 audit finding.
+        try {
+            String htmlBody = emailContentRenderer.renderPasswordChangedConfirmation(user.getDisplayName());
+            emailSender.send(PASSWORD_CHANGED_EMAIL_TYPE,
+                    new SendEmailCommand(user.getEmail(), PASSWORD_CHANGED_SUBJECT, htmlBody));
+        } catch (RuntimeException e) {
+            log.error("Failed to render/send {} email to {}: {}",
+                    PASSWORD_CHANGED_EMAIL_TYPE, user.getEmail(), e.getMessage(), e);
+        }
     }
 }

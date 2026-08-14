@@ -28,6 +28,7 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -230,6 +231,45 @@ class ResetPasswordUseCaseTest {
 
         verify(emailContentRenderer).renderPasswordChangedConfirmation(existingUser().getDisplayName());
         verify(emailSender).send(any(), any());
+    }
+
+    /**
+     * C7 audit finding: {@link BestEffortEmailSender#send} only catches failures raised by
+     * {@code EmailPort} inside it — see its own javadoc/{@code catch (EmailSendException)}.
+     * It does NOT and cannot protect against {@link EmailContentRendererPort#renderPasswordChangedConfirmation}
+     * itself throwing, because that call happens in {@link ResetPasswordUseCase#execute}
+     * BEFORE {@code emailSender.send(...)} is ever invoked. Every other test in this class
+     * only ever stubbed the renderer to succeed, so nothing previously proved the class
+     * javadoc's own claim that the confirmation step "never gates, rolls back, or delays
+     * the already-committed password change and session revocation." Before the C7 fix,
+     * {@code execute} did not catch this and a renderer failure genuinely propagated to the
+     * caller despite the reset already being committed — a real production bug, not just a
+     * test gap. Fixed by wrapping the render+send pair in {@code execute}'s own {@code catch
+     * (RuntimeException)}. This test proves the fix: forces the renderer to throw and
+     * confirms (a) {@code execute} completes normally rather than propagating, and (b) the
+     * password change and session revocation already happened regardless.
+     */
+    @Test
+    void execute_confirmationRendererThrows_passwordAndSessionRevocationStillCommitted_failureSwallowed() {
+        when(verificationTokenPort.findByTokenHash(any())).thenReturn(Optional.of(validToken()));
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
+        when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
+        when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
+        when(emailContentRenderer.renderPasswordChangedConfirmation(any()))
+                .thenThrow(new RuntimeException("template rendering blew up"));
+
+        assertThatCode(() -> useCase.execute(input())).doesNotThrowAnyException();
+
+        // The password change and session revocation are unaffected by the renderer
+        // failure — both collaborators were already called with the right arguments before
+        // the throw, proving the reset itself is genuinely committed regardless of what
+        // happens to the confirmation email. emailSender is never reached because the
+        // renderer throws before the send call, matching the real render-then-send order.
+        ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(userCaptor.capture());
+        assertThat(userCaptor.getValue().getPasswordHash()).isEqualTo(NEW_PASSWORD_HASH);
+        verify(refreshTokenPort).deleteAllByUserId(USER_ID);
+        verifyNoInteractions(emailSender);
     }
 
     // -----------------------------------------------------------------------
