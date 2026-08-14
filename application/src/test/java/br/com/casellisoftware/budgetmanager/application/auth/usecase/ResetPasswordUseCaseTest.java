@@ -5,6 +5,9 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshTok
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResetPasswordInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenData;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenPort;
+import br.com.casellisoftware.budgetmanager.application.email.BestEffortEmailSender;
+import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailContentRendererPort;
+import br.com.casellisoftware.budgetmanager.application.email.boundary.SendEmailCommand;
 import br.com.casellisoftware.budgetmanager.domain.user.User;
 import br.com.casellisoftware.budgetmanager.domain.user.UserRepository;
 import br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException;
@@ -35,14 +38,18 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * Sword &amp; Shield C3/C4 — {@link ResetPasswordUseCase}.
+ * Sword &amp; Shield C3/C4/C5 — {@link ResetPasswordUseCase}.
  *
  * <p>Structurally mirrors {@code VerifyEmailUseCaseTest} (B5) for the token-validation
  * rejection paths — same anti-enumeration discipline, same "every rejection path must
  * produce zero side effects" proof via {@code verifyNoInteractions} on the collaborators
  * that must never be touched. Adds coverage specific to C3/C4: the new-password re-hash,
  * and — critically — the session-revocation call ({@link RefreshTokenPort#deleteAllByUserId})
- * on the happy path, and its absence on every rejection path.</p>
+ * on the happy path, and its absence on every rejection path. C5 adds coverage for the
+ * password-changed confirmation email: sent exactly once, to the correct recipient, via
+ * {@link BestEffortEmailSender} (never {@code EmailPort} directly) on the happy path only —
+ * absent on every rejection path, same {@code verifyNoInteractions} discipline as the rest
+ * of this class.</p>
  */
 @ExtendWith(MockitoExtension.class)
 class ResetPasswordUseCaseTest {
@@ -51,6 +58,7 @@ class ResetPasswordUseCaseTest {
     private static final String USER_ID = "user-1";
     private static final String NEW_PASSWORD = "brand-new-password123";
     private static final String NEW_PASSWORD_HASH = "hashed:brand-new-password123";
+    private static final String CONFIRMATION_HTML_BODY = "<html>password changed</html>";
 
     private static final Clock FIXED_CLOCK =
             Clock.fixed(Instant.parse("2026-08-13T10:00:00Z"), ZoneOffset.UTC);
@@ -59,13 +67,16 @@ class ResetPasswordUseCaseTest {
     @Mock private UserRepository userRepository;
     @Mock private PasswordEncoderPort passwordEncoder;
     @Mock private RefreshTokenPort refreshTokenPort;
+    @Mock private BestEffortEmailSender emailSender;
+    @Mock private EmailContentRendererPort emailContentRenderer;
 
     private ResetPasswordUseCase useCase;
 
     @BeforeEach
     void setUp() {
         useCase = new ResetPasswordUseCase(
-                verificationTokenPort, userRepository, passwordEncoder, refreshTokenPort, FIXED_CLOCK);
+                verificationTokenPort, userRepository, passwordEncoder, refreshTokenPort,
+                emailSender, emailContentRenderer, FIXED_CLOCK);
     }
 
     private static String sha256Hex(String value) {
@@ -110,6 +121,7 @@ class ResetPasswordUseCaseTest {
         when(verificationTokenPort.tryConsume(sha256Hex(PLAINTEXT_TOKEN), Instant.now(FIXED_CLOCK)))
                 .thenReturn(true);
         when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
+        when(emailContentRenderer.renderPasswordChangedConfirmation(any())).thenReturn(CONFIRMATION_HTML_BODY);
 
         useCase.execute(input());
 
@@ -126,6 +138,7 @@ class ResetPasswordUseCaseTest {
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
         when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
         when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
+        when(emailContentRenderer.renderPasswordChangedConfirmation(any())).thenReturn(CONFIRMATION_HTML_BODY);
 
         useCase.execute(input());
 
@@ -138,6 +151,7 @@ class ResetPasswordUseCaseTest {
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
         when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
         when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
+        when(emailContentRenderer.renderPasswordChangedConfirmation(any())).thenReturn(CONFIRMATION_HTML_BODY);
 
         useCase.execute(input());
 
@@ -151,6 +165,7 @@ class ResetPasswordUseCaseTest {
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
         when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
         when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
+        when(emailContentRenderer.renderPasswordChangedConfirmation(any())).thenReturn(CONFIRMATION_HTML_BODY);
 
         useCase.execute(input());
 
@@ -160,22 +175,61 @@ class ResetPasswordUseCaseTest {
 
     /**
      * Order-of-operations proof: token consumption must happen before the password is
-     * re-hashed/saved, which must happen before sessions are revoked — matching the
-     * class javadoc's documented ordering rationale.
+     * re-hashed/saved, which must happen before sessions are revoked, which must happen
+     * before the C5 confirmation email is sent — matching the class javadoc's documented
+     * ordering rationale (the email is a notification of an already-committed fact, sent
+     * last).
      */
     @Test
-    void execute_validToken_ordersConsumeThenPasswordSaveThenSessionRevocation() {
+    void execute_validToken_ordersConsumeThenPasswordSaveThenSessionRevocationThenConfirmationEmail() {
         when(verificationTokenPort.findByTokenHash(any())).thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
         when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
         when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
+        when(emailContentRenderer.renderPasswordChangedConfirmation(any())).thenReturn(CONFIRMATION_HTML_BODY);
 
         useCase.execute(input());
 
-        InOrder order = inOrder(verificationTokenPort, userRepository, refreshTokenPort);
+        InOrder order = inOrder(verificationTokenPort, userRepository, refreshTokenPort, emailSender);
         order.verify(verificationTokenPort).tryConsume(any(), any());
         order.verify(userRepository).save(any());
         order.verify(refreshTokenPort).deleteAllByUserId(USER_ID);
+        order.verify(emailSender).send(any(), any());
+    }
+
+    // -----------------------------------------------------------------------
+    // C5 — password-changed confirmation email
+    // -----------------------------------------------------------------------
+
+    @Test
+    void execute_validToken_sendsPasswordChangedConfirmationEmailExactlyOnceToCorrectRecipient() {
+        when(verificationTokenPort.findByTokenHash(any())).thenReturn(Optional.of(validToken()));
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
+        when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
+        when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
+        when(emailContentRenderer.renderPasswordChangedConfirmation(existingUser().getDisplayName()))
+                .thenReturn(CONFIRMATION_HTML_BODY);
+
+        useCase.execute(input());
+
+        ArgumentCaptor<SendEmailCommand> commandCaptor = ArgumentCaptor.forClass(SendEmailCommand.class);
+        verify(emailSender, org.mockito.Mockito.times(1)).send(any(), commandCaptor.capture());
+        assertThat(commandCaptor.getValue().to()).isEqualTo(existingUser().getEmail());
+        assertThat(commandCaptor.getValue().htmlBody()).isEqualTo(CONFIRMATION_HTML_BODY);
+    }
+
+    @Test
+    void execute_validToken_rendersConfirmationEmailUsingRendererPort_sendsThroughBestEffortSender() {
+        when(verificationTokenPort.findByTokenHash(any())).thenReturn(Optional.of(validToken()));
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
+        when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
+        when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
+        when(emailContentRenderer.renderPasswordChangedConfirmation(any())).thenReturn(CONFIRMATION_HTML_BODY);
+
+        useCase.execute(input());
+
+        verify(emailContentRenderer).renderPasswordChangedConfirmation(existingUser().getDisplayName());
+        verify(emailSender).send(any(), any());
     }
 
     // -----------------------------------------------------------------------
@@ -196,6 +250,8 @@ class ResetPasswordUseCaseTest {
         verify(userRepository, never()).save(any());
         verifyNoInteractions(passwordEncoder);
         verifyNoInteractions(refreshTokenPort);
+        verifyNoInteractions(emailSender);
+        verifyNoInteractions(emailContentRenderer);
     }
 
     // -----------------------------------------------------------------------
@@ -213,6 +269,8 @@ class ResetPasswordUseCaseTest {
         verify(verificationTokenPort, never()).tryConsume(any(), any());
         verifyNoInteractions(passwordEncoder);
         verifyNoInteractions(refreshTokenPort);
+        verifyNoInteractions(emailSender);
+        verifyNoInteractions(emailContentRenderer);
     }
 
     // -----------------------------------------------------------------------
@@ -233,6 +291,8 @@ class ResetPasswordUseCaseTest {
         verify(verificationTokenPort, never()).tryConsume(any(), any());
         verifyNoInteractions(passwordEncoder);
         verifyNoInteractions(refreshTokenPort);
+        verifyNoInteractions(emailSender);
+        verifyNoInteractions(emailContentRenderer);
     }
 
     // -----------------------------------------------------------------------
@@ -254,6 +314,8 @@ class ResetPasswordUseCaseTest {
         verify(verificationTokenPort, never()).tryConsume(any(), any());
         verifyNoInteractions(passwordEncoder);
         verifyNoInteractions(refreshTokenPort);
+        verifyNoInteractions(emailSender);
+        verifyNoInteractions(emailContentRenderer);
     }
 
     // -----------------------------------------------------------------------
@@ -274,6 +336,8 @@ class ResetPasswordUseCaseTest {
         verify(verificationTokenPort, never()).tryConsume(any(), any());
         verifyNoInteractions(passwordEncoder);
         verifyNoInteractions(refreshTokenPort);
+        verifyNoInteractions(emailSender);
+        verifyNoInteractions(emailContentRenderer);
     }
 
     @Test
@@ -290,6 +354,8 @@ class ResetPasswordUseCaseTest {
         verify(verificationTokenPort, never()).tryConsume(any(), any());
         verifyNoInteractions(passwordEncoder);
         verifyNoInteractions(refreshTokenPort);
+        verifyNoInteractions(emailSender);
+        verifyNoInteractions(emailContentRenderer);
     }
 
     // -----------------------------------------------------------------------
@@ -308,5 +374,7 @@ class ResetPasswordUseCaseTest {
         verify(verificationTokenPort, never()).tryConsume(any(), any());
         verifyNoInteractions(passwordEncoder);
         verifyNoInteractions(refreshTokenPort);
+        verifyNoInteractions(emailSender);
+        verifyNoInteractions(emailContentRenderer);
     }
 }

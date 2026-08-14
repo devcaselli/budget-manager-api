@@ -263,6 +263,13 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
             // the method.
             return resetUrl;
         }
+
+        @Override
+        public String renderPasswordChangedConfirmation(String displayName) {
+            // Not exercised by this flow; implemented only so this test double satisfies
+            // the interface after Tema C5 added the method.
+            return "password-changed";
+        }
     }
 
     private static String extractToken(String renderedBody) {
@@ -346,6 +353,14 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
         public String renderPasswordResetEmail(String displayName, String resetUrl) {
             return resetUrl;
         }
+
+        @Override
+        public String renderPasswordChangedConfirmation(String displayName) {
+            // Tema C5 — carry displayName-derived marker text through untouched so the
+            // C5 assertion below can prove the confirmation email is genuinely sent
+            // through this flow, not just stubbed.
+            return "password-changed-confirmation";
+        }
     }
 
     private AuthenticateUserUseCase newAuthenticateUseCaseWithFastEncoder() {
@@ -397,11 +412,19 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
                 .isEqualTo(TokenPurpose.PASSWORD_RESET);
 
         // (3) Reset-password -> real use case, real Mongo: consumes the token, re-hashes
-        // via the real repository, and revokes every refresh token for this user.
+        // via the real repository, revokes every refresh token for this user, and (C5)
+        // sends the password-changed confirmation email as a final best-effort step.
         ResetPasswordUseCase resetPasswordUseCase = new ResetPasswordUseCase(
                 verificationTokenRepository, userRepository, FAST_PASSWORD_ENCODER,
-                refreshTokenRepository, FIXED_CLOCK);
+                refreshTokenRepository, new BestEffortEmailSender(emailPort),
+                new PlainPasswordResetUrlRenderer(), FIXED_CLOCK);
         resetPasswordUseCase.execute(new ResetPasswordInput(plaintextResetToken, newPassword));
+
+        // (3b) C5 — the confirmation email was genuinely sent through BestEffortEmailSender
+        // to the account owner's address, on top of the forgot-password email from step (2).
+        assertThat(emailPort.sent).hasSize(2);
+        assertThat(emailPort.sent.get(1).to()).isEqualTo(email);
+        assertThat(emailPort.sent.get(1).htmlBody()).isEqualTo("password-changed-confirmation");
 
         // (4) The pre-reset refresh token must be genuinely gone from Mongo — C4's core
         // guarantee, not just returned as revoked in-memory.

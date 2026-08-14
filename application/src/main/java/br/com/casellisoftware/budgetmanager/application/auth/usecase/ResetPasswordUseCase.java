@@ -7,6 +7,9 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResetPassw
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResetPasswordInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenData;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenPort;
+import br.com.casellisoftware.budgetmanager.application.email.BestEffortEmailSender;
+import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailContentRendererPort;
+import br.com.casellisoftware.budgetmanager.application.email.boundary.SendEmailCommand;
 import br.com.casellisoftware.budgetmanager.domain.user.User;
 import br.com.casellisoftware.budgetmanager.domain.user.UserRepository;
 import br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException;
@@ -85,24 +88,53 @@ import java.time.Instant;
  * this endpoint provides is "no NEW session can be established with the old password or
  * old refresh tokens," not "the old password stops working within a database
  * round-trip."</p>
+ *
+ * <h2>C5 — confirmation email is a notification, not a gate</h2>
+ * <p>After the password is changed and every session is revoked, {@link
+ * #execute} sends a "your password was changed" confirmation email — the security
+ * tripwire that alerts the real account owner if someone else (an attacker who obtained
+ * access to the victim's inbox, or exploited some other flow) just reset their password
+ * without the owner initiating it. This is added strictly as a 5th, final step: it never
+ * gates, rolls back, or delays the already-committed password change and session
+ * revocation, the same "never fail the business operation" principle {@link
+ * BestEffortEmailSender} exists to enforce for every other outbound email in this epic. If
+ * the send fails, {@link BestEffortEmailSender} logs it and swallows the exception —
+ * {@code execute} still returns normally.</p>
+ *
+ * <p>Unlike {@link ForgotPasswordUseCase} (which goes through {@link
+ * br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenIssuer} because
+ * it must issue a token alongside the email), this confirmation carries no token or URL —
+ * it is a plain fact-of-completion notice. {@code VerificationTokenIssuer} is deliberately
+ * not used here: forcing a token-issuing abstraction onto an email that issues no token
+ * would be the wrong fit. {@link BestEffortEmailSender} is called directly instead, the
+ * simplest shape for a "just send an email, no token involved" case.</p>
  */
 public class ResetPasswordUseCase implements ResetPasswordBoundary {
+
+    private static final String PASSWORD_CHANGED_EMAIL_TYPE = "PASSWORD_CHANGED_CONFIRMATION";
+    private static final String PASSWORD_CHANGED_SUBJECT = "Your password was changed";
 
     private final VerificationTokenPort verificationTokenPort;
     private final UserRepository userRepository;
     private final PasswordEncoderPort passwordEncoder;
     private final RefreshTokenPort refreshTokenPort;
+    private final BestEffortEmailSender emailSender;
+    private final EmailContentRendererPort emailContentRenderer;
     private final Clock clock;
 
     public ResetPasswordUseCase(VerificationTokenPort verificationTokenPort,
                                  UserRepository userRepository,
                                  PasswordEncoderPort passwordEncoder,
                                  RefreshTokenPort refreshTokenPort,
+                                 BestEffortEmailSender emailSender,
+                                 EmailContentRendererPort emailContentRenderer,
                                  Clock clock) {
         this.verificationTokenPort = verificationTokenPort;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.refreshTokenPort = refreshTokenPort;
+        this.emailSender = emailSender;
+        this.emailContentRenderer = emailContentRenderer;
         this.clock = clock;
     }
 
@@ -143,5 +175,12 @@ public class ResetPasswordUseCase implements ResetPasswordBoundary {
         // C4 — the critical security step: revoke every active session for this user in
         // the same request, so a client cannot fail to make a separate follow-up call.
         refreshTokenPort.deleteAllByUserId(user.getId());
+
+        // C5 — best-effort notification, sent only after the password change and session
+        // revocation above are already committed. Never gates or rolls back those steps;
+        // see class javadoc.
+        String htmlBody = emailContentRenderer.renderPasswordChangedConfirmation(user.getDisplayName());
+        emailSender.send(PASSWORD_CHANGED_EMAIL_TYPE,
+                new SendEmailCommand(user.getEmail(), PASSWORD_CHANGED_SUBJECT, htmlBody));
     }
 }

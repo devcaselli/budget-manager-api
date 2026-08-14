@@ -98,19 +98,24 @@ public class UserBeanConfiguration {
     }
 
     /**
-     * Sword &amp; Shield C3/C4 — mirrors {@link #verifyEmailBoundary}'s shape (same
-     * validate/atomic-consume/act-on-success pattern) plus the two extra collaborators
-     * C3/C4 need: {@link PasswordEncoderPort} to re-hash the new password (same bean
-     * {@link #registerUserBoundary} already uses) and {@link RefreshTokenPort} to revoke
-     * every session (C4) in the same call.
+     * Sword &amp; Shield C3/C4/C5 — mirrors {@link #verifyEmailBoundary}'s shape (same
+     * validate/atomic-consume/act-on-success pattern) plus the collaborators C3/C4/C5
+     * need: {@link PasswordEncoderPort} to re-hash the new password (same bean
+     * {@link #registerUserBoundary} already uses), {@link RefreshTokenPort} to revoke
+     * every session (C4) in the same call, and {@link BestEffortEmailSender}/{@link
+     * EmailContentRendererPort} (same beans {@link #verificationTokenIssuer} uses) to send
+     * the C5 password-changed confirmation email as a final, best-effort step.
      */
     @Bean
     public ResetPasswordBoundary resetPasswordBoundary(VerificationTokenPort verificationTokenPort,
                                                         UserRepository userRepository,
                                                         PasswordEncoderPort passwordEncoder,
                                                         RefreshTokenPort refreshTokenPort,
+                                                        BestEffortEmailSender bestEffortEmailSender,
+                                                        EmailContentRendererPort emailContentRendererPort,
                                                         Clock clock) {
         return new ResetPasswordUseCase(
-                verificationTokenPort, userRepository, passwordEncoder, refreshTokenPort, clock);
+                verificationTokenPort, userRepository, passwordEncoder, refreshTokenPort,
+                bestEffortEmailSender, emailContentRendererPort, clock);
     }
 }
