@@ -240,12 +240,16 @@ public class AuthController {
      * access token minted with the old password remains valid — access tokens are
      * stateless and out of scope for revocation here.</p>
      *
-     * <p>Rate-limited both per-IP and per-token by
+     * <p>Rate-limited per-IP only (no per-token or per-email dimension) by
      * {@link br.com.casellisoftware.budgetmanager.configs.ratelimit.AuthRateLimitFilter}
-     * — added in C3/C4 itself rather than deferred to C6, same discipline as C1
-     * established for {@code /auth/forgot-password}. No email dimension: the request
-     * body carries a token, not an email address (same reasoning as
-     * {@code /auth/verify-email}).</p>
+     * ({@code RateLimitPolicy.ipOnly(...)}) — added in C3/C4 itself rather than deferred
+     * to C6, same discipline as C1 established for {@code /auth/forgot-password}. The
+     * request body carries a token, not an email address, so there is no email dimension
+     * to rate-limit on (same reasoning as {@code /auth/verify-email}); a per-token
+     * dimension would be meaningless here too, since each token is single-use by
+     * construction ({@code tryConsume}'s CAS gate) and a new request always carries a
+     * different token (Tema C review, m1 — this javadoc previously and incorrectly
+     * claimed a per-token bucket that was never implemented).</p>
      */
     @PostMapping("/reset-password")
     public ResponseEntity<ResetPasswordResponseDto> resetPassword(

@@ -207,6 +207,30 @@ class VerificationTokenIssuerTest {
                 .doesNotThrowAnyException();
     }
 
+    // -----------------------------------------------------------------------
+    // Render failure must not propagate either (Tema C review, M1)
+    // -----------------------------------------------------------------------
+
+    @Test
+    void issueAndSendEmailVerification_renderFails_doesNotPropagateException() {
+        when(emailContentRendererPort.renderVerificationEmail(anyString(), anyString()))
+                .thenThrow(new RuntimeException("template engine blew up"));
+
+        assertThatCode(() -> issuer.issueAndSendEmailVerification(user(DISPLAY_NAME)))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void issueAndSendEmailVerification_renderFails_tokenIsStillPersistedAndNoEmailIsSent() {
+        when(emailContentRendererPort.renderVerificationEmail(anyString(), anyString()))
+                .thenThrow(new RuntimeException("template engine blew up"));
+
+        issuer.issueAndSendEmailVerification(user(DISPLAY_NAME));
+
+        verify(verificationTokenPort, times(1)).save(any(VerificationTokenData.class));
+        verify(emailPort, times(0)).send(any(SendEmailCommand.class));
+    }
+
     // =========================================================================
     // Password reset (Sword & Shield C1)
     // =========================================================================
@@ -338,5 +362,52 @@ class VerificationTokenIssuerTest {
 
         assertThatCode(() -> issuer.issueAndSendPasswordReset(user(DISPLAY_NAME)))
                 .doesNotThrowAnyException();
+    }
+
+    // -----------------------------------------------------------------------
+    // Render failure must not propagate either (Tema C review, M1)
+    //
+    // This is the critical case: ForgotPasswordUseCase's anti-enumeration contract
+    // depends on issueAndSendPasswordReset never throwing on the verified-and-real
+    // branch, since its other two branches (unknown email, unverified email) already
+    // return normally with zero side effects. An uncaught renderer failure here would
+    // turn into a 500 only on the real branch — a clean account-existence oracle.
+    // -----------------------------------------------------------------------
+
+    @Test
+    void issueAndSendPasswordReset_renderFails_doesNotPropagateException() {
+        when(emailContentRendererPort.renderPasswordResetEmail(anyString(), anyString()))
+                .thenThrow(new RuntimeException("template engine blew up"));
+
+        assertThatCode(() -> issuer.issueAndSendPasswordReset(user(DISPLAY_NAME)))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void issueAndSendPasswordReset_renderFails_tokenIsStillPersistedAndNoEmailIsSent() {
+        // Confirms the fix guards only the render+send step — token issuance (already
+        // committed one line above the guarded block) is unaffected by a render failure.
+        when(emailContentRendererPort.renderPasswordResetEmail(anyString(), anyString()))
+                .thenThrow(new RuntimeException("template engine blew up"));
+
+        issuer.issueAndSendPasswordReset(user(DISPLAY_NAME));
+
+        verify(verificationTokenPort, times(1)).save(any(VerificationTokenData.class));
+        verify(emailPort, times(0)).send(any(SendEmailCommand.class));
+    }
+
+    @Test
+    void issueAndSendPasswordReset_renderFails_stillReturnsThePersistedTokenHash() {
+        // The returned hash is what ForgotPasswordUseCase passes to
+        // deleteByUserIdAndPurposeExcept to preserve the newly-issued token — must still
+        // work even when the render step fails.
+        when(emailContentRendererPort.renderPasswordResetEmail(anyString(), anyString()))
+                .thenThrow(new RuntimeException("template engine blew up"));
+
+        String returnedHash = issuer.issueAndSendPasswordReset(user(DISPLAY_NAME));
+
+        ArgumentCaptor<VerificationTokenData> captor = ArgumentCaptor.forClass(VerificationTokenData.class);
+        verify(verificationTokenPort).save(captor.capture());
+        assertThat(returnedHash).isEqualTo(captor.getValue().tokenHash());
     }
 }

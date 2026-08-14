@@ -677,12 +677,155 @@ class AuthRateLimitFilterTest {
                 .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(429));
     }
 
+    /**
+     * Tema C review, m2: the doubled-slash bypass regression net for the 2 new Tema C
+     * endpoints previously existed only as hand-built-request coverage ({@code
+     * shouldNotFilter_doubledSlashVariant_stillMatchesPolicy_notBypassed} above), the
+     * exact test shape Tema B's own review (C1) already proved CAN miss a real bug —
+     * {@code getServletPath()} behaves differently under real dispatch vs a hand-built
+     * {@code MockHttpServletRequest} with {@code setServletPath(...)} called directly.
+     * Real {@code MockMvc}-dispatch coverage for the doubled-slash case previously
+     * existed only for {@code /auth/token}. These four tests close that gap for {@code
+     * /auth/forgot-password} and {@code /auth/reset-password}, mirroring {@code
+     * realMockMvcDispatch_tokenEndpoint_ipBucketGenuinelyThrottles} and {@code
+     * realMockMvcDispatch_doubledSlashTokenPath_stillThrottled} above: canonical path and
+     * doubled-slash variant both genuinely throttled when driven through the real filter
+     * chain via actual HTTP dispatch, not just unit-level {@code shouldNotFilter} boolean
+     * checks. The reviewer independently verified via a real probe that behavior was
+     * already correct for both endpoints — this closes the blind spot, it is not a bug fix.
+     */
+    @Test
+    void realMockMvcDispatch_forgotPasswordEndpoint_ipBucketGenuinelyThrottles() throws Exception {
+        AuthRateLimitFilter filter = filterWithLimits(100, 100, 100, 100, 100, 100, 2, 100);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new DummyAuthController())
+                .addFilter(filter)
+                .build();
+        String body = "{\"email\":\"real-dispatch-fp@test.com\"}";
+
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(post("/auth/forgot-password")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body)
+                            .with(req -> {
+                                req.setRemoteAddr("22.22.22.22");
+                                return req;
+                            }))
+                    .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(429));
+        }
+
+        mockMvc.perform(post("/auth/forgot-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body)
+                        .with(req -> {
+                            req.setRemoteAddr("22.22.22.22");
+                            return req;
+                        }))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(429));
+    }
+
+    @Test
+    void realMockMvcDispatch_doubledSlashForgotPasswordPath_stillThrottled() throws Exception {
+        AuthRateLimitFilter filter = filterWithLimits(100, 100, 100, 100, 100, 100, 2, 100);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new DummyAuthController())
+                .addFilter(filter)
+                .build();
+        String body = "{\"email\":\"doubled-slash-fp@test.com\"}";
+
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(post("/auth//forgot-password")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body)
+                            .with(req -> {
+                                req.setRemoteAddr("23.23.23.23");
+                                return req;
+                            }))
+                    .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(429));
+        }
+
+        mockMvc.perform(post("/auth//forgot-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body)
+                        .with(req -> {
+                            req.setRemoteAddr("23.23.23.23");
+                            return req;
+                        }))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(429));
+    }
+
+    @Test
+    void realMockMvcDispatch_resetPasswordEndpoint_ipBucketGenuinelyThrottles() throws Exception {
+        AuthRateLimitFilter filter = filterWithLimits(100, 100, 100, 100, 100, 100, 100, 100, 2);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new DummyAuthController())
+                .addFilter(filter)
+                .build();
+        String body = "{\"token\":\"deadbeef\",\"newPassword\":\"password123456\"}";
+
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(post("/auth/reset-password")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body)
+                            .with(req -> {
+                                req.setRemoteAddr("24.24.24.24");
+                                return req;
+                            }))
+                    .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(429));
+        }
+
+        mockMvc.perform(post("/auth/reset-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body)
+                        .with(req -> {
+                            req.setRemoteAddr("24.24.24.24");
+                            return req;
+                        }))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(429));
+    }
+
+    @Test
+    void realMockMvcDispatch_doubledSlashResetPasswordPath_stillThrottled() throws Exception {
+        AuthRateLimitFilter filter = filterWithLimits(100, 100, 100, 100, 100, 100, 100, 100, 2);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new DummyAuthController())
+                .addFilter(filter)
+                .build();
+        String body = "{\"token\":\"deadbeef\",\"newPassword\":\"password123456\"}";
+
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(post("/auth//reset-password")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body)
+                            .with(req -> {
+                                req.setRemoteAddr("25.25.25.25");
+                                return req;
+                            }))
+                    .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(429));
+        }
+
+        mockMvc.perform(post("/auth//reset-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body)
+                        .with(req -> {
+                            req.setRemoteAddr("25.25.25.25");
+                            return req;
+                        }))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(429));
+    }
+
     @RestController
     @RequestMapping("/auth")
     static class DummyAuthController {
 
         @PostMapping("/token")
         String token() {
+            return "ok";
+        }
+
+        @PostMapping("/forgot-password")
+        String forgotPassword() {
+            return "ok";
+        }
+
+        @PostMapping("/reset-password")
+        String resetPassword() {
             return "ok";
         }
     }

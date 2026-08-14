@@ -7,6 +7,8 @@ import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailCont
 import br.com.casellisoftware.budgetmanager.application.email.boundary.SendEmailCommand;
 import br.com.casellisoftware.budgetmanager.domain.user.User;
 import br.com.casellisoftware.budgetmanager.domain.verification.TokenPurpose;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.security.SecureRandom;
 import java.time.Clock;
@@ -47,8 +49,42 @@ import java.util.function.BiFunction;
  * caller concern (registration never needs to, since no prior token can exist yet;
  * resend and forgot-password always do, since they may run more than once for the same
  * user). This class only issues.</p>
+ *
+ * <h2>Render-failure resilience (Tema C review, M1)</h2>
+ * <p>{@link #issueAndSend} wraps the template-render call ({@code renderEmail.apply(...)})
+ * together with the {@link BestEffortEmailSender#send} call in one {@code catch
+ * (RuntimeException)}. {@link BestEffortEmailSender} only guards its own {@code
+ * EmailPort#send} call — it has no visibility into rendering, which happens one line
+ * above it, entirely outside its try/catch. Left unguarded, a renderer failure (e.g.
+ * {@code EmailContentRendererPort#renderPasswordResetEmail}) would propagate straight out
+ * of this method, through the calling use case, to the controller, with no generic
+ * handler catching it — a raw 500. For {@code ForgotPasswordUseCase} specifically this is
+ * critical, not just untidy: that use case returns a generic 200 on its other two
+ * branches (unknown email, unverified email) specifically to prevent account-existence
+ * enumeration; only the verified-and-real branch reaches this method, so an uncaught
+ * exception here becomes a perfect account-existence-plus-verification-status oracle via
+ * HTTP status code, defeating the entire point of the always-200 design.</p>
+ *
+ * <p>Fixed once, here, rather than with a point-local try/catch in each of the three (soon
+ * four, once Tema E's {@code ACCOUNT_DELETION} lands) callers — the same reasoning that
+ * generalized this class in C1 rather than forking it: one shared step should have one
+ * shared failure policy, not three independently-remembered copies of it. The token save
+ * still happens before the guarded block, so a render/send failure never rolls back
+ * issuance — the token remains valid and returned to the caller exactly as on the happy
+ * path.</p>
+ *
+ * <p>Catching bare {@code RuntimeException} here does swallow genuine programming bugs too
+ * (e.g. an NPE from an unexpectedly-null {@code displayName} reaching the renderer) — a
+ * deliberate, narrow trade-off for this specific case (a notification-adjacent side effect
+ * where "email work never fails the business operation" was already established at task
+ * A9 for the send step; this extends the identical guarantee to the render step). The
+ * failure is never silent: it is logged at {@code ERROR} with the email type, recipient,
+ * and full stack trace (never the rendered HTML body, which can carry a live token/URL),
+ * so it stays diagnosable even though it can't fail the caller.</p>
  */
 public class VerificationTokenIssuer {
+
+    private static final Logger log = LoggerFactory.getLogger(VerificationTokenIssuer.class);
 
     private static final String EMAIL_VERIFICATION_EMAIL_TYPE = "EMAIL_VERIFICATION";
     private static final String EMAIL_VERIFICATION_SUBJECT = "Confirm your email";
@@ -156,9 +192,18 @@ public class VerificationTokenIssuer {
         verificationTokenPort.save(new VerificationTokenData(
                 tokenHash, user.getId(), purpose, now.plus(ttl), null));
 
+        // Tema C review, M1: render + send are guarded together so a renderer failure gets
+        // the same "never fail the business operation" treatment BestEffortEmailSender
+        // already gives the send step alone — see class javadoc for why this must live
+        // here rather than in each caller. The token above is already saved and returned
+        // regardless of what happens next.
         String actionUrl = appBaseUrl + urlPath + "?token=" + plaintextToken;
-        String htmlBody = renderEmail.apply(user.getDisplayName(), actionUrl);
-        emailSender.send(emailType, new SendEmailCommand(user.getEmail(), subject, htmlBody));
+        try {
+            String htmlBody = renderEmail.apply(user.getDisplayName(), actionUrl);
+            emailSender.send(emailType, new SendEmailCommand(user.getEmail(), subject, htmlBody));
+        } catch (RuntimeException e) {
+            log.error("Failed to render/send {} email to {}: {}", emailType, user.getEmail(), e.getMessage(), e);
+        }
 
         return tokenHash;
     }
