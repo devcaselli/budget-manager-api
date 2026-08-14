@@ -53,6 +53,17 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(AuthRateLimitFilter.class);
 
     /**
+     * {@code code} property value for the 429 {@code ProblemDetail} body, matching
+     * {@link br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler}'s
+     * {@code code} convention (Sword &amp; Shield frontend-contract support, F-A1) so the
+     * frontend's {@code AuthErrorCode} union can pattern-match this response the same
+     * way it does the handlers in that class, even though this filter runs before
+     * {@code DispatcherServlet} and never actually reaches it.
+     */
+    private static final String CODE = "code";
+    private static final String CODE_RATE_LIMITED = "RATE_LIMITED";
+
+    /**
      * A single endpoint's rate-limit policy.
      *
      * @param ipCapacity        tokens per IP window (always enforced)
@@ -249,6 +260,7 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
         problem.setTitle("Too Many Requests");
         problem.setDetail("Rate limit exceeded. Please slow down and try again later.");
         problem.setType(URI.create("about:blank"));
+        problem.setProperty(CODE, CODE_RATE_LIMITED);
 
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
