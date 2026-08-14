@@ -60,6 +60,7 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
      * way it does the handlers in that class, even though this filter runs before
      * {@code DispatcherServlet} and never actually reaches it.
      */
+    private static final String CODE = "code";
     private static final String CODE_RATE_LIMITED = "RATE_LIMITED";
 
     /**
@@ -259,7 +260,7 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
         problem.setTitle("Too Many Requests");
         problem.setDetail("Rate limit exceeded. Please slow down and try again later.");
         problem.setType(URI.create("about:blank"));
-        problem.setProperty("code", CODE_RATE_LIMITED);
+        problem.setProperty(CODE, CODE_RATE_LIMITED);
 
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
