@@ -10,6 +10,9 @@ import br.com.casellisoftware.budgetmanager.domain.payment.CurrencyMismatchExcep
 import br.com.casellisoftware.budgetmanager.domain.payment.PaymentNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.payment.WalletMismatchException;
 import br.com.casellisoftware.budgetmanager.domain.shared.CrossOwnerAccessException;
+import br.com.casellisoftware.budgetmanager.domain.user.exception.InvalidCredentialsException;
+import br.com.casellisoftware.budgetmanager.domain.user.exception.UserNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException;
 import jakarta.validation.constraints.NotBlank;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -243,7 +246,48 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.status").value(401))
                 .andExpect(jsonPath("$.title").value("Authentication required"))
                 .andExpect(jsonPath("$.detail").value("A valid bearer token is required"))
-                .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)));
+                .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    void invalidCredentials_returns401_withInvalidCredentialsCode() throws Exception {
+        mockMvc.perform(post("/dummy/invalid-credentials"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.title").value("Authentication failed"))
+                .andExpect(jsonPath("$.detail").value("Invalid credentials"))
+                .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)))
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+    }
+
+    @Test
+    void userNotFound_returns401_withSameInvalidCredentialsCodeAsInvalidCredentials() throws Exception {
+        // Anti-enumeration: UserNotFoundException must be indistinguishable from
+        // InvalidCredentialsException — same status, same detail, same code, and the
+        // email embedded in ex.getMessage() must never reach the response body.
+        mockMvc.perform(post("/dummy/user-not-found"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.title").value("Authentication failed"))
+                .andExpect(jsonPath("$.detail").value("Invalid credentials"))
+                .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)))
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"))
+                .andExpect(content().string(not(containsString("nonexistent@example.com"))));
+    }
+
+    @Test
+    void invalidOrExpiredToken_returns400_withInvalidOrExpiredTokenCode() throws Exception {
+        mockMvc.perform(post("/dummy/invalid-or-expired-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.title").value("Invalid or expired token"))
+                .andExpect(jsonPath("$.detail").value("Invalid or expired token"))
+                .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)))
+                .andExpect(jsonPath("$.code").value("INVALID_OR_EXPIRED_TOKEN"));
     }
 
     @Test
@@ -374,6 +418,21 @@ class GlobalExceptionHandlerTest {
         @PostMapping("/authentication")
         public String authentication() {
             throw new BadCredentialsException("invalid token detail must not leak");
+        }
+
+        @PostMapping("/invalid-credentials")
+        public String invalidCredentials() {
+            throw new InvalidCredentialsException();
+        }
+
+        @PostMapping("/user-not-found")
+        public String userNotFound() {
+            throw new UserNotFoundException("nonexistent@example.com");
+        }
+
+        @PostMapping("/invalid-or-expired-token")
+        public String invalidOrExpiredToken() {
+            throw new InvalidOrExpiredTokenException();
         }
 
         @PostMapping("/access-denied")

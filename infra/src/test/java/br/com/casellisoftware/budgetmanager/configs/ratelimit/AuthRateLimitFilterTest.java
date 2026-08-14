@@ -174,6 +174,9 @@ class AuthRateLimitFilterTest {
         assertThat(throttled.getStatus()).isEqualTo(429);
         assertThat(throttled.getHeader("Retry-After")).isNotNull();
         assertThat(throttled.getContentType()).contains("application/problem+json");
+        // Sword & Shield frontend-contract support (F-A1): 429 body carries the same
+        // stable "code" property as GlobalExceptionHandler's auth handlers.
+        assertThat(throttled.getContentAsString()).contains("\"code\":\"RATE_LIMITED\"");
         // chain called only twice (the 2 allowed), not on the throttled request
         verify(chain, times(2)).doFilter(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
