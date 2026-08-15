@@ -471,8 +471,12 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
 
         PatchUserProfileUseCase useCase = new PatchUserProfileUseCase(userRepository);
 
+        // Trimming now happens upstream, in PatchUserProfileRequestDto's compact
+        // constructor, before this use case is ever invoked — so the input here is
+        // already trimmed, exactly as it would arrive from the REST layer. See
+        // PatchUserProfileUseCase's javadoc / DisplayNamePolicySymmetryTest for why.
         PatchUserProfileOutput output = useCase.execute(
-                new PatchUserProfileInput(targetUser.getId(), "  Updated Name  "));
+                new PatchUserProfileInput(targetUser.getId(), "Updated Name"));
 
         assertThat(output.id()).isEqualTo(targetUser.getId());
         assertThat(output.displayName()).isEqualTo("Updated Name");

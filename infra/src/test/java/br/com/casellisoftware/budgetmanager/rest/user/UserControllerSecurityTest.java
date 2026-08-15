@@ -25,6 +25,7 @@ import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -87,6 +88,11 @@ class UserControllerSecurityTest {
                         .content(objectMapper.writeValueAsString(new PatchUserProfileRequestDto("New Name"))))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.title").value("Authentication required"));
+
+        // Genuinely proves the request was short-circuited before any business logic ran:
+        // the mapper is what would first touch AuthenticatedUser.ownerId(), so zero
+        // mapper interactions is part of the proof, not just zero boundary interactions.
+        verifyNoInteractions(patchUserProfileBoundary, mapper);
     }
 
     @Test
