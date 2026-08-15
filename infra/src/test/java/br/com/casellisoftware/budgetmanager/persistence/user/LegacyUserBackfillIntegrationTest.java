@@ -11,8 +11,11 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVeri
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResetPasswordInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.TokenOutput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailInput;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.PatchUserProfileInput;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.PatchUserProfileOutput;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.AuthenticateUserUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.ForgotPasswordUseCase;
+import br.com.casellisoftware.budgetmanager.application.auth.usecase.PatchUserProfileUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.RegisterUserUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.ResendVerificationUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.ResetPasswordUseCase;
@@ -24,6 +27,7 @@ import br.com.casellisoftware.budgetmanager.application.email.boundary.SendEmail
 import br.com.casellisoftware.budgetmanager.configs.security.BCryptPasswordEncoderAdapter;
 import br.com.casellisoftware.budgetmanager.domain.user.User;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.InvalidCredentialsException;
+import br.com.casellisoftware.budgetmanager.domain.user.exception.UserAccountNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException;
 import br.com.casellisoftware.budgetmanager.domain.verification.TokenPurpose;
 import br.com.casellisoftware.budgetmanager.persistence.auth.RefreshTokenRepositoryImpl;
@@ -443,5 +447,59 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
         // or the old sessions.
         TokenOutput postResetLogin = authenticateUseCase.execute(new AuthInput(email, newPassword));
         assertThat(refreshTokenRepository.findByToken(postResetLogin.refreshToken())).isPresent();
+    }
+
+    // -----------------------------------------------------------------------
+    // Sword & Shield — support for frontend F-B3: PATCH /users/me against a real Mongo
+    // instance. Placed in this class for the same reason as the B9/C3-C4 flow tests
+    // above: reuses the already-imported UserRepositoryImpl bean and already-owned
+    // UserDocument cleanup, avoiding a class-count-driven Testcontainers teardown race
+    // (see [[project_mongo_testcontainers_class_count_flake]]).
+    // -----------------------------------------------------------------------
+
+    @Test
+    void patchUserProfile_realMongo_persistsDisplayNameChange_andLeavesOtherUsersUntouched() {
+        User targetUser = User.create(
+                "target-user@example.com", FAST_PASSWORD_ENCODER.encode("password123"),
+                "Original Name", FIXED_CLOCK);
+        userRepository.save(targetUser);
+
+        User otherUser = User.create(
+                "other-user@example.com", FAST_PASSWORD_ENCODER.encode("password123"),
+                "Untouched Name", FIXED_CLOCK);
+        userRepository.save(otherUser);
+
+        PatchUserProfileUseCase useCase = new PatchUserProfileUseCase(userRepository);
+
+        // Trimming now happens upstream, in PatchUserProfileRequestDto's compact
+        // constructor, before this use case is ever invoked — so the input here is
+        // already trimmed, exactly as it would arrive from the REST layer. See
+        // PatchUserProfileUseCase's javadoc / DisplayNamePolicySymmetryTest for why.
+        PatchUserProfileOutput output = useCase.execute(
+                new PatchUserProfileInput(targetUser.getId(), "Updated Name"));
+
+        assertThat(output.id()).isEqualTo(targetUser.getId());
+        assertThat(output.displayName()).isEqualTo("Updated Name");
+
+        // Genuinely persisted, not just returned in-memory.
+        User reloaded = userRepository.findById(targetUser.getId()).orElseThrow();
+        assertThat(reloaded.getDisplayName()).isEqualTo("Updated Name");
+        // Every other field survives the upsert untouched.
+        assertThat(reloaded.getEmail()).isEqualTo("target-user@example.com");
+        assertThat(reloaded.getPasswordHash()).isEqualTo(targetUser.getPasswordHash());
+
+        // The other user's document is completely unaffected.
+        User reloadedOther = userRepository.findById(otherUser.getId()).orElseThrow();
+        assertThat(reloadedOther.getDisplayName()).isEqualTo("Untouched Name");
+    }
+
+    @Test
+    void patchUserProfile_realMongo_staleJwtSubjectForDeletedAccount_throwsUserAccountNotFound() {
+        PatchUserProfileUseCase useCase = new PatchUserProfileUseCase(userRepository);
+
+        assertThatThrownBy(() ->
+                useCase.execute(new PatchUserProfileInput("deleted-user-id", "New Name")))
+                .isInstanceOf(UserAccountNotFoundException.class)
+                .hasMessageContaining("deleted-user-id");
     }
 }

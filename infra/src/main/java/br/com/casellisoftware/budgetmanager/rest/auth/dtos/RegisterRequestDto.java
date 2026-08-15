@@ -5,6 +5,15 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
+/**
+ * {@code displayName} is trimmed in the compact constructor, BEFORE Bean Validation
+ * runs against it, so the value {@code @Size}/{@code @Pattern} check is the exact value
+ * that ends up passed to {@code User.create(...)} — see {@code
+ * PatchUserProfileRequestDto}'s matching compact constructor and javadoc for why this
+ * matters (a review found the patch path trimmed only after validation, letting
+ * sub-minimum-length names slip through; this keeps both write paths consistent instead
+ * of just fixing the one that had already been caught).
+ */
 public record RegisterRequestDto(
         @NotBlank @Email String email,
         @NotBlank
@@ -17,4 +26,7 @@ public record RegisterRequestDto(
         @Pattern(regexp = "^[^\\p{Cntrl}]+$", message = "must not contain control characters")
         String displayName
 ) {
+    public RegisterRequestDto {
+        displayName = displayName == null ? null : displayName.trim();
+    }
 }
