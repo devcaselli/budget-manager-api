@@ -24,6 +24,16 @@ app:
       email-requests-per-hour: ${APP_RATE_LIMIT_TOKEN_EMAIL_RPH:10}
     register:
       ip-requests-per-hour: ${APP_RATE_LIMIT_REGISTER_IP_RPH:5}
+    verify-email:
+      ip-requests-per-minute: ${APP_RATE_LIMIT_VERIFY_EMAIL_IP_RPM:30}
+    resend-verification:
+      ip-requests-per-hour: ${APP_RATE_LIMIT_RESEND_VERIFICATION_IP_RPH:5}
+      email-requests-per-hour: ${APP_RATE_LIMIT_RESEND_VERIFICATION_EMAIL_RPH:3}
+    forgot-password:
+      ip-requests-per-hour: ${APP_RATE_LIMIT_FORGOT_PASSWORD_IP_RPH:5}
+      email-requests-per-hour: ${APP_RATE_LIMIT_FORGOT_PASSWORD_EMAIL_RPH:3}
+    reset-password:
+      ip-requests-per-minute: ${APP_RATE_LIMIT_RESET_PASSWORD_IP_RPM:30}
   security:
     enabled: ${APP_SECURITY_ENABLED:true}
   cors:
@@ -48,6 +58,11 @@ app:
     base-url: ${APP_PLUGGY_BASE_URL:https://api.pluggy.ai}
     client-id: ${APP_PLUGGY_CLIENT_ID}
     client-secret: ${APP_PLUGGY_CLIENT_SECRET}
+  resend:
+    api-key: ${APP_RESEND_API_KEY}
+    from-address: ${APP_RESEND_FROM_ADDRESS}
+    base-url: ${APP_RESEND_BASE_URL:https://api.resend.com}
+    app-base-url: ${APP_RESEND_APP_BASE_URL}
 
 flags:
   values:

@@ -4,7 +4,9 @@ import br.com.casellisoftware.budgetmanager.domain.bullet.BulletInUseException;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.BulletNotInWalletException;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.InvalidCredentialsException;
+import br.com.casellisoftware.budgetmanager.domain.user.exception.UserAccountNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.UserNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException;
 import br.com.casellisoftware.budgetmanager.domain.bullet.BulletNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.creditcard.CreditCardInUseException;
 import br.com.casellisoftware.budgetmanager.domain.creditcard.CreditCardNotFoundException;
@@ -83,6 +85,11 @@ import java.util.UUID;
  *       in a bug report.</li>
  *   <li>Every response carries {@code Content-Type: application/problem+json}
  *       (RFC 7807) and a {@code correlationId} property.</li>
+ *   <li>AUTH-related handlers additionally carry a stable, machine-readable
+ *       {@code code} property (Sword &amp; Shield frontend-contract support, F-A1)
+ *       so the frontend can pattern-match on a typed value instead of parsing
+ *       HTTP status + free-text {@code title}/{@code detail}. Scoped to auth
+ *       handlers only — see each handler's own javadoc for its {@code code}.</li>
  * </ul>
  *
  * <p>Handler methods return {@code ResponseEntity<ProblemDetail>} rather than
@@ -96,6 +103,19 @@ public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
     private static final String CORRELATION_ID = "correlationId";
 
+    /**
+     * Stable, machine-readable {@code code} property values for AUTH-related
+     * {@code ProblemDetail} responses (Sword &amp; Shield frontend-contract support,
+     * F-A1). These let the frontend build a typed {@code AuthErrorCode} discriminated
+     * union instead of parsing HTTP status + free-text {@code title}/{@code detail}
+     * strings. Scoped to auth handlers only — the dozens of non-auth handlers in this
+     * class are out of scope and intentionally do not get a {@code code} property here.
+     */
+    private static final String CODE = "code";
+    private static final String CODE_INVALID_CREDENTIALS = "INVALID_CREDENTIALS";
+    private static final String CODE_INVALID_OR_EXPIRED_TOKEN = "INVALID_OR_EXPIRED_TOKEN";
+    private static final String CODE_UNAUTHORIZED = "UNAUTHORIZED";
+
     @ExceptionHandler(InvalidCredentialsException.class)
     public ResponseEntity<ProblemDetail> handleInvalidCredentials(InvalidCredentialsException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
@@ -104,6 +124,7 @@ public class GlobalExceptionHandler {
         );
         problem.setTitle("Authentication failed");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
+        problem.setProperty(CODE, CODE_INVALID_CREDENTIALS);
         return problemResponse(HttpStatus.UNAUTHORIZED, problem);
     }
 
@@ -115,7 +136,45 @@ public class GlobalExceptionHandler {
         );
         problem.setTitle("Authentication failed");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
+        // Same code as InvalidCredentialsException — deliberately not distinct.
+        // UserNotFoundException already returns the identical generic message for
+        // anti-enumeration reasons (Tema A); a distinct code here would reopen the
+        // exact enumeration leak that discipline exists to close.
+        problem.setProperty(CODE, CODE_INVALID_CREDENTIALS);
         return problemResponse(HttpStatus.UNAUTHORIZED, problem);
+    }
+
+    /**
+     * Deliberately distinct from {@link #handleUserNotFound}: this exception only ever
+     * fires for an already-JWT-authenticated caller whose token references a since-
+     * deleted account (see {@link UserAccountNotFoundException}'s javadoc) — a genuine
+     * 404, not a login-time anti-enumeration case. Mirrors {@code PayerNotFoundException}'s
+     * handler shape below.
+     */
+    @ExceptionHandler(UserAccountNotFoundException.class)
+    public ResponseEntity<ProblemDetail> handleUserAccountNotFound(UserAccountNotFoundException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.NOT_FOUND,
+                ex.getMessage()
+        );
+        problem.setTitle("User not found");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        return problemResponse(HttpStatus.NOT_FOUND, problem);
+    }
+
+    @ExceptionHandler(InvalidOrExpiredTokenException.class)
+    public ResponseEntity<ProblemDetail> handleInvalidOrExpiredToken(InvalidOrExpiredTokenException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST,
+                "Invalid or expired token"
+        );
+        problem.setTitle("Invalid or expired token");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        // Single stable code regardless of WHY the token is invalid (never existed,
+        // expired, already consumed, wrong purpose) — mirrors this exception's own
+        // anti-enumeration discipline of not distinguishing the cause.
+        problem.setProperty(CODE, CODE_INVALID_OR_EXPIRED_TOKEN);
+        return problemResponse(HttpStatus.BAD_REQUEST, problem);
     }
 
     @ExceptionHandler(AuthenticationException.class)
@@ -126,6 +185,9 @@ public class GlobalExceptionHandler {
         );
         problem.setTitle("Authentication required");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
+        // Distinct from INVALID_CREDENTIALS: this is "no/invalid bearer token on a
+        // protected endpoint", not a failed login attempt against /auth/token.
+        problem.setProperty(CODE, CODE_UNAUTHORIZED);
         return problemResponse(HttpStatus.UNAUTHORIZED, problem);
     }
 

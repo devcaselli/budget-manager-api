@@ -48,6 +48,16 @@ public class SecurityConfiguration implements WebMvcConfigurer {
      * Public chain matched first. Covers endpoints that must remain reachable
      * without a bearer token: registration, login, token refresh.
      *
+     * <p>Sword &amp; Shield C6: {@code /auth/reset-password} was missing from this list
+     * (present in {@link br.com.casellisoftware.budgetmanager.configs.ratelimit.AuthRateLimitFilter}'s
+     * policy map since C3/C4, but never added here) — meaning it fell through to the
+     * authenticated chain and would 401 the very unauthenticated, token-holding caller
+     * it's meant to serve. Found while verifying C6's task-brief instruction to confirm
+     * both new C-tema endpoints are reachable via the same normalized matching proven
+     * correct for B's endpoints, not just present in the rate-limit map. Fixed here since
+     * it makes the endpoint entirely non-functional in production, a more severe gap than
+     * anything else in this task's nominal rate-limit-only scope.</p>
+     *
      * <p>Critically, this chain does <strong>not</strong> register the
      * {@code oauth2ResourceServer} filter. Without it, a stale or malformed
      * {@code Authorization: Bearer ...} header sent by a client is ignored
@@ -56,15 +66,25 @@ public class SecurityConfiguration implements WebMvcConfigurer {
      * <p>CSRF is disabled because the API is stateless JSON. CORS is constrained
      * by {@link #corsConfigurationSource(String)} instead of relying on permissive
      * framework defaults. Security headers are applied on both chains.</p>
+     *
+     * <p>Matches via {@link NormalizedPathRequestMatcher} rather than the raw
+     * {@code securityMatcher(String...)} exact-string overload — see that class's
+     * javadoc for why (Sword &amp; Shield Tema B review finding C1: a doubled-slash
+     * path like {@code /auth//resend-verification} bypassed the old exact-string
+     * matcher and reached the controller with no authentication).</p>
      */
     @Bean
     @Order(Ordered.HIGHEST_PRECEDENCE)
     SecurityFilterChain publicFilterChain(HttpSecurity http) throws Exception {
         return http
-                .securityMatcher(
+                .securityMatcher(new NormalizedPathRequestMatcher(
                         "/auth/register",
                         "/auth/token",
-                        "/auth/refresh")
+                        "/auth/refresh",
+                        "/auth/verify-email",
+                        "/auth/resend-verification",
+                        "/auth/forgot-password",
+                        "/auth/reset-password"))
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .cors(Customizer.withDefaults())

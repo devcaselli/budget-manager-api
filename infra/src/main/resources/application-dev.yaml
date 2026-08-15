@@ -48,6 +48,11 @@ app:
     base-url: ${APP_PLUGGY_BASE_URL:https://api.pluggy.ai}
     client-id: ${APP_PLUGGY_CLIENT_ID}
     client-secret: ${APP_PLUGGY_CLIENT_SECRET}
+  resend:
+    api-key: ${APP_RESEND_API_KEY}
+    from-address: ${APP_RESEND_FROM_ADDRESS}
+    base-url: ${APP_RESEND_BASE_URL:https://api.resend.com}
+    app-base-url: ${APP_RESEND_APP_BASE_URL}
 
 flags:
   values:
