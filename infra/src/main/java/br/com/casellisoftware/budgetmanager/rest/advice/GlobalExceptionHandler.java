@@ -4,6 +4,7 @@ import br.com.casellisoftware.budgetmanager.domain.bullet.BulletInUseException;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.BulletNotInWalletException;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.InvalidCredentialsException;
+import br.com.casellisoftware.budgetmanager.domain.user.exception.UserAccountNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.UserNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.verification.InvalidOrExpiredTokenException;
 import br.com.casellisoftware.budgetmanager.domain.bullet.BulletNotFoundException;
@@ -141,6 +142,24 @@ public class GlobalExceptionHandler {
         // exact enumeration leak that discipline exists to close.
         problem.setProperty(CODE, CODE_INVALID_CREDENTIALS);
         return problemResponse(HttpStatus.UNAUTHORIZED, problem);
+    }
+
+    /**
+     * Deliberately distinct from {@link #handleUserNotFound}: this exception only ever
+     * fires for an already-JWT-authenticated caller whose token references a since-
+     * deleted account (see {@link UserAccountNotFoundException}'s javadoc) — a genuine
+     * 404, not a login-time anti-enumeration case. Mirrors {@code PayerNotFoundException}'s
+     * handler shape below.
+     */
+    @ExceptionHandler(UserAccountNotFoundException.class)
+    public ResponseEntity<ProblemDetail> handleUserAccountNotFound(UserAccountNotFoundException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.NOT_FOUND,
+                ex.getMessage()
+        );
+        problem.setTitle("User not found");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        return problemResponse(HttpStatus.NOT_FOUND, problem);
     }
 
     @ExceptionHandler(InvalidOrExpiredTokenException.class)

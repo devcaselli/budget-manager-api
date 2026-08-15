@@ -4,6 +4,7 @@ import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenIs
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.AuthenticateUserBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ForgotPasswordBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.PasswordEncoderPort;
+import br.com.casellisoftware.budgetmanager.application.auth.boundary.PatchUserProfileBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RefreshTokenPort;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.RegisterUserBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ResendVerificationBoundary;
@@ -13,6 +14,7 @@ import br.com.casellisoftware.budgetmanager.application.auth.boundary.Verificati
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerifyEmailBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.AuthenticateUserUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.ForgotPasswordUseCase;
+import br.com.casellisoftware.budgetmanager.application.auth.usecase.PatchUserProfileUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.RegisterUserUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.ResendVerificationUseCase;
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.ResetPasswordUseCase;
@@ -117,5 +119,13 @@ public class UserBeanConfiguration {
         return new ResetPasswordUseCase(
                 verificationTokenPort, userRepository, passwordEncoder, refreshTokenPort,
                 bestEffortEmailSender, emailContentRendererPort, clock);
+    }
+
+    /**
+     * Sword &amp; Shield — support for frontend F-B3 ({@code PATCH /users/me}).
+     */
+    @Bean
+    public PatchUserProfileBoundary patchUserProfileBoundary(UserRepository userRepository) {
+        return new PatchUserProfileUseCase(userRepository);
     }
 }
