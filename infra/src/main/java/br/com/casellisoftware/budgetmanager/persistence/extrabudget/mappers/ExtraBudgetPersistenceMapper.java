@@ -21,25 +21,25 @@ import java.util.List;
  * <p>Currency is stored once on the parent document; allocations inherit it.
  * {@code toDomain} is a default method to handle currency reconstruction and
  * the allocation sub-document list mapping.</p>
+ *
+ * <p>{@code sourceType}/{@code sourceId}/{@code effectiveMonth} (RBM-B2) map
+ * field-by-field to the document by name. The derived {@code isMigration()}
+ * getter has no document counterpart and is explicitly ignored to satisfy
+ * {@code unmappedSourcePolicy = ERROR}.</p>
  */
 @Mapper(config = ProjectMapper.class)
 public interface ExtraBudgetPersistenceMapper {
 
     Logger LOG = LoggerFactory.getLogger(ExtraBudgetPersistenceMapper.class);
 
-    // TODO(RBM-B2): ExtraBudgetDocument does not carry sourceType/sourceId/
-    // effectiveMonth yet, so those ExtraBudget getters (plus the derived
-    // isMigration()) are explicitly ignored here to satisfy
-    // unmappedSourcePolicy = ERROR. RBM-B2 adds the document fields and turns
-    // this into a real field-by-field mapping.
-    @BeanMapping(ignoreUnmappedSourceProperties = {"allocations", "sourceType", "sourceId", "effectiveMonth", "migration"})
+    @BeanMapping(ignoreUnmappedSourceProperties = {"allocations", "migration"})
     @Mapping(target = "amount", source = "extraBudget.amount.amount")
     @Mapping(target = "currency", expression = "java(extraBudget.getAmount().currency().getCurrencyCode())")
     @Mapping(target = "allocations", expression = "java(toSubDocuments(extraBudget.getAllocations()))")
     @Mapping(target = "version", ignore = true)
     ExtraBudgetDocument toDocument(ExtraBudget extraBudget);
 
-    @BeanMapping(ignoreUnmappedSourceProperties = {"allocations", "sourceType", "sourceId", "effectiveMonth", "migration"})
+    @BeanMapping(ignoreUnmappedSourceProperties = {"allocations", "migration"})
     @Mapping(target = "amount", source = "extraBudget.amount.amount")
     @Mapping(target = "currency", expression = "java(extraBudget.getAmount().currency().getCurrencyCode())")
     @Mapping(target = "allocations", expression = "java(toSubDocuments(extraBudget.getAllocations()))")
@@ -66,11 +66,10 @@ public interface ExtraBudgetPersistenceMapper {
                 .map(a -> new ExtraBudgetAllocation(a.getBulletId(), Money.of(a.getAmount(), currency)))
                 .toList();
 
-        // TODO(RBM-B2): ExtraBudgetDocument does not carry sourceType/sourceId/
-        // effectiveMonth yet — wired up when RBM-B2 adds the fields to the
-        // document and mapper. Until then every persisted extra budget round-trips
-        // as MANUAL with no denormalized month, which is what the current
-        // documents actually are.
+        // Legacy documents predating RBM-B1/RBM-B2 have sourceType == null;
+        // ExtraBudget's canonical constructor normalizes that to MANUAL.
+        // effectiveMonth == null on such documents is likewise tolerated —
+        // required only for RESERVED_BUDGET_MIGRATION.
         return ExtraBudget.rebuild(
                 document.getId(),
                 document.getOwnerId(),
@@ -80,9 +79,9 @@ public interface ExtraBudgetPersistenceMapper {
                 allocations,
                 document.isDeleted(),
                 document.getDeletedAt(),
-                null,
-                null,
-                null
+                document.getSourceType(),
+                document.getSourceId(),
+                document.getEffectiveMonth()
         );
     }
 
