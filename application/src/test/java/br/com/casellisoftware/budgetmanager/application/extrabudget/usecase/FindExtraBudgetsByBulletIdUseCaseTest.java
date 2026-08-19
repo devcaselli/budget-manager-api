@@ -37,7 +37,7 @@ class FindExtraBudgetsByBulletIdUseCaseTest {
                 id, ownerId, "bonus", "wallet-1",
                 Money.of("200.00"),
                 List.of(new ExtraBudgetAllocation(BULLET_ID, Money.of("200.00"))),
-                false, null
+                false, null, null, null, null
         );
     }
 

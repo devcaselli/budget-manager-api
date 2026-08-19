@@ -27,14 +27,19 @@ public interface ExtraBudgetPersistenceMapper {
 
     Logger LOG = LoggerFactory.getLogger(ExtraBudgetPersistenceMapper.class);
 
-    @BeanMapping(ignoreUnmappedSourceProperties = {"allocations"})
+    // TODO(RBM-B2): ExtraBudgetDocument does not carry sourceType/sourceId/
+    // effectiveMonth yet, so those ExtraBudget getters (plus the derived
+    // isMigration()) are explicitly ignored here to satisfy
+    // unmappedSourcePolicy = ERROR. RBM-B2 adds the document fields and turns
+    // this into a real field-by-field mapping.
+    @BeanMapping(ignoreUnmappedSourceProperties = {"allocations", "sourceType", "sourceId", "effectiveMonth", "migration"})
     @Mapping(target = "amount", source = "extraBudget.amount.amount")
     @Mapping(target = "currency", expression = "java(extraBudget.getAmount().currency().getCurrencyCode())")
     @Mapping(target = "allocations", expression = "java(toSubDocuments(extraBudget.getAllocations()))")
     @Mapping(target = "version", ignore = true)
     ExtraBudgetDocument toDocument(ExtraBudget extraBudget);
 
-    @BeanMapping(ignoreUnmappedSourceProperties = {"allocations"})
+    @BeanMapping(ignoreUnmappedSourceProperties = {"allocations", "sourceType", "sourceId", "effectiveMonth", "migration"})
     @Mapping(target = "amount", source = "extraBudget.amount.amount")
     @Mapping(target = "currency", expression = "java(extraBudget.getAmount().currency().getCurrencyCode())")
     @Mapping(target = "allocations", expression = "java(toSubDocuments(extraBudget.getAllocations()))")
@@ -61,6 +66,11 @@ public interface ExtraBudgetPersistenceMapper {
                 .map(a -> new ExtraBudgetAllocation(a.getBulletId(), Money.of(a.getAmount(), currency)))
                 .toList();
 
+        // TODO(RBM-B2): ExtraBudgetDocument does not carry sourceType/sourceId/
+        // effectiveMonth yet — wired up when RBM-B2 adds the fields to the
+        // document and mapper. Until then every persisted extra budget round-trips
+        // as MANUAL with no denormalized month, which is what the current
+        // documents actually are.
         return ExtraBudget.rebuild(
                 document.getId(),
                 document.getOwnerId(),
@@ -69,7 +79,10 @@ public interface ExtraBudgetPersistenceMapper {
                 Money.of(document.getAmount(), currency),
                 allocations,
                 document.isDeleted(),
-                document.getDeletedAt()
+                document.getDeletedAt(),
+                null,
+                null,
+                null
         );
     }
 

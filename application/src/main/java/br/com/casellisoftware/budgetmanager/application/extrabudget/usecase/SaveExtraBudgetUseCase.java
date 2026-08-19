@@ -13,6 +13,7 @@ import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudget;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetAllocation;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetRepository;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
+import br.com.casellisoftware.budgetmanager.domain.wallet.Wallet;
 import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.wallet.WalletRepository;
 import org.slf4j.Logger;
@@ -62,7 +63,7 @@ public class SaveExtraBudgetUseCase implements SaveExtraBudgetBoundary {
                 input.walletId(), input.ownerId(), input.allocations().size());
 
         // Step 1 — validate wallet exists
-        walletRepository.findById(input.walletId(), input.ownerId())
+        Wallet wallet = walletRepository.findById(input.walletId(), input.ownerId())
                 .orElseThrow(() -> new WalletNotFoundException(input.walletId()));
 
         // Step 2 — load and validate each bullet; O(n) reads
@@ -92,7 +93,8 @@ public class SaveExtraBudgetUseCase implements SaveExtraBudgetBoundary {
                 input.description(),
                 input.walletId(),
                 Money.of(input.amount()),
-                domainAllocations);
+                domainAllocations,
+                wallet.getEffectiveMonth());
 
         // Step 4 — credit each bullet; 1 batched write
         List<Bullet> patchedBullets = extra.getAllocations().stream()

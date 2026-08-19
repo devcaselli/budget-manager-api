@@ -44,7 +44,7 @@ class FindExtraBudgetByIdUseCaseTest {
                         new ExtraBudgetAllocation("bullet-1", Money.of("200.00")),
                         new ExtraBudgetAllocation("bullet-2", Money.of("100.00"))
                 ),
-                false, null
+                false, null, null, null, null
         );
     }
 
@@ -88,7 +88,7 @@ class FindExtraBudgetByIdUseCaseTest {
                         new ExtraBudgetAllocation("bullet-1", Money.of("200.00")),
                         new ExtraBudgetAllocation("bullet-2", Money.of("100.00"))
                 ),
-                true, LocalDateTime.of(2026, 1, 1, 0, 0)
+                true, LocalDateTime.of(2026, 1, 1, 0, 0), null, null, null
         );
         when(extraBudgetRepository.findById(ID, OWNER_ID)).thenReturn(Optional.of(deleted));
 

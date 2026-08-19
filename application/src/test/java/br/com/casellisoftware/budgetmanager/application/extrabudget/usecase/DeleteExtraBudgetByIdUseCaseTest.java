@@ -61,7 +61,7 @@ class DeleteExtraBudgetByIdUseCaseTest {
                         new ExtraBudgetAllocation(BULLET_A, Money.of("200.00")),
                         new ExtraBudgetAllocation(BULLET_B, Money.of("100.00"))
                 ),
-                false, null
+                false, null, null, null, null
         );
     }
 
@@ -73,7 +73,7 @@ class DeleteExtraBudgetByIdUseCaseTest {
                         new ExtraBudgetAllocation(BULLET_A, Money.of("200.00")),
                         new ExtraBudgetAllocation(BULLET_B, Money.of("100.00"))
                 ),
-                true, LocalDateTime.of(2026, 1, 1, 0, 0)
+                true, LocalDateTime.of(2026, 1, 1, 0, 0), null, null, null
         );
     }
 

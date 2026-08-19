@@ -4,11 +4,13 @@ import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.Currency;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 class ExtraBudgetTest {
 
@@ -171,10 +173,12 @@ class ExtraBudgetTest {
     void rebuild_preservesAllFields() {
         LocalDateTime deletedAt = LocalDateTime.of(2026, 1, 1, 0, 0);
         List<ExtraBudgetAllocation> allocs = allocations(Money.of("200.00"), Money.of("100.00"));
+        YearMonth month = YearMonth.of(2026, 8);
 
         ExtraBudget eb = ExtraBudget.rebuild(
                 "fixed-id", OWNER_ID, DESCRIPTION, WALLET_ID,
-                Money.of("300.00"), allocs, true, deletedAt);
+                Money.of("300.00"), allocs, true, deletedAt,
+                ExtraBudgetSourceType.RESERVED_BUDGET_MIGRATION, "rb-1", month);
 
         assertThat(eb.getId()).isEqualTo("fixed-id");
         assertThat(eb.getOwnerId()).isEqualTo(OWNER_ID);
@@ -184,5 +188,102 @@ class ExtraBudgetTest {
         assertThat(eb.getAllocations()).hasSize(2);
         assertThat(eb.isDeleted()).isTrue();
         assertThat(eb.getDeletedAt()).isEqualTo(deletedAt);
+        assertThat(eb.getSourceType()).isEqualTo(ExtraBudgetSourceType.RESERVED_BUDGET_MIGRATION);
+        assertThat(eb.getSourceId()).isEqualTo("rb-1");
+        assertThat(eb.getEffectiveMonth()).isEqualTo(month);
+    }
+
+    // -----------------------------------------------------------------------
+    // sourceType / sourceId / effectiveMonth (RBM-B1)
+    // -----------------------------------------------------------------------
+
+    @Test
+    void create_manual_sourceTypeDefaultsToManualAndSourceIdIsNull() {
+        ExtraBudget eb = ExtraBudget.create(OWNER_ID, DESCRIPTION, WALLET_ID,
+                Money.of("300.00"), allocations(Money.of("200.00"), Money.of("100.00")),
+                YearMonth.of(2026, 8));
+
+        assertThat(eb.getSourceType()).isEqualTo(ExtraBudgetSourceType.MANUAL);
+        assertThat(eb.getSourceId()).isNull();
+        assertThat(eb.isMigration()).isFalse();
+        assertThat(eb.getEffectiveMonth()).isEqualTo(YearMonth.of(2026, 8));
+    }
+
+    @Test
+    void create_manualWithNullSourceType_normalizesToManual() {
+        ExtraBudget eb = ExtraBudget.rebuild(
+                "fixed-id", OWNER_ID, DESCRIPTION, WALLET_ID,
+                Money.of("300.00"), allocations(Money.of("200.00"), Money.of("100.00")),
+                false, null, null, null, null);
+
+        assertThat(eb.getSourceType()).isEqualTo(ExtraBudgetSourceType.MANUAL);
+        assertThat(eb.getSourceId()).isNull();
+        assertThat(eb.getEffectiveMonth()).isNull();
+    }
+
+    @Test
+    void create_manualWithNonNullSourceId_throws() {
+        assertThatThrownBy(() -> ExtraBudget.rebuild(
+                "fixed-id", OWNER_ID, DESCRIPTION, WALLET_ID,
+                Money.of("300.00"), allocations(Money.of("200.00"), Money.of("100.00")),
+                false, null, ExtraBudgetSourceType.MANUAL, "rb-1", null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("sourceId must be null");
+    }
+
+    @Test
+    void createMigration_producesMigrationWithSourceIdSetToReservedBudgetId() {
+        ExtraBudget eb = ExtraBudget.createMigration(OWNER_ID, DESCRIPTION, WALLET_ID,
+                Money.of("300.00"), allocations(Money.of("200.00"), Money.of("100.00")),
+                "rb-1", YearMonth.of(2026, 8));
+
+        assertThat(eb.isMigration()).isTrue();
+        assertThat(eb.getSourceType()).isEqualTo(ExtraBudgetSourceType.RESERVED_BUDGET_MIGRATION);
+        assertThat(eb.getSourceId()).isEqualTo("rb-1");
+        assertThat(eb.getEffectiveMonth()).isEqualTo(YearMonth.of(2026, 8));
+    }
+
+    @Test
+    void createMigration_nullSourceId_throws() {
+        assertThatThrownBy(() -> ExtraBudget.rebuild(
+                "fixed-id", OWNER_ID, DESCRIPTION, WALLET_ID,
+                Money.of("300.00"), allocations(Money.of("200.00"), Money.of("100.00")),
+                false, null, ExtraBudgetSourceType.RESERVED_BUDGET_MIGRATION, null, YearMonth.of(2026, 8)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("sourceId must not be blank");
+    }
+
+    @Test
+    void createMigration_blankSourceId_throws() {
+        assertThatThrownBy(() -> ExtraBudget.rebuild(
+                "fixed-id", OWNER_ID, DESCRIPTION, WALLET_ID,
+                Money.of("300.00"), allocations(Money.of("200.00"), Money.of("100.00")),
+                false, null, ExtraBudgetSourceType.RESERVED_BUDGET_MIGRATION, "   ", YearMonth.of(2026, 8)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("sourceId must not be blank");
+    }
+
+    @Test
+    void createMigration_nullEffectiveMonth_throws() {
+        assertThatNullPointerException().isThrownBy(() -> ExtraBudget.rebuild(
+                "fixed-id", OWNER_ID, DESCRIPTION, WALLET_ID,
+                Money.of("300.00"), allocations(Money.of("200.00"), Money.of("100.00")),
+                false, null, ExtraBudgetSourceType.RESERVED_BUDGET_MIGRATION, "rb-1", null))
+                .withMessageContaining("effectiveMonth");
+    }
+
+    @Test
+    void markDeleted_preservesSourceTypeSourceIdAndEffectiveMonth() {
+        ExtraBudget eb = ExtraBudget.createMigration(OWNER_ID, DESCRIPTION, WALLET_ID,
+                Money.of("300.00"), allocations(Money.of("200.00"), Money.of("100.00")),
+                "rb-1", YearMonth.of(2026, 8));
+        LocalDateTime now = LocalDateTime.of(2026, 8, 15, 12, 0);
+
+        ExtraBudget deleted = eb.markDeleted(now);
+
+        assertThat(deleted.isDeleted()).isTrue();
+        assertThat(deleted.getSourceType()).isEqualTo(ExtraBudgetSourceType.RESERVED_BUDGET_MIGRATION);
+        assertThat(deleted.getSourceId()).isEqualTo("rb-1");
+        assertThat(deleted.getEffectiveMonth()).isEqualTo(YearMonth.of(2026, 8));
     }
 }
