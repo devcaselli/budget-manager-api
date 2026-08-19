@@ -16,6 +16,7 @@ import org.springframework.data.mongodb.core.MongoOperations;
 import org.springframework.data.mongodb.core.index.IndexInfo;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.Currency;
 import java.util.List;
@@ -114,6 +115,101 @@ class ExtraBudgetRepositoryImplTest extends AbstractMongoIntegrationTest {
         assertThat(found.get().getSourceType()).isEqualTo(ExtraBudgetSourceType.MANUAL);
         assertThat(found.get().getSourceId()).isNull();
         assertThat(found.get().getEffectiveMonth()).isNull();
+    }
+
+    // ─── findActiveMigrationsByReservedBudgetIds (RBM-B3) ───────────────────
+
+    private ExtraBudget migration(String ownerId, String bulletId, String amount,
+                                    String reservedBudgetId, YearMonth month) {
+        return ExtraBudget.createMigration(
+                ownerId, "Migração", "wallet-1", Money.of(amount, BRL),
+                allocations(bulletId, amount), reservedBudgetId, month);
+    }
+
+    @Test
+    void findActiveMigrations_returnsOnlyMigrationsOfRequestedReservedBudget() {
+        repository.save(migration(OWNER, "bullet-1", "100.00", "rb-1", YearMonth.of(2026, 8)));
+        repository.save(migration(OWNER, "bullet-2", "50.00", "rb-2", YearMonth.of(2026, 8)));
+
+        List<ExtraBudget> found = repository.findActiveMigrationsByReservedBudgetId(
+                "rb-1", YearMonth.of(2026, 8), OWNER);
+
+        assertThat(found).hasSize(1);
+        assertThat(found.get(0).getSourceId()).isEqualTo("rb-1");
+    }
+
+    @Test
+    void findActiveMigrations_returnsOnlyRequestedMonth() {
+        repository.save(migration(OWNER, "bullet-1", "100.00", "rb-1", YearMonth.of(2026, 7)));
+        repository.save(migration(OWNER, "bullet-1", "200.00", "rb-1", YearMonth.of(2026, 8)));
+
+        List<ExtraBudget> found = repository.findActiveMigrationsByReservedBudgetId(
+                "rb-1", YearMonth.of(2026, 8), OWNER);
+
+        assertThat(found).hasSize(1);
+        assertThat(found.get(0).getAmount()).isEqualTo(Money.of("200.00", BRL));
+    }
+
+    @Test
+    void findActiveMigrations_doesNotLeakAcrossOwners() {
+        repository.save(migration(OWNER, "bullet-1", "100.00", "rb-1", YearMonth.of(2026, 8)));
+        repository.save(migration("owner-2", "bullet-1", "999.00", "rb-1", YearMonth.of(2026, 8)));
+
+        List<ExtraBudget> found = repository.findActiveMigrationsByReservedBudgetId(
+                "rb-1", YearMonth.of(2026, 8), OWNER);
+
+        assertThat(found).hasSize(1);
+        assertThat(found.get(0).getOwnerId()).isEqualTo(OWNER);
+    }
+
+    @Test
+    void findActiveMigrations_excludesDeleted() {
+        ExtraBudget saved = repository.save(
+                migration(OWNER, "bullet-1", "100.00", "rb-1", YearMonth.of(2026, 8)));
+        repository.save(saved.markDeleted(LocalDateTime.now()));
+
+        List<ExtraBudget> found = repository.findActiveMigrationsByReservedBudgetId(
+                "rb-1", YearMonth.of(2026, 8), OWNER);
+
+        assertThat(found).isEmpty();
+    }
+
+    @Test
+    void findActiveMigrations_excludesManualExtraBudgetsOfSameWalletAndMonth() {
+        repository.save(ExtraBudget.create(
+                OWNER, "Compra avulsa", "wallet-1", Money.of("30.00", BRL),
+                allocations("bullet-1", "30.00"), YearMonth.of(2026, 8)));
+        repository.save(migration(OWNER, "bullet-1", "100.00", "rb-1", YearMonth.of(2026, 8)));
+
+        List<ExtraBudget> found = repository.findActiveMigrationsByReservedBudgetId(
+                "rb-1", YearMonth.of(2026, 8), OWNER);
+
+        assertThat(found).hasSize(1);
+        assertThat(found.get(0).isMigration()).isTrue();
+    }
+
+    @Test
+    void findActiveMigrations_batchAcrossMultipleReservedBudgets_groupableBySourceId() {
+        repository.save(migration(OWNER, "bullet-1", "100.00", "rb-1", YearMonth.of(2026, 8)));
+        repository.save(migration(OWNER, "bullet-2", "200.00", "rb-2", YearMonth.of(2026, 8)));
+        repository.save(migration(OWNER, "bullet-3", "300.00", "rb-3", YearMonth.of(2026, 8)));
+        // control: different month, must not appear
+        repository.save(migration(OWNER, "bullet-1", "999.00", "rb-1", YearMonth.of(2026, 7)));
+
+        List<ExtraBudget> found = repository.findActiveMigrationsByReservedBudgetIds(
+                List.of("rb-1", "rb-2", "rb-3"), YearMonth.of(2026, 8), OWNER);
+
+        assertThat(found).hasSize(3);
+        assertThat(found.stream().map(ExtraBudget::getSourceId))
+                .containsExactlyInAnyOrder("rb-1", "rb-2", "rb-3");
+    }
+
+    @Test
+    void findActiveMigrations_emptyCollectionOfIds_returnsEmptyListWithoutQuerying() {
+        List<ExtraBudget> found = repository.findActiveMigrationsByReservedBudgetIds(
+                List.of(), YearMonth.of(2026, 8), OWNER);
+
+        assertThat(found).isEmpty();
     }
 
     // ─── index existence ─────────────────────────────────────────────────────

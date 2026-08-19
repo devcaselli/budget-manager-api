@@ -6,6 +6,8 @@ import br.com.casellisoftware.budgetmanager.persistence.extrabudget.mappers.Extr
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
+import java.time.YearMonth;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -49,6 +51,18 @@ public class ExtraBudgetRepositoryImpl implements ExtraBudgetRepository {
     @Override
     public List<ExtraBudget> findByBulletId(String bulletId, String ownerId) {
         return mongoRepository.findActiveByBulletId(bulletId, ownerId).stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<ExtraBudget> findActiveMigrationsByReservedBudgetIds(
+            Collection<String> reservedBudgetIds, YearMonth effectiveMonth, String ownerId) {
+        if (reservedBudgetIds.isEmpty()) {
+            return List.of();
+        }
+        return mongoRepository.findActiveMigrationsBySourceIds(
+                        reservedBudgetIds, effectiveMonth.toString(), ownerId).stream()
                 .map(mapper::toDomain)
                 .toList();
     }
