@@ -23,6 +23,7 @@ import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalL
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalPatchReservedBudgetBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalSaveReservedBudgetBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalUnlinkReservedBudgetSourceBoundary;
+import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetLinkCapValidator;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetRepository;
@@ -46,9 +47,11 @@ public class ReservedBudgetBeanConfiguration {
             SubscriptionRepository subscriptionRepository,
             InstallmentRepository installmentRepository,
             ShareRepository shareRepository,
-            ReservedBudgetLinkCapValidator reservedBudgetLinkCapValidator) {
+            ReservedBudgetLinkCapValidator reservedBudgetLinkCapValidator,
+            ExtraBudgetRepository extraBudgetRepository) {
         return new ReservedBudgetLinkValidationService(
-                subscriptionRepository, installmentRepository, shareRepository, reservedBudgetLinkCapValidator);
+                subscriptionRepository, installmentRepository, shareRepository, reservedBudgetLinkCapValidator,
+                extraBudgetRepository);
     }
 
     @Bean
