@@ -7,6 +7,7 @@ import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudget;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetAllocation;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetRepository;
+import br.com.casellisoftware.budgetmanager.domain.extrabudget.MigrationNotReversibleException;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import org.junit.jupiter.api.BeforeEach;
@@ -134,15 +135,24 @@ class DeleteExtraBudgetByIdUseCaseTest {
     }
 
     @Test
-    void delete_bulletInsufficientRemaining_throwsAndPersistsNothing() {
+    void delete_bulletInsufficientRemaining_throwsMigrationNotReversibleException_andPersistsNothing() {
         when(extraBudgetRepository.findById(ID, OWNER_ID)).thenReturn(Optional.of(activeExtraBudget()));
         // BULLET_A has remaining=50, allocation=200 → debitBy throws
+        Money remaining = Money.of("50.00");
+        Money required = Money.of("200.00");
         when(bulletRepository.findById(BULLET_A, OWNER_ID))
-                .thenReturn(Optional.of(bullet(BULLET_A, Money.of("700.00"), Money.of("50.00"))));
+                .thenReturn(Optional.of(bullet(BULLET_A, Money.of("700.00"), remaining)));
 
         assertThatThrownBy(() -> useCase.execute(ID, OWNER_ID))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining(BULLET_A);
+                .isInstanceOf(MigrationNotReversibleException.class)
+                .hasMessageContaining(BULLET_A)
+                .satisfies(ex -> {
+                    MigrationNotReversibleException mnre = (MigrationNotReversibleException) ex;
+                    assertThat(mnre.getBulletId()).isEqualTo(BULLET_A);
+                    assertThat(mnre.getRemaining()).isEqualTo(remaining);
+                    assertThat(mnre.getRequired()).isEqualTo(required);
+                    assertThat(mnre.getCause()).isInstanceOf(IllegalArgumentException.class);
+                });
 
         verify(bulletRepository, never()).saveAll(any());
         verify(extraBudgetRepository, never()).save(any());

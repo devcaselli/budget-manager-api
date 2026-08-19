@@ -10,6 +10,7 @@ import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudget;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetAllocation;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetRepository;
+import br.com.casellisoftware.budgetmanager.domain.extrabudget.MigrationNotReversibleException;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -79,9 +80,7 @@ public class DeleteExtraBudgetByIdUseCase implements DeleteExtraBudgetByIdBounda
             } catch (IllegalArgumentException e) {
                 log.warn("rollback: extra-budget delete aborted — insufficient remaining on bullet {}, remaining={} allocation={} extraBudgetId={}",
                         bullet.getId(), bullet.getRemaining().amount(), alloc.amount().amount(), id);
-                throw new IllegalStateException(
-                        "cannot revert: bullet " + bullet.getId() + " has insufficient remaining ("
-                                + bullet.getRemaining().amount() + " < " + alloc.amount().amount() + ")", e);
+                throw new MigrationNotReversibleException(bullet.getId(), bullet.getRemaining(), alloc.amount(), e);
             }
 
             Money newBudget = bullet.getBudget().debitBy(alloc.amount());

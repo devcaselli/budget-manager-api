@@ -3,6 +3,7 @@ package br.com.casellisoftware.budgetmanager.rest.advice;
 import br.com.casellisoftware.budgetmanager.domain.bullet.BulletInUseException;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.BulletNotInWalletException;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.extrabudget.MigrationNotReversibleException;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.InvalidCredentialsException;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.UserAccountNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.UserNotFoundException;
@@ -437,6 +438,20 @@ public class GlobalExceptionHandler {
         problem.setTitle("ExtraBudget not found");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
         return problemResponse(HttpStatus.NOT_FOUND, problem);
+    }
+
+    @ExceptionHandler(MigrationNotReversibleException.class)
+    public ResponseEntity<ProblemDetail> handleMigrationNotReversible(MigrationNotReversibleException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.CONFLICT,
+                ex.getMessage()
+        );
+        problem.setTitle("Migration not reversible");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        problem.setProperty("bulletId", ex.getBulletId());
+        problem.setProperty("remaining", ex.getRemaining().amount());
+        problem.setProperty("required", ex.getRequired().amount());
+        return problemResponse(HttpStatus.CONFLICT, problem);
     }
 
     @ExceptionHandler(ReservedBudgetNotFoundException.class)

@@ -199,6 +199,21 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void migrationNotReversible_returns409_withBulletRemainingAndRequired() throws Exception {
+        mockMvc.perform(post("/dummy/migration-not-reversible"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Migration not reversible"))
+                .andExpect(jsonPath("$.detail",
+                        containsString("bullet bullet-1 has insufficient remaining (50.00 < 200.00)")))
+                .andExpect(jsonPath("$.bulletId").value("bullet-1"))
+                .andExpect(jsonPath("$.remaining").value(50.00))
+                .andExpect(jsonPath("$.required").value(200.00))
+                .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)));
+    }
+
+    @Test
     void dataAccess_returns503_withSanitizedBody() throws Exception {
         mockMvc.perform(post("/dummy/data-access"))
                 .andExpect(status().isServiceUnavailable())
@@ -393,6 +408,15 @@ class GlobalExceptionHandlerTest {
         @PostMapping("/installment-already-deleted")
         public String installmentAlreadyDeleted() {
             throw new InstallmentAlreadyDeletedException("inst-1");
+        }
+
+        @PostMapping("/migration-not-reversible")
+        public String migrationNotReversible() {
+            throw new br.com.casellisoftware.budgetmanager.domain.extrabudget.MigrationNotReversibleException(
+                    "bullet-1",
+                    br.com.casellisoftware.budgetmanager.domain.shared.Money.of("50.00"),
+                    br.com.casellisoftware.budgetmanager.domain.shared.Money.of("200.00"),
+                    new IllegalArgumentException("insufficient remaining"));
         }
 
         @PostMapping("/data-access")
