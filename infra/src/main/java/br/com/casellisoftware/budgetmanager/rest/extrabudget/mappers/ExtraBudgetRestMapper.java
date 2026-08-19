@@ -21,6 +21,9 @@ public interface ExtraBudgetRestMapper {
 
     @Mapping(target = "ownerId", constant = "legacy")
     @Mapping(target = "withOwnerId", ignore = true)
+    @Mapping(target = "sourceType", constant = "MANUAL")
+    @Mapping(target = "sourceId", ignore = true)
+    @Mapping(target = "effectiveMonth", ignore = true)
     ExtraBudgetInput toInput(ExtraBudgetRequestDto requestDto);
 
     AllocationInput toInput(AllocationRequestDto requestDto);

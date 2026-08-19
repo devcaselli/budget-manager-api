@@ -12,6 +12,7 @@ import br.com.casellisoftware.budgetmanager.domain.extrabudget.BulletNotInWallet
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudget;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetAllocation;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetRepository;
+import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetSourceType;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.wallet.Wallet;
 import br.com.casellisoftware.budgetmanager.domain.wallet.exception.WalletNotFoundException;
@@ -19,6 +20,7 @@ import br.com.casellisoftware.budgetmanager.domain.wallet.WalletRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Currency;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +34,12 @@ import java.util.Optional;
  * <ol>
  *   <li>Validate wallet exists for ownerId.</li>
  *   <li>Load and validate each bullet (owner + wallet membership).</li>
- *   <li>Build domain entity — invariants validated by {@code ExtraBudget.create}.</li>
+ *   <li>Build domain entity — invariants validated by {@code ExtraBudget.create} or
+ *       {@code ExtraBudget.createMigration}, chosen by {@code input.sourceType()}. The
+ *       {@code MANUAL} path (default) derives {@code effectiveMonth} from the loaded
+ *       wallet; the {@code RESERVED_BUDGET_MIGRATION} path (set only by
+ *       {@code CreateReservedBudgetMigrationUseCase}) uses {@code input.effectiveMonth()}
+ *       as supplied by the caller, which must already be the wallet's effective month.</li>
  *   <li>Credit each bullet's budget and remaining by its allocation amount.</li>
  *   <li>Persist all bullets, then persist the extra-budget.</li>
  * </ol>
@@ -83,18 +90,37 @@ public class SaveExtraBudgetUseCase implements SaveExtraBudgetBoundary {
             bulletsById.put(bullet.getId(), bullet);
         }
 
-        // Step 3 — build domain allocations and entity (invariants validated inside create)
+        // Step 3 — build domain allocations and entity (invariants validated inside create).
+        // Each allocation's Money is built in ITS bullet's currency (not the DEFAULT_CURRENCY
+        // fallback of Money.of(BigDecimal)) — required for non-BRL bullets/wallets, and this is
+        // exactly the path RBM-B5's currency-checked migrations exercise. Using the wrong
+        // currency here would make Step 4's Bullet.credit() throw a raw IllegalArgumentException
+        // (currency mismatch) instead of failing at a well-typed boundary.
         List<ExtraBudgetAllocation> domainAllocations = input.allocations().stream()
-                .map(a -> new ExtraBudgetAllocation(a.bulletId(), Money.of(a.amount())))
+                .map(a -> new ExtraBudgetAllocation(a.bulletId(),
+                        Money.of(a.amount(), bulletsById.get(a.bulletId()).getBudget().currency())))
                 .toList();
 
-        ExtraBudget extra = ExtraBudget.create(
-                input.ownerId(),
-                input.description(),
-                input.walletId(),
-                Money.of(input.amount()),
-                domainAllocations,
-                wallet.getEffectiveMonth());
+        Currency amountCurrency = domainAllocations.isEmpty()
+                ? Money.DEFAULT_CURRENCY
+                : domainAllocations.get(0).amount().currency();
+
+        ExtraBudget extra = input.sourceType() == ExtraBudgetSourceType.RESERVED_BUDGET_MIGRATION
+                ? ExtraBudget.createMigration(
+                        input.ownerId(),
+                        input.description(),
+                        input.walletId(),
+                        Money.of(input.amount(), amountCurrency),
+                        domainAllocations,
+                        input.sourceId(),
+                        input.effectiveMonth())
+                : ExtraBudget.create(
+                        input.ownerId(),
+                        input.description(),
+                        input.walletId(),
+                        Money.of(input.amount(), amountCurrency),
+                        domainAllocations,
+                        wallet.getEffectiveMonth());
 
         // Step 4 — credit each bullet; 1 batched write
         List<Bullet> patchedBullets = extra.getAllocations().stream()
