@@ -33,7 +33,10 @@ import java.util.Objects;
  *       message when the real problem is migrations. Failing with the right message first
  *       avoids that.</li>
  *   <li><strong>Links cap guard (pre-existing):</strong> re-validates {@link ReservedBudgetLinkValidationService}
- *       against the RB's existing links.</li>
+ *       against the RB's existing links, passing {@code effectiveMonth} so the ceiling is taken
+ *       net of that month's migrations (RBM-B4). Guard 1 alone is not sufficient: it only proves
+ *       {@code migrated <= newCeiling}, which still permits {@code links + migrations > ceiling}
+ *       after a down-edit.</li>
  * </ol>
  *
  * <p>Both {@link ReservedBudgetLinkValidationService} and {@link ReservedBudgetMigrationQuery}
@@ -83,10 +86,15 @@ public class PatchReservedBudgetUseCase implements PatchReservedBudgetBoundary {
                 throw new ReservedBudgetMigrationCapExceededException(effectiveMonth, migrated, newCeiling);
             }
 
-            // 2. Links cap guard — re-validate against existing links with the new ceiling.
-            //    Catches the "down-edit: new ceiling < existing linked sum" scenario.
+            // 2. Links cap guard — re-validate against existing links with the new ceiling,
+            //    net of the migrations already committed for effectiveMonth (RBM-B4/RBM-B11).
+            //    Guard 1 above only proves migrated <= newCeiling; without passing the month
+            //    here, links would still be validated against the RAW ceiling and a down-edit
+            //    could leave links + migrations summing above the real headroom (e.g. ceiling
+            //    2000 -> 1500 with 500 migrated and a 1400 link: 1400 <= 1500 passes, but the
+            //    month only has 1000 left). Same month as guard 1 — never YearMonth.now().
             if (!patched.getLinks().isEmpty()) {
-                linkValidationService.validate(patched, patched.getLinks(), input.ownerId());
+                linkValidationService.validate(patched, patched.getLinks(), input.ownerId(), effectiveMonth);
             }
         }
 

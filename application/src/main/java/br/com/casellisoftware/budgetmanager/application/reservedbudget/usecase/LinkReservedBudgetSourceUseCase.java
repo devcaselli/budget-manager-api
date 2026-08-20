@@ -110,15 +110,20 @@ public class LinkReservedBudgetSourceUseCase implements LinkReservedBudgetSource
 
         List<ReservedBudgetLink> speculative = buildSpeculativeLinks(rb, newLink);
 
-        // 5. Cap validation against speculative set
-        validationService.validate(rb, speculative, input.ownerId());
+        // 5. Cap validation against speculative set, net of the current month's migrations
+        //    (RBM-B4/RBM-B11). This use case has no wallet in scope (the link endpoint never
+        //    took a walletId — unlike migrations/delete), so YearMonth.now(clock) is the only
+        //    "current month" concept available here; migrations only ever exist in the current
+        //    effective month by construction (decision 5), so this is the correct month to pass
+        //    even though it is computed slightly earlier than the pre-existing use below.
+        YearMonth month = YearMonth.now(clock);
+        validationService.validate(rb, speculative, input.ownerId(), month);
 
         // 6. Persist
         ReservedBudget saved = reservedBudgetRepository.save(rb.addLink(newLink));
         log.info("Link created: {} '{}' → reserved budget '{}'",
                 input.sourceType(), input.sourceId(), saved.getId());
 
-        YearMonth month = YearMonth.now(clock);
         ReservedBudgetConsumptionQuery.ReservedBudgetConsumption consumption =
                 consumptionQuery.consume(saved, month, input.ownerId());
         return assembleWithMigrations(saved, consumption, month, input.ownerId());

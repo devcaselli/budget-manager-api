@@ -12,6 +12,8 @@ import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudget
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetMigrationCapExceededException;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetRepository;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
+import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
+import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionState;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -85,6 +87,19 @@ class PatchReservedBudgetUseCaseTest {
         return ReservedBudget.create("Reserva de viagem", null, BRL, Money.of("2000.00", BRL), JUNE, FlagEnum.NONE, OWNER);
     }
 
+    private static Subscription subscriptionOf(String amount) {
+        return Subscription.create("Streaming", BRL, Money.of(amount, BRL),
+                JUNE, SubscriptionState.PRODUCTION, FlagEnum.NONE, OWNER, "cc-test");
+    }
+
+    private static Subscription subscription1400() {
+        return subscriptionOf("1400.00");
+    }
+
+    private static Subscription subscription900() {
+        return subscriptionOf("900.00");
+    }
+
     private static ExtraBudget migration(ReservedBudget rb, YearMonth month, String amount) {
         return ExtraBudget.createMigration(
                 OWNER, "Migração de " + rb.getDescription(), WALLET_ID, Money.of(amount, BRL),
@@ -93,6 +108,20 @@ class PatchReservedBudgetUseCaseTest {
 
     private void stubMigrationsFor(String rbId, YearMonth month, List<ExtraBudget> migrations) {
         when(extraBudgetRepository.findActiveMigrationsByReservedBudgetIds(List.of(rbId), month, OWNER))
+                .thenReturn(migrations);
+    }
+
+    /**
+     * Stubs the <em>singular</em> finder as well. On a real repository the singular form is a
+     * {@code default} method delegating to the plural one, so stubbing the plural alone is
+     * enough — but a Mockito mock intercepts the default method too and would return an empty
+     * list, silently hiding migrations from
+     * {@link ReservedBudgetLinkValidationService#validate(ReservedBudget, List, String, YearMonth)},
+     * which calls the singular form. Only needed by tests that exercise the links cap guard.
+     */
+    private void stubMigrationsForBothSeams(String rbId, YearMonth month, List<ExtraBudget> migrations) {
+        stubMigrationsFor(rbId, month, migrations);
+        when(extraBudgetRepository.findActiveMigrationsByReservedBudgetId(rbId, month, OWNER))
                 .thenReturn(migrations);
     }
 
@@ -245,6 +274,66 @@ class PatchReservedBudgetUseCaseTest {
                 .isNotInstanceOf(ReservedBudgetLinkCapExceededException.class);
 
         verify(reservedBudgetRepository, never()).save(any());
+    }
+
+    // ── RBM-B11 retro-fix: links cap guard must be net of migrations ────────
+
+    /**
+     * Regression guard for the second occurrence of the RBM-B4 wiring gap found during RBM-B11:
+     * this use case called the 3-arg {@code validate(...)} overload, so the links cap was checked
+     * against the RAW ceiling instead of the ceiling net of migrations.
+     *
+     * <p>Scenario: ceiling 2000 down-edited to 1500, with 500 already migrated and a 1400 link.
+     * Guard 1 passes (500 <= 1500). The links guard must then fail, because the real headroom is
+     * 1500 - 500 = 1000 and the link wants 1400. Before the fix this silently saved and left the
+     * month overcommitted by 400.</p>
+     */
+    @Test
+    void execute_downEdit_linksExceedCeilingNetOfMigrations_throwsLinkCapExceeded_saveNeverCalled() {
+        ReservedBudget rb = travelRb2000();
+        ReservedBudgetLink link = new ReservedBudgetLink(ReservedBudgetLinkSourceType.SUBSCRIPTION, "sub-1", JUNE);
+        ReservedBudget rbWithLink = rb.addLink(link);
+        when(reservedBudgetRepository.findById(rb.getId(), OWNER)).thenReturn(Optional.of(rbWithLink));
+        stubMigrationsForBothSeams(rb.getId(), JUNE, List.of(migration(rb, JUNE, "500.00")));
+        when(subscriptionRepository.findAllByIds(List.of("sub-1"), OWNER))
+                .thenReturn(java.util.Map.of("sub-1", subscription1400()));
+        when(shareRepository.findActiveBySourceIds(
+                br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType.SUBSCRIPTION,
+                List.of("sub-1"), OWNER)).thenReturn(java.util.Map.of());
+
+        assertThatThrownBy(() -> useCase.execute(amountPatch(rb.getId(), "1500.00", JUNE)))
+                .isInstanceOf(ReservedBudgetLinkCapExceededException.class)
+                .satisfies(ex -> {
+                    ReservedBudgetLinkCapExceededException typed = (ReservedBudgetLinkCapExceededException) ex;
+                    // Effective ceiling is 1500 - 500 migrated = 1000, not the raw 1500.
+                    assertThat(typed.getCeiling().amount()).isEqualByComparingTo("1000.00");
+                    assertThat(typed.getSum().amount()).isEqualByComparingTo("1400.00");
+                });
+
+        verify(reservedBudgetRepository, never()).save(any());
+    }
+
+    /**
+     * Mirror case: same shape, but the link fits inside the migration-adjusted ceiling
+     * (900 <= 1000), so the patch must still succeed. Proves the fix is not a blind block.
+     */
+    @Test
+    void execute_downEdit_linksFitWithinCeilingNetOfMigrations_passes() {
+        ReservedBudget rb = travelRb2000();
+        ReservedBudgetLink link = new ReservedBudgetLink(ReservedBudgetLinkSourceType.SUBSCRIPTION, "sub-1", JUNE);
+        ReservedBudget rbWithLink = rb.addLink(link);
+        when(reservedBudgetRepository.findById(rb.getId(), OWNER)).thenReturn(Optional.of(rbWithLink));
+        when(reservedBudgetRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        stubMigrationsForBothSeams(rb.getId(), JUNE, List.of(migration(rb, JUNE, "500.00")));
+        when(subscriptionRepository.findAllByIds(List.of("sub-1"), OWNER))
+                .thenReturn(java.util.Map.of("sub-1", subscription900()));
+        when(shareRepository.findActiveBySourceIds(
+                br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType.SUBSCRIPTION,
+                List.of("sub-1"), OWNER)).thenReturn(java.util.Map.of());
+
+        useCase.execute(amountPatch(rb.getId(), "1500.00", JUNE));
+
+        verify(reservedBudgetRepository).save(any());
     }
 
     // Marker interfaces for typed Mockito mocks (same pattern as CreateReservedBudgetMigrationUseCaseTest).

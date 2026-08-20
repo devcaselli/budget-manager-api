@@ -63,26 +63,6 @@ public class ReservedBudgetLinkValidationService {
     }
 
     /**
-     * Validates that {@code effectiveLinks} do not exceed the cap of {@code rb} in any month.
-     *
-     * <p>Fetches items and shares in batch, then delegates to the domain validator. Throws
-     * {@link br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetLinkCapExceededException}
-     * if the cap is violated.</p>
-     *
-     * <p>Equivalent to calling {@link #validate(ReservedBudget, List, String, YearMonth)}
-     * with no migration month — i.e. no reserved-budget migrations are fetched or considered.
-     * Callers that don't yet care about migrations (or predate RBM-B4) keep working unchanged.</p>
-     *
-     * @param rb             the reserved budget whose ceiling is the constraint
-     * @param effectiveLinks the links to validate (may be a speculative set that includes
-     *                       a new link not yet persisted)
-     * @param ownerId        owner scope for repository queries
-     */
-    public void validate(ReservedBudget rb, List<ReservedBudgetLink> effectiveLinks, String ownerId) {
-        validate(rb, effectiveLinks, ownerId, null);
-    }
-
-    /**
      * Validates that {@code effectiveLinks} do not exceed the cap of {@code rb} in any month,
      * net of reserved-budget migrations already committed in {@code migrationMonth}.
      *
@@ -106,7 +86,15 @@ public class ReservedBudgetLinkValidationService {
      * @param ownerId        owner scope for repository queries
      * @param migrationMonth the wallet's effective month to check for active migrations, or
      *                       {@code null} to skip migration lookup entirely (no migrations
-     *                       considered — same behavior as the 3-arg overload)
+     *                       considered). Passing {@code null} is only correct when the caller
+     *                       has established that no migration can apply; every current caller
+     *                       passes a real month.
+     *                       <p><strong>Do not reintroduce a 3-arg overload that defaults this to
+     *                       {@code null}.</strong> One existed until RBM-B11 and was the direct
+     *                       cause of a silent overcommit: it is the shorter, more inviting
+     *                       signature, so both real call sites bound to it and quietly skipped
+     *                       migration discounting even though RBM-B4 had "fixed" the validator.
+     *                       Forcing the month to be named at every call site is the guard.</p>
      */
     public void validate(ReservedBudget rb, List<ReservedBudgetLink> effectiveLinks, String ownerId,
                          YearMonth migrationMonth) {
