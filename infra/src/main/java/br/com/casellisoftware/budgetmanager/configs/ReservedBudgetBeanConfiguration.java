@@ -81,9 +81,10 @@ public class ReservedBudgetBeanConfiguration {
     @Bean
     public PatchReservedBudgetBoundary patchReservedBudgetBoundary(ReservedBudgetRepository reservedBudgetRepository,
                                                                    Clock clock,
-                                                                   ReservedBudgetLinkValidationService reservedBudgetLinkValidationService) {
+                                                                   ReservedBudgetLinkValidationService reservedBudgetLinkValidationService,
+                                                                   ReservedBudgetMigrationQuery reservedBudgetMigrationQuery) {
         PatchReservedBudgetUseCase useCase = new PatchReservedBudgetUseCase(
-                reservedBudgetRepository, clock, reservedBudgetLinkValidationService);
+                reservedBudgetRepository, clock, reservedBudgetLinkValidationService, reservedBudgetMigrationQuery);
         return new TransactionalPatchReservedBudgetBoundary(useCase);
     }
 
