@@ -16,6 +16,7 @@ import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudget
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetMigrationCapExceededException;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetRepository;
+import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudget;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.wallet.Wallet;
 import br.com.casellisoftware.budgetmanager.domain.wallet.WalletRepository;
@@ -26,7 +27,9 @@ import org.slf4j.LoggerFactory;
 
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * Use case: create a reserved-budget migration — a point-in-month credit from a
@@ -166,15 +169,24 @@ public class CreateReservedBudgetMigrationUseCase implements CreateReservedBudge
         log.info("Migration created: reservedBudgetId={} bulletId={} month={} amount={}",
                 rb.getId(), input.bulletId(), month, input.amount());
 
-        // 8. Assemble output with balances recalculated for the wallet's effective month
-        //    (never YearMonth.now() — achado 0(d)). NOTE: as of this task, ReservedBudgetOutput
-        //    has no migratedAmount/migrations fields yet and remainingAmount reflects only
-        //    links (consumptionQuery.consume ignores migrations) — RBM-B9 extends the output
-        //    contract and the assembler to fold the migration just created into
-        //    remainingAmount/migratedAmount/migrations. Until then this mirrors exactly what
-        //    LinkReservedBudgetSourceUseCase already returns.
+        // 8. Assemble output with balances recalculated for the wallet's effective month (never
+        //    YearMonth.now() — achado 0(d)), including the migration just created (RBM-B9):
+        //    remainingAmount is now net of migrations too, and migratedAmount/migrations reflect
+        //    the month's full set (not just this one — decision 7 allows several migrations in
+        //    the same month, to different bullets, so bullet descriptions are resolved with a
+        //    single batch lookup rather than assumed to be just the bullet loaded in step 4).
         ReservedBudgetConsumptionQuery.ReservedBudgetConsumption refreshed =
                 consumptionQuery.consume(rb, month, input.ownerId());
-        return ReservedBudgetOutputAssembler.from(rb, refreshed.consumed(), refreshed.remaining());
+        List<ExtraBudget> monthMigrations = migrationQuery.findFor(rb.getId(), month, input.ownerId());
+        List<String> monthBulletIds = monthMigrations.stream()
+                .map(eb -> eb.getAllocations().getFirst().bulletId())
+                .distinct()
+                .toList();
+        Map<String, String> bulletDescriptionsById = monthBulletIds.isEmpty()
+                ? Map.of()
+                : bulletRepository.findAllByIds(monthBulletIds, input.ownerId()).stream()
+                        .collect(Collectors.toMap(Bullet::getId, Bullet::getDescription));
+        return ReservedBudgetOutputAssembler.fromWithMigrations(
+                rb, refreshed.consumed(), refreshed.remaining(), monthMigrations, bulletDescriptionsById);
     }
 }

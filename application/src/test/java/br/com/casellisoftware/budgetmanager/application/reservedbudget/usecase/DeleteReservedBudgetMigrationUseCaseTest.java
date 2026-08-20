@@ -2,6 +2,7 @@ package br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase;
 
 import br.com.casellisoftware.budgetmanager.application.extrabudget.boundary.DeleteExtraBudgetByIdBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.ReservedBudgetOutput;
+import br.com.casellisoftware.budgetmanager.domain.bullet.BulletRepository;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudget;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetAllocation;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetNotFoundException;
@@ -64,7 +65,11 @@ class DeleteReservedBudgetMigrationUseCaseTest {
     @Mock
     private ShareRepositoryStub shareRepository;
 
+    @Mock
+    private BulletRepository bulletRepository;
+
     private ReservedBudgetConsumptionQuery consumptionQuery;
+    private ReservedBudgetMigrationQuery migrationQuery;
     // Fixed at a month different from AUGUST — proves the use case never reads YearMonth.now(clock).
     private final Clock fixedClock = Clock.fixed(Instant.parse("2026-03-15T00:00:00Z"), ZoneOffset.UTC);
     private DeleteReservedBudgetMigrationUseCase useCase;
@@ -72,9 +77,10 @@ class DeleteReservedBudgetMigrationUseCaseTest {
     @BeforeEach
     void setUp() {
         consumptionQuery = new ReservedBudgetConsumptionQuery(subscriptionRepository, installmentRepository, shareRepository);
+        migrationQuery = new ReservedBudgetMigrationQuery(extraBudgetRepository);
         useCase = new DeleteReservedBudgetMigrationUseCase(
                 extraBudgetRepository, reservedBudgetRepository, deleteExtraBudgetByIdBoundary,
-                consumptionQuery, fixedClock);
+                consumptionQuery, migrationQuery, bulletRepository, fixedClock);
     }
 
     // -----------------------------------------------------------------------
@@ -160,6 +166,9 @@ class DeleteReservedBudgetMigrationUseCaseTest {
         ReservedBudget rb = travelRb2000();
         when(reservedBudgetRepository.findById(RB_ID, OWNER)).thenReturn(Optional.of(rb));
         when(extraBudgetRepository.findById(EB_ID, OWNER)).thenReturn(Optional.of(migration(EB_ID, RB_ID, AUGUST)));
+        // Post-revert: this migration is gone, no others remain for RB_ID/AUGUST.
+        when(extraBudgetRepository.findActiveMigrationsByReservedBudgetIds(List.of(RB_ID), AUGUST, OWNER))
+                .thenReturn(List.of());
 
         ReservedBudgetOutput output = useCase.execute(RB_ID, EB_ID, OWNER);
 
@@ -170,6 +179,9 @@ class DeleteReservedBudgetMigrationUseCaseTest {
         // perspective) the RB output still resolves consumedAmount/remainingAmount for the
         // migration's own month (AUGUST), never Clock.now() (fixed at MARCH here).
         assertThat(output.remainingAmount()).isEqualTo(Money.of("2000.00", BRL).amount());
+        // RBM-B9: migratedAmount/migrations reflect the post-revert state, not the reverted one.
+        assertThat(output.migratedAmount()).isEqualTo(Money.zero(BRL).amount());
+        assertThat(output.migrations()).isEmpty();
     }
 
     @Test
@@ -183,6 +195,8 @@ class DeleteReservedBudgetMigrationUseCaseTest {
         ReservedBudget rb = travelRb2000();
         when(reservedBudgetRepository.findById(RB_ID, OWNER)).thenReturn(Optional.of(rb));
         when(extraBudgetRepository.findById(EB_ID, OWNER)).thenReturn(Optional.of(migration(EB_ID, RB_ID, AUGUST)));
+        when(extraBudgetRepository.findActiveMigrationsByReservedBudgetIds(List.of(RB_ID), AUGUST, OWNER))
+                .thenReturn(List.of());
 
         useCase.execute(RB_ID, EB_ID, OWNER);
         useCase.execute(RB_ID, EB_ID, OWNER);

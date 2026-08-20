@@ -108,10 +108,13 @@ public class ReservedBudgetBeanConfiguration {
             InstallmentRepository installmentRepository,
             ReservedBudgetLinkValidationService reservedBudgetLinkValidationService,
             ReservedBudgetConsumptionQuery reservedBudgetConsumptionQuery,
+            ReservedBudgetMigrationQuery reservedBudgetMigrationQuery,
+            BulletRepository bulletRepository,
             Clock clock) {
         LinkReservedBudgetSourceUseCase useCase = new LinkReservedBudgetSourceUseCase(
                 reservedBudgetRepository, subscriptionRepository, installmentRepository,
-                reservedBudgetLinkValidationService, reservedBudgetConsumptionQuery, clock);
+                reservedBudgetLinkValidationService, reservedBudgetConsumptionQuery,
+                reservedBudgetMigrationQuery, bulletRepository, clock);
         return new TransactionalLinkReservedBudgetSourceBoundary(useCase);
     }
 
@@ -119,9 +122,12 @@ public class ReservedBudgetBeanConfiguration {
     public UnlinkReservedBudgetSourceBoundary unlinkReservedBudgetSourceBoundary(
             ReservedBudgetRepository reservedBudgetRepository,
             ReservedBudgetConsumptionQuery reservedBudgetConsumptionQuery,
+            ReservedBudgetMigrationQuery reservedBudgetMigrationQuery,
+            BulletRepository bulletRepository,
             Clock clock) {
         UnlinkReservedBudgetSourceUseCase useCase = new UnlinkReservedBudgetSourceUseCase(
-                reservedBudgetRepository, reservedBudgetConsumptionQuery, clock);
+                reservedBudgetRepository, reservedBudgetConsumptionQuery, reservedBudgetMigrationQuery,
+                bulletRepository, clock);
         return new TransactionalUnlinkReservedBudgetSourceBoundary(useCase);
     }
 
@@ -129,8 +135,12 @@ public class ReservedBudgetBeanConfiguration {
     public FindReservedBudgetByIdBoundary findReservedBudgetByIdBoundary(
             ReservedBudgetRepository reservedBudgetRepository,
             ReservedBudgetConsumptionQuery reservedBudgetConsumptionQuery,
+            ReservedBudgetMigrationQuery reservedBudgetMigrationQuery,
+            BulletRepository bulletRepository,
             Clock clock) {
-        return new FindReservedBudgetByIdUseCase(reservedBudgetRepository, reservedBudgetConsumptionQuery, clock);
+        return new FindReservedBudgetByIdUseCase(
+                reservedBudgetRepository, reservedBudgetConsumptionQuery, reservedBudgetMigrationQuery,
+                bulletRepository, clock);
     }
 
     @Bean
@@ -141,7 +151,11 @@ public class ReservedBudgetBeanConfiguration {
     @Bean
     public FindActiveReservedBudgetsByMonthBoundary findActiveReservedBudgetsByMonthBoundary(
             ReservedBudgetRepository reservedBudgetRepository,
-            ReservedBudgetConsumptionQuery reservedBudgetConsumptionQuery) {
-        return new FindActiveReservedBudgetsByMonthUseCase(reservedBudgetRepository, reservedBudgetConsumptionQuery);
+            ReservedBudgetConsumptionQuery reservedBudgetConsumptionQuery,
+            ReservedBudgetMigrationQuery reservedBudgetMigrationQuery,
+            BulletRepository bulletRepository) {
+        return new FindActiveReservedBudgetsByMonthUseCase(
+                reservedBudgetRepository, reservedBudgetConsumptionQuery, reservedBudgetMigrationQuery,
+                bulletRepository);
     }
 }

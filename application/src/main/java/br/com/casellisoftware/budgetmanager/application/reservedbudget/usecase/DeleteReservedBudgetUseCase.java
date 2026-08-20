@@ -123,9 +123,14 @@ public class DeleteReservedBudgetUseCase implements DeleteReservedBudgetBoundary
         ReservedBudget saved = reservedBudgetRepository.save(updated);
         log.info("Reserved budget id={} mode={} applied at month={}", saved.getId(), input.mode(), month);
 
+        // RBM-B9: migratedAmount/migrations in the output. Note activeMigrations (step 5-6) is
+        // guaranteed empty here — the guard above already blocked otherwise — so this is really
+        // always List.of()/zero for the just-applied mode+month. Still resolved (not hardcoded)
+        // so the output stays correct if this method is ever reordered or the guard relaxed.
         ReservedBudgetConsumptionQuery.ReservedBudgetConsumption consumption =
                 consumptionQuery.consume(saved, month, input.ownerId());
-        return ReservedBudgetOutputAssembler.from(saved, consumption.consumed(), consumption.remaining());
+        return ReservedBudgetOutputAssembler.fromWithMigrations(
+                saved, consumption.consumed(), consumption.remaining(), activeMigrations, Map.of());
     }
 
     /**

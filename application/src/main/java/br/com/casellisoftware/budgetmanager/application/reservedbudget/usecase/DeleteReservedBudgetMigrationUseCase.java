@@ -4,6 +4,8 @@ import br.com.casellisoftware.budgetmanager.application.extrabudget.boundary.Del
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetMigrationBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.ReservedBudgetOutput;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.ReservedBudgetOutputAssembler;
+import br.com.casellisoftware.budgetmanager.domain.bullet.Bullet;
+import br.com.casellisoftware.budgetmanager.domain.bullet.BulletRepository;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudget;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetRepository;
@@ -15,7 +17,10 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.YearMonth;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * Use case: revert a reserved-budget migration — undoes the bullet credit
@@ -47,17 +52,23 @@ public class DeleteReservedBudgetMigrationUseCase implements DeleteReservedBudge
     private final ReservedBudgetRepository reservedBudgetRepository;
     private final DeleteExtraBudgetByIdBoundary deleteExtraBudgetByIdBoundary;
     private final ReservedBudgetConsumptionQuery consumptionQuery;
+    private final ReservedBudgetMigrationQuery migrationQuery;
+    private final BulletRepository bulletRepository;
     private final Clock clock;
 
     public DeleteReservedBudgetMigrationUseCase(ExtraBudgetRepository extraBudgetRepository,
                                                  ReservedBudgetRepository reservedBudgetRepository,
                                                  DeleteExtraBudgetByIdBoundary deleteExtraBudgetByIdBoundary,
                                                  ReservedBudgetConsumptionQuery consumptionQuery,
+                                                 ReservedBudgetMigrationQuery migrationQuery,
+                                                 BulletRepository bulletRepository,
                                                  Clock clock) {
         this.extraBudgetRepository = Objects.requireNonNull(extraBudgetRepository, "extraBudgetRepository must not be null");
         this.reservedBudgetRepository = Objects.requireNonNull(reservedBudgetRepository, "reservedBudgetRepository must not be null");
         this.deleteExtraBudgetByIdBoundary = Objects.requireNonNull(deleteExtraBudgetByIdBoundary, "deleteExtraBudgetByIdBoundary must not be null");
         this.consumptionQuery = Objects.requireNonNull(consumptionQuery, "consumptionQuery must not be null");
+        this.migrationQuery = Objects.requireNonNull(migrationQuery, "migrationQuery must not be null");
+        this.bulletRepository = Objects.requireNonNull(bulletRepository, "bulletRepository must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
@@ -102,6 +113,23 @@ public class DeleteReservedBudgetMigrationUseCase implements DeleteReservedBudge
         YearMonth month = eb.getEffectiveMonth();
         ReservedBudgetConsumptionQuery.ReservedBudgetConsumption consumption =
                 consumptionQuery.consume(rb, month, ownerId);
-        return ReservedBudgetOutputAssembler.from(rb, consumption.consumed(), consumption.remaining());
+
+        // RBM-B9: remainingAmount/migratedAmount/migrations must reflect the month's remaining
+        // migrations (the one just reverted is already gone from the repository), not the stale
+        // pre-revert set. Re-query rather than filtering eb out of an old list, so a concurrent
+        // migration created in between is reflected too. Bullet descriptions batched — decision
+        // 7 allows several migrations to different bullets in the same month.
+        List<ExtraBudget> monthMigrations = migrationQuery.findFor(reservedBudgetId, month, ownerId);
+        List<String> bulletIds = monthMigrations.stream()
+                .map(m -> m.getAllocations().getFirst().bulletId())
+                .distinct()
+                .toList();
+        Map<String, String> bulletDescriptionsById = bulletIds.isEmpty()
+                ? Map.of()
+                : bulletRepository.findAllByIds(bulletIds, ownerId).stream()
+                        .collect(Collectors.toMap(Bullet::getId, Bullet::getDescription));
+
+        return ReservedBudgetOutputAssembler.fromWithMigrations(
+                rb, consumption.consumed(), consumption.remaining(), monthMigrations, bulletDescriptionsById);
     }
 }

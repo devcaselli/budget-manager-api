@@ -20,6 +20,8 @@ import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.PagedReservedBudgetResponseDto;
+import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetLinkResponseDto;
+import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetMigrationResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetPatchRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetResponseDto;
@@ -166,6 +168,77 @@ class ReservedBudgetControllerTest {
         mockMvc.perform(get(PATH + "/rb-1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value("rb-1"));
+    }
+
+    @Test
+    void findById_withMigrationsAndEndMonth_returnsExactJsonShapeFromSection1Contract() throws Exception {
+        // Proves the exact JSON shape from backend-tasks.md section 1: migratedAmount,
+        // migrations[] (with all 6 fields), endMonth, skippedMonths — the contract the frontend
+        // consumes literally, field names included.
+        ReservedBudgetMigrationResponseDto migration = new ReservedBudgetMigrationResponseDto(
+                "eb-777", "bullet-42", "Lazer", new BigDecimal("500.00"),
+                YearMonth.of(2026, 8), "Migração para Lazer");
+        ReservedBudgetResponseDto response = new ReservedBudgetResponseDto(
+                "rb-123",
+                "Reserva de viagem",
+                null,
+                "BRL",
+                YearMonth.of(2026, 1),
+                List.of(new ReservedBudgetVersionResponseDto(YearMonth.of(2026, 1), new BigDecimal("2000.00"))),
+                List.of(new ReservedBudgetLinkResponseDto(
+                        br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetLinkSourceType.SUBSCRIPTION,
+                        "sub-9", YearMonth.of(2026, 1))),
+                false,
+                FlagEnum.NONE,
+                new BigDecimal("300.00"),
+                new BigDecimal("1200.00"),
+                new BigDecimal("500.00"),
+                List.of(migration),
+                YearMonth.of(2026, 10),
+                List.of(YearMonth.of(2026, 9))
+        );
+        ReservedBudgetOutput output = output("rb-123", "Reserva de viagem");
+
+        when(findReservedBudgetByIdBoundary.execute("rb-123", "legacy")).thenReturn(output);
+        when(mapper.toResponse(output)).thenReturn(response);
+
+        mockMvc.perform(get(PATH + "/rb-123"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("rb-123"))
+                .andExpect(jsonPath("$.consumedAmount").value(300.00))
+                .andExpect(jsonPath("$.remainingAmount").value(1200.00))
+                .andExpect(jsonPath("$.migratedAmount").value(500.00))
+                .andExpect(jsonPath("$.migrations.length()").value(1))
+                .andExpect(jsonPath("$.migrations[0].extraBudgetId").value("eb-777"))
+                .andExpect(jsonPath("$.migrations[0].bulletId").value("bullet-42"))
+                .andExpect(jsonPath("$.migrations[0].bulletDescription").value("Lazer"))
+                .andExpect(jsonPath("$.migrations[0].amount").value(500.00))
+                .andExpect(jsonPath("$.migrations[0].effectiveMonth").value("2026-08"))
+                .andExpect(jsonPath("$.migrations[0].description").value("Migração para Lazer"))
+                .andExpect(jsonPath("$.endMonth").value("2026-10"))
+                .andExpect(jsonPath("$.skippedMonths.length()").value(1))
+                .andExpect(jsonPath("$.skippedMonths[0]").value("2026-09"));
+    }
+
+    @Test
+    void findById_noMigrations_migratedAmountIsZero_migrationsIsEmptyArray_notNull() throws Exception {
+        // Section 1 contract: migratedAmount is 0 (never null) and migrations is [] (never null)
+        // when a month was resolved but there is nothing to report — distinct from the paginated
+        // list endpoint's null/null when no month was resolved at all.
+        ReservedBudgetOutput output = output("rb-1", "Aluguel");
+        ReservedBudgetResponseDto response = response("rb-1", "Aluguel");
+
+        when(findReservedBudgetByIdBoundary.execute("rb-1", "legacy")).thenReturn(output);
+        when(mapper.toResponse(output)).thenReturn(response);
+
+        mockMvc.perform(get(PATH + "/rb-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.migratedAmount").value(0.00))
+                .andExpect(jsonPath("$.migrations").isArray())
+                .andExpect(jsonPath("$.migrations.length()").value(0))
+                .andExpect(jsonPath("$.endMonth").doesNotExist())
+                .andExpect(jsonPath("$.skippedMonths").isArray())
+                .andExpect(jsonPath("$.skippedMonths.length()").value(0));
     }
 
     @Test
@@ -339,7 +412,11 @@ class ReservedBudgetControllerTest {
                 false,
                 FlagEnum.NONE,
                 new BigDecimal("0.00"),
-                new BigDecimal("2000.00")
+                new BigDecimal("2000.00"),
+                BigDecimal.ZERO,
+                List.of(),
+                null,
+                List.of()
         );
     }
 
@@ -355,7 +432,11 @@ class ReservedBudgetControllerTest {
                 false,
                 FlagEnum.NONE,
                 new BigDecimal("0.00"),
-                new BigDecimal("2000.00")
+                new BigDecimal("2000.00"),
+                BigDecimal.ZERO,
+                List.of(),
+                null,
+                List.of()
         );
     }
 }

@@ -4,6 +4,9 @@ import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.LinkReservedBudgetSourceInput;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.ReservedBudgetOutput;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.ReservedBudgetOutputAssembler;
+import br.com.casellisoftware.budgetmanager.domain.bullet.Bullet;
+import br.com.casellisoftware.budgetmanager.domain.bullet.BulletRepository;
+import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudget;
 import br.com.casellisoftware.budgetmanager.domain.installment.Installment;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
@@ -24,8 +27,10 @@ import java.time.Clock;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * Links a subscription or installment to a reserved budget.
@@ -54,6 +59,8 @@ public class LinkReservedBudgetSourceUseCase implements LinkReservedBudgetSource
     private final InstallmentRepository installmentRepository;
     private final ReservedBudgetLinkValidationService validationService;
     private final ReservedBudgetConsumptionQuery consumptionQuery;
+    private final ReservedBudgetMigrationQuery migrationQuery;
+    private final BulletRepository bulletRepository;
     private final Clock clock;
 
     public LinkReservedBudgetSourceUseCase(ReservedBudgetRepository reservedBudgetRepository,
@@ -61,12 +68,16 @@ public class LinkReservedBudgetSourceUseCase implements LinkReservedBudgetSource
                                            InstallmentRepository installmentRepository,
                                            ReservedBudgetLinkValidationService validationService,
                                            ReservedBudgetConsumptionQuery consumptionQuery,
+                                           ReservedBudgetMigrationQuery migrationQuery,
+                                           BulletRepository bulletRepository,
                                            Clock clock) {
         this.reservedBudgetRepository = Objects.requireNonNull(reservedBudgetRepository);
         this.subscriptionRepository = Objects.requireNonNull(subscriptionRepository);
         this.installmentRepository = Objects.requireNonNull(installmentRepository);
         this.validationService = Objects.requireNonNull(validationService);
         this.consumptionQuery = Objects.requireNonNull(consumptionQuery);
+        this.migrationQuery = Objects.requireNonNull(migrationQuery);
+        this.bulletRepository = Objects.requireNonNull(bulletRepository);
         this.clock = Objects.requireNonNull(clock);
     }
 
@@ -107,10 +118,31 @@ public class LinkReservedBudgetSourceUseCase implements LinkReservedBudgetSource
         log.info("Link created: {} '{}' → reserved budget '{}'",
                 input.sourceType(), input.sourceId(), saved.getId());
 
+        YearMonth month = YearMonth.now(clock);
         ReservedBudgetConsumptionQuery.ReservedBudgetConsumption consumption =
-                consumptionQuery.consume(saved, YearMonth.now(clock), input.ownerId());
-        return ReservedBudgetOutputAssembler.from(
-                saved, consumption.consumed(), consumption.remaining());
+                consumptionQuery.consume(saved, month, input.ownerId());
+        return assembleWithMigrations(saved, consumption, month, input.ownerId());
+    }
+
+    /**
+     * RBM-B9: remainingAmount must be net of the month's migrations too, not just links.
+     * Resolves the month's migrations and their bullet descriptions with 2 batch queries
+     * (never one per migration), same shape as {@code FindActiveReservedBudgetsByMonthUseCase}.
+     */
+    private ReservedBudgetOutput assembleWithMigrations(ReservedBudget rb,
+                                                         ReservedBudgetConsumptionQuery.ReservedBudgetConsumption consumption,
+                                                         YearMonth month, String ownerId) {
+        List<ExtraBudget> migrations = migrationQuery.findFor(rb.getId(), month, ownerId);
+        List<String> bulletIds = migrations.stream()
+                .map(eb -> eb.getAllocations().getFirst().bulletId())
+                .distinct()
+                .toList();
+        Map<String, String> bulletDescriptionsById = bulletIds.isEmpty()
+                ? Map.of()
+                : bulletRepository.findAllByIds(bulletIds, ownerId).stream()
+                        .collect(Collectors.toMap(Bullet::getId, Bullet::getDescription));
+        return ReservedBudgetOutputAssembler.fromWithMigrations(
+                rb, consumption.consumed(), consumption.remaining(), migrations, bulletDescriptionsById);
     }
 
     /**

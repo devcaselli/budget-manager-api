@@ -17,6 +17,10 @@ public record ReservedBudgetResponseDto(
         boolean deleted,
         FlagEnum flag,
         BigDecimal consumedAmount,
-        BigDecimal remainingAmount
+        BigDecimal remainingAmount,
+        BigDecimal migratedAmount,
+        List<ReservedBudgetMigrationResponseDto> migrations,
+        YearMonth endMonth,
+        List<YearMonth> skippedMonths
 ) {
 }
