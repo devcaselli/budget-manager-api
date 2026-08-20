@@ -1,7 +1,10 @@
 package br.com.casellisoftware.budgetmanager.rest.reservedbudget;
 
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.CreateReservedBudgetMigrationBoundary;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.CreateReservedBudgetMigrationInput;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetInput;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetMigrationBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindActiveReservedBudgetsByMonthBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindAllReservedBudgetsBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindReservedBudgetByIdBoundary;
@@ -17,6 +20,7 @@ import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudget
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.PagedReservedBudgetResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetLinkRequestDto;
+import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetMigrationRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetPatchRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetResponseDto;
@@ -58,6 +62,8 @@ public class ReservedBudgetController {
     private final FindActiveReservedBudgetsByMonthBoundary findActiveReservedBudgetsByMonthBoundary;
     private final LinkReservedBudgetSourceBoundary linkReservedBudgetSourceBoundary;
     private final UnlinkReservedBudgetSourceBoundary unlinkReservedBudgetSourceBoundary;
+    private final CreateReservedBudgetMigrationBoundary createReservedBudgetMigrationBoundary;
+    private final DeleteReservedBudgetMigrationBoundary deleteReservedBudgetMigrationBoundary;
     private final ReservedBudgetRestMapper mapper;
 
     @PostMapping
@@ -174,6 +180,48 @@ public class ReservedBudgetController {
                 authenticatedUser.ownerId()
         );
         ReservedBudgetOutput output = unlinkReservedBudgetSourceBoundary.execute(input);
+        return ResponseEntity.ok(mapper.toResponse(output));
+    }
+
+    /**
+     * Creates a reserved-budget migration — a point-in-month credit from this reserved budget to
+     * a bullet, materialized as an {@code ExtraBudget}. Wrapped in a transactional boundary: the
+     * bullet credit and the extra budget write are atomic (decision 10).
+     *
+     * @return 201 Created with {@code Location} pointing at this reserved budget and the updated
+     *     reserved budget in the body (balances recalculated for the wallet's effective month)
+     */
+    @PostMapping("/{id}/migrations")
+    public ResponseEntity<ReservedBudgetResponseDto> createMigration(@PathVariable String id,
+                                                                      @Valid @RequestBody ReservedBudgetMigrationRequestDto request,
+                                                                      AuthenticatedUser authenticatedUser) {
+        CreateReservedBudgetMigrationInput input = mapper.toMigrationInput(id, request)
+                .withOwnerId(authenticatedUser.ownerId());
+        ReservedBudgetOutput output = createReservedBudgetMigrationBoundary.execute(input);
+        ReservedBudgetResponseDto response = mapper.toResponse(output);
+
+        URI location = ServletUriComponentsBuilder.fromCurrentRequest()
+                .replacePath("/reserved-budgets/{id}")
+                .buildAndExpand(id)
+                .toUri();
+
+        return ResponseEntity.created(location).body(response);
+    }
+
+    /**
+     * Reverts a reserved-budget migration created via {@link #createMigration}, undoing the
+     * bullet credit. Blocked with {@code 409} ({@code MigrationNotReversibleException}) if the
+     * bullet has since been spent below the migrated amount.
+     *
+     * @return 200 OK with the updated reserved budget (balances recalculated for the reverted
+     *     migration's month)
+     */
+    @DeleteMapping("/{id}/migrations/{extraBudgetId}")
+    public ResponseEntity<ReservedBudgetResponseDto> deleteMigration(@PathVariable String id,
+                                                                      @PathVariable String extraBudgetId,
+                                                                      AuthenticatedUser authenticatedUser) {
+        ReservedBudgetOutput output = deleteReservedBudgetMigrationBoundary
+                .execute(id, extraBudgetId, authenticatedUser.ownerId());
         return ResponseEntity.ok(mapper.toResponse(output));
     }
 }

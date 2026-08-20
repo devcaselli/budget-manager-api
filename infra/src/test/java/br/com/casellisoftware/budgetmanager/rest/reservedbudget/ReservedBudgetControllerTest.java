@@ -1,7 +1,10 @@
 package br.com.casellisoftware.budgetmanager.rest.reservedbudget;
 
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.CreateReservedBudgetMigrationBoundary;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.CreateReservedBudgetMigrationInput;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetInput;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetMigrationBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindActiveReservedBudgetsByMonthBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindAllReservedBudgetsBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindReservedBudgetByIdBoundary;
@@ -21,6 +24,7 @@ import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.PagedReservedBudgetResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetLinkResponseDto;
+import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetMigrationRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetMigrationResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetPatchRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetRequestDto;
@@ -91,6 +95,12 @@ class ReservedBudgetControllerTest {
 
     @MockitoBean
     private br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.UnlinkReservedBudgetSourceBoundary unlinkReservedBudgetSourceBoundary;
+
+    @MockitoBean
+    private CreateReservedBudgetMigrationBoundary createReservedBudgetMigrationBoundary;
+
+    @MockitoBean
+    private DeleteReservedBudgetMigrationBoundary deleteReservedBudgetMigrationBoundary;
 
     @MockitoBean
     private ReservedBudgetRestMapper mapper;
@@ -398,6 +408,143 @@ class ReservedBudgetControllerTest {
 
         mockMvc.perform(delete(PATH + "/rb-1").param("mode", "END").param("walletId", "wallet-1"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void createMigration_validPayload_returns201WithLocationAndBody() throws Exception {
+        ReservedBudgetMigrationRequestDto request = new ReservedBudgetMigrationRequestDto(
+                "wallet-1", "bullet-1", new BigDecimal("500.00"), "Migração para Lazer");
+        CreateReservedBudgetMigrationInput input = new CreateReservedBudgetMigrationInput(
+                "rb-1", "wallet-1", "bullet-1", new BigDecimal("500.00"), "Migração para Lazer", "legacy");
+        ReservedBudgetOutput output = output("rb-1", "Aluguel");
+        ReservedBudgetResponseDto response = response("rb-1", "Aluguel");
+
+        when(mapper.toMigrationInput(eq("rb-1"), any(ReservedBudgetMigrationRequestDto.class))).thenReturn(input);
+        when(createReservedBudgetMigrationBoundary.execute(input)).thenReturn(output);
+        when(mapper.toResponse(output)).thenReturn(response);
+
+        mockMvc.perform(post(PATH + "/rb-1/migrations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Location", "http://localhost/reserved-budgets/rb-1"))
+                .andExpect(jsonPath("$.id").value("rb-1"));
+
+        verify(createReservedBudgetMigrationBoundary).execute(input);
+    }
+
+    @Test
+    void createMigration_amountMissing_returns400() throws Exception {
+        String body = """
+                {
+                    "walletId": "wallet-1",
+                    "bulletId": "bullet-1"
+                }
+                """;
+
+        mockMvc.perform(post(PATH + "/rb-1/migrations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON));
+
+        verify(createReservedBudgetMigrationBoundary, never()).execute(any());
+    }
+
+    @Test
+    void createMigration_amountZero_returns400() throws Exception {
+        String body = """
+                {
+                    "walletId": "wallet-1",
+                    "bulletId": "bullet-1",
+                    "amount": 0
+                }
+                """;
+
+        mockMvc.perform(post(PATH + "/rb-1/migrations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+
+        verify(createReservedBudgetMigrationBoundary, never()).execute(any());
+    }
+
+    @Test
+    void createMigration_amountNegative_returns400() throws Exception {
+        String body = """
+                {
+                    "walletId": "wallet-1",
+                    "bulletId": "bullet-1",
+                    "amount": -1
+                }
+                """;
+
+        mockMvc.perform(post(PATH + "/rb-1/migrations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+
+        verify(createReservedBudgetMigrationBoundary, never()).execute(any());
+    }
+
+    @Test
+    void createMigration_walletIdBlank_returns400() throws Exception {
+        String body = """
+                {
+                    "walletId": "",
+                    "bulletId": "bullet-1",
+                    "amount": 500.00
+                }
+                """;
+
+        mockMvc.perform(post(PATH + "/rb-1/migrations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+
+        verify(createReservedBudgetMigrationBoundary, never()).execute(any());
+    }
+
+    @Test
+    void createMigration_ownerIdInBodyIsIgnored_usesAuthenticatedUser() throws Exception {
+        // The DTO has no ownerId field at all, so it cannot be smuggled in the body — the mapper
+        // always sources it from AuthenticatedUser via withOwnerId(...). This test proves the
+        // wiring end to end: whatever the mapper returns pre-ownerId gets the authenticated
+        // owner regardless of body content.
+        ReservedBudgetMigrationRequestDto request = new ReservedBudgetMigrationRequestDto(
+                "wallet-1", "bullet-1", new BigDecimal("500.00"), null);
+        CreateReservedBudgetMigrationInput mapped = new CreateReservedBudgetMigrationInput(
+                "rb-1", "wallet-1", "bullet-1", new BigDecimal("500.00"), null, "someone-else");
+        CreateReservedBudgetMigrationInput expected = new CreateReservedBudgetMigrationInput(
+                "rb-1", "wallet-1", "bullet-1", new BigDecimal("500.00"), null, "legacy");
+        ReservedBudgetOutput output = output("rb-1", "Aluguel");
+        ReservedBudgetResponseDto response = response("rb-1", "Aluguel");
+
+        when(mapper.toMigrationInput(eq("rb-1"), any(ReservedBudgetMigrationRequestDto.class))).thenReturn(mapped);
+        when(createReservedBudgetMigrationBoundary.execute(expected)).thenReturn(output);
+        when(mapper.toResponse(output)).thenReturn(response);
+
+        mockMvc.perform(post(PATH + "/rb-1/migrations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated());
+
+        verify(createReservedBudgetMigrationBoundary).execute(expected);
+    }
+
+    @Test
+    void deleteMigration_valid_returns200WithBody() throws Exception {
+        ReservedBudgetOutput output = output("rb-1", "Aluguel");
+        ReservedBudgetResponseDto response = response("rb-1", "Aluguel");
+
+        when(deleteReservedBudgetMigrationBoundary.execute("rb-1", "eb-777", "legacy")).thenReturn(output);
+        when(mapper.toResponse(output)).thenReturn(response);
+
+        mockMvc.perform(delete(PATH + "/rb-1/migrations/eb-777"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("rb-1"));
+
+        verify(deleteReservedBudgetMigrationBoundary).execute("rb-1", "eb-777", "legacy");
     }
 
     private static ReservedBudgetOutput output(String id, String description) {

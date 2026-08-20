@@ -1,6 +1,10 @@
 package br.com.casellisoftware.budgetmanager.configs;
 
+import br.com.casellisoftware.budgetmanager.application.extrabudget.boundary.DeleteExtraBudgetByIdBoundary;
+import br.com.casellisoftware.budgetmanager.application.extrabudget.boundary.SaveExtraBudgetBoundary;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.CreateReservedBudgetMigrationBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetBoundary;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetMigrationBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindActiveReservedBudgetsByMonthBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindAllReservedBudgetsBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindReservedBudgetByIdBoundary;
@@ -8,6 +12,8 @@ import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.PatchReservedBudgetBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.SaveReservedBudgetBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.UnlinkReservedBudgetSourceBoundary;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.CreateReservedBudgetMigrationUseCase;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.DeleteReservedBudgetMigrationUseCase;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.DeleteReservedBudgetUseCase;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.FindActiveReservedBudgetsByMonthUseCase;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.FindAllReservedBudgetsUseCase;
@@ -19,7 +25,9 @@ import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.R
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.ReservedBudgetMigrationQuery;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.SaveReservedBudgetUseCase;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.UnlinkReservedBudgetSourceUseCase;
+import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalCreateReservedBudgetMigrationBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalDeleteReservedBudgetBoundary;
+import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalDeleteReservedBudgetMigrationBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalLinkReservedBudgetSourceBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalPatchReservedBudgetBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalSaveReservedBudgetBoundary;
@@ -157,5 +165,34 @@ public class ReservedBudgetBeanConfiguration {
         return new FindActiveReservedBudgetsByMonthUseCase(
                 reservedBudgetRepository, reservedBudgetConsumptionQuery, reservedBudgetMigrationQuery,
                 bulletRepository);
+    }
+
+    @Bean
+    public CreateReservedBudgetMigrationBoundary createReservedBudgetMigrationBoundary(
+            ReservedBudgetRepository reservedBudgetRepository,
+            WalletRepository walletRepository,
+            BulletRepository bulletRepository,
+            ReservedBudgetConsumptionQuery reservedBudgetConsumptionQuery,
+            ReservedBudgetMigrationQuery reservedBudgetMigrationQuery,
+            SaveExtraBudgetBoundary saveExtraBudgetBoundary) {
+        CreateReservedBudgetMigrationUseCase useCase = new CreateReservedBudgetMigrationUseCase(
+                reservedBudgetRepository, walletRepository, bulletRepository,
+                reservedBudgetConsumptionQuery, reservedBudgetMigrationQuery, saveExtraBudgetBoundary);
+        return new TransactionalCreateReservedBudgetMigrationBoundary(useCase);
+    }
+
+    @Bean
+    public DeleteReservedBudgetMigrationBoundary deleteReservedBudgetMigrationBoundary(
+            ExtraBudgetRepository extraBudgetRepository,
+            ReservedBudgetRepository reservedBudgetRepository,
+            DeleteExtraBudgetByIdBoundary deleteExtraBudgetByIdBoundary,
+            ReservedBudgetConsumptionQuery reservedBudgetConsumptionQuery,
+            ReservedBudgetMigrationQuery reservedBudgetMigrationQuery,
+            BulletRepository bulletRepository,
+            Clock clock) {
+        DeleteReservedBudgetMigrationUseCase useCase = new DeleteReservedBudgetMigrationUseCase(
+                extraBudgetRepository, reservedBudgetRepository, deleteExtraBudgetByIdBoundary,
+                reservedBudgetConsumptionQuery, reservedBudgetMigrationQuery, bulletRepository, clock);
+        return new TransactionalDeleteReservedBudgetMigrationBoundary(useCase);
     }
 }

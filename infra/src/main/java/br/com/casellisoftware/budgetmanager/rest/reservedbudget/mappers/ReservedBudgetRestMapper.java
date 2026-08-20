@@ -1,11 +1,13 @@
 package br.com.casellisoftware.budgetmanager.rest.reservedbudget.mappers;
 
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.CreateReservedBudgetMigrationInput;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.PatchReservedBudgetInput;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.ReservedBudgetInput;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.ReservedBudgetOutput;
 import br.com.casellisoftware.budgetmanager.configs.mapstruct.ProjectMapper;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.PagedReservedBudgetResponseDto;
+import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetMigrationRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetPatchRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetRequestDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetResponseDto;
@@ -32,6 +34,15 @@ public interface ReservedBudgetRestMapper {
     PatchReservedBudgetInput toPatchInput(String id, ReservedBudgetPatchRequestDto request);
 
     ReservedBudgetResponseDto toResponse(ReservedBudgetOutput output);
+
+    @Mapping(target = "reservedBudgetId", source = "id")
+    @Mapping(target = "walletId", source = "request.walletId")
+    @Mapping(target = "bulletId", source = "request.bulletId")
+    @Mapping(target = "amount", source = "request.amount")
+    @Mapping(target = "description", source = "request.description")
+    @Mapping(target = "ownerId", constant = "legacy")
+    @Mapping(target = "withOwnerId", ignore = true)
+    CreateReservedBudgetMigrationInput toMigrationInput(String id, ReservedBudgetMigrationRequestDto request);
 
     default PagedReservedBudgetResponseDto toPagedResponse(PageResult<ReservedBudgetOutput> page) {
         List<ReservedBudgetResponseDto> content = page.content()
