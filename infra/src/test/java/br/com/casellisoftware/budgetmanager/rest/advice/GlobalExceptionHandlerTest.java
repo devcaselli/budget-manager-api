@@ -214,6 +214,36 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void reservedBudgetHasActiveMigrations_returns409_withFullPayload() throws Exception {
+        mockMvc.perform(post("/dummy/reserved-budget-has-active-migrations"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.title").value("Reserved budget has active migrations"))
+                .andExpect(jsonPath("$.reservedBudgetId").value("rb-123"))
+                .andExpect(jsonPath("$.mode").value("END"))
+                .andExpect(jsonPath("$.month").value("2026-08"))
+                .andExpect(jsonPath("$.migrationCount").value(1))
+                .andExpect(jsonPath("$.migrations[0].extraBudgetId").value("eb-777"))
+                .andExpect(jsonPath("$.migrations[0].bulletId").value("bullet-42"))
+                .andExpect(jsonPath("$.migrations[0].bulletDescription").value("Lazer"))
+                .andExpect(jsonPath("$.migrations[0].amount").value(500.00))
+                .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)));
+    }
+
+    @Test
+    void reservedBudgetNotActiveInMonth_returns422() throws Exception {
+        mockMvc.perform(post("/dummy/reserved-budget-not-active-in-month"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.title").value("Reserved budget not active in month"))
+                .andExpect(jsonPath("$.reservedBudgetId").value("rb-123"))
+                .andExpect(jsonPath("$.month").value("2025-01"))
+                .andExpect(jsonPath("$.correlationId", matchesPattern(UUID_REGEX)));
+    }
+
+    @Test
     void dataAccess_returns503_withSanitizedBody() throws Exception {
         mockMvc.perform(post("/dummy/data-access"))
                 .andExpect(status().isServiceUnavailable())
@@ -417,6 +447,23 @@ class GlobalExceptionHandlerTest {
                     br.com.casellisoftware.budgetmanager.domain.shared.Money.of("50.00"),
                     br.com.casellisoftware.budgetmanager.domain.shared.Money.of("200.00"),
                     new IllegalArgumentException("insufficient remaining"));
+        }
+
+        @PostMapping("/reserved-budget-has-active-migrations")
+        public String reservedBudgetHasActiveMigrations() {
+            var blocking = new br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetHasActiveMigrationsException.BlockingMigration(
+                    "eb-777", "bullet-42", "Lazer",
+                    br.com.casellisoftware.budgetmanager.domain.shared.Money.of("500.00"));
+            throw new br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetHasActiveMigrationsException(
+                    "rb-123", java.time.YearMonth.of(2026, 8),
+                    br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetDeleteMode.END,
+                    java.util.List.of(blocking));
+        }
+
+        @PostMapping("/reserved-budget-not-active-in-month")
+        public String reservedBudgetNotActiveInMonth() {
+            throw new br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetNotActiveInMonthException(
+                    "rb-123", java.time.YearMonth.of(2025, 1));
         }
 
         @PostMapping("/data-access")
