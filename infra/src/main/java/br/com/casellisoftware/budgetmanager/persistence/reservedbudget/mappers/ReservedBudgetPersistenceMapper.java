@@ -49,7 +49,9 @@ public interface ReservedBudgetPersistenceMapper {
                 reservedBudget.isDeleted(),
                 reservedBudget.getDeletedAt(),
                 versions,
-                links
+                links,
+                reservedBudget.getEndMonth(),
+                reservedBudget.getSkippedMonths()
         );
     }
 
@@ -81,7 +83,9 @@ public interface ReservedBudgetPersistenceMapper {
                 links,
                 document.isDeleted(),
                 document.getDeletedAt(),
-                document.getFlag() == null ? FlagEnum.NONE : document.getFlag()
+                document.getFlag() == null ? FlagEnum.NONE : document.getFlag(),
+                document.getEndMonth(),
+                document.getSkippedMonths()
         );
     }
 

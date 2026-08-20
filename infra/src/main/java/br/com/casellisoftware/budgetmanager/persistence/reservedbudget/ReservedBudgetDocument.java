@@ -14,6 +14,7 @@ import org.springframework.data.mongodb.core.mapping.Document;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Set;
 
 @Document("reservedBudget")
 @Getter
@@ -46,4 +47,18 @@ public class ReservedBudgetDocument {
 
     /** Embedded links; may be {@code null} for legacy documents that pre-date the Vínculos feature. */
     private List<ReservedBudgetLinkDocument> links;
+
+    /**
+     * First dead month (Modalidade A / "End"), or {@code null} for no end. See
+     * {@link br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudget#isApplicable}
+     * for the full convention — the same {@code [startMonth, endMonth)} semantics apply here.
+     * {@code null} covers both the legacy field-absent case and an explicit no-end RB.
+     */
+    private YearMonth endMonth;
+
+    /**
+     * Individually skipped months (Modalidade B / "Skip this month"); {@code null} for legacy
+     * documents that pre-date RBM-B7a, normalized to an empty set by the mapper/domain.
+     */
+    private Set<YearMonth> skippedMonths;
 }

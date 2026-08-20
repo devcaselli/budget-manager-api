@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.Currency;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -118,6 +119,153 @@ class ReservedBudgetTest {
         assertThat(rb.isApplicable(YearMonth.of(2030, 1))).isTrue();
     }
 
+    // ── endMonth / skippedMonths (RBM-B7a) ──────────────────────────────────
+
+    @Test
+    void endFrom_makesTheClickedMonthItselfInapplicable() {
+        // This is THE test that locks the convention the Victor asked for: endMonth stores the
+        // first DEAD month, not the last live one. Clicking "End" on August must make August
+        // itself disappear — asserting only September would not catch an off-by-one inversion.
+        ReservedBudget rb = aluguel().endFrom(AUGUST);
+
+        assertThat(rb.isApplicable(YearMonth.of(2025, 7))).isTrue();
+        assertThat(rb.isApplicable(AUGUST)).isFalse();
+    }
+
+    @Test
+    void isApplicable_endMonthSet_falseFromEndMonthOnward_notJustAfter() {
+        ReservedBudget rb = aluguel().endFrom(YearMonth.of(2025, 9));
+
+        assertThat(rb.isApplicable(AUGUST)).isTrue();
+        assertThat(rb.isApplicable(YearMonth.of(2025, 9))).isFalse(); // boundary: >=, not >
+        assertThat(rb.isApplicable(YearMonth.of(2025, 10))).isFalse();
+    }
+
+    @Test
+    void isApplicable_endMonthEqualsStartMonth_neverApplicable() {
+        ReservedBudget rb = aluguel().endFrom(MARCH);
+        assertThat(rb.isApplicable(MARCH)).isFalse();
+        assertThat(rb.isApplicable(AUGUST)).isFalse();
+    }
+
+    @Test
+    void endMonth_beforeStartMonth_throwsOnConstruction() {
+        assertThatThrownBy(() -> ReservedBudget.rebuild(
+                "rb-1", "owner-1", "Aluguel", null, BRL, MARCH,
+                List.of(new ReservedBudgetVersion(MARCH, Money.of("2000.00", BRL))),
+                List.of(), false, null, FlagEnum.NONE, YearMonth.of(2025, 2), Set.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("startMonth");
+    }
+
+    @Test
+    void skipMonth_skippedMonthNotApplicable_followingMonthApplicableAgain() {
+        // Proves Modalidade B: a pulo is pontual, not a truncation of the future.
+        ReservedBudget rb = aluguel().skipMonth(AUGUST);
+
+        assertThat(rb.isApplicable(AUGUST)).isFalse();
+        assertThat(rb.isApplicable(YearMonth.of(2025, 9))).isTrue();
+        assertThat(rb.isApplicable(YearMonth.of(2025, 7))).isTrue();
+    }
+
+    @Test
+    void isApplicable_monthBeforeStartMonth_falseRegardlessOfEndOrSkip() {
+        ReservedBudget rb = aluguel().endFrom(YearMonth.of(2025, 12)).skipMonth(AUGUST);
+        assertThat(rb.isApplicable(YearMonth.of(2025, 2))).isFalse();
+    }
+
+    @Test
+    void skippedMonths_beforeStartMonth_discardedSilentlyNotThrown() {
+        ReservedBudget rb = ReservedBudget.rebuild(
+                "rb-1", "owner-1", "Aluguel", null, BRL, MARCH,
+                List.of(new ReservedBudgetVersion(MARCH, Money.of("2000.00", BRL))),
+                List.of(), false, null, FlagEnum.NONE, null,
+                Set.of(YearMonth.of(2025, 1))); // before startMonth (MARCH)
+
+        assertThat(rb.getSkippedMonths()).isEmpty();
+    }
+
+    @Test
+    void endFrom_idempotent_sameMonthReturnsSameInstance() {
+        ReservedBudget rb = aluguel().endFrom(AUGUST);
+        assertThat(rb.endFrom(AUGUST)).isSameAs(rb);
+    }
+
+    @Test
+    void endFrom_storesExactMonthReceived_noCalendarArithmetic() {
+        ReservedBudget rb = aluguel().endFrom(AUGUST);
+        assertThat(rb.getEndMonth()).isEqualTo(AUGUST);
+    }
+
+    @Test
+    void clearEnd_removesEndMonth() {
+        ReservedBudget ended = aluguel().endFrom(AUGUST);
+        ReservedBudget cleared = ended.clearEnd();
+
+        assertThat(cleared.getEndMonth()).isNull();
+        assertThat(cleared.isApplicable(AUGUST)).isTrue();
+    }
+
+    @Test
+    void clearEnd_alreadyNoEnd_returnsSameInstance() {
+        ReservedBudget rb = aluguel();
+        assertThat(rb.clearEnd()).isSameAs(rb);
+    }
+
+    @Test
+    void skipMonth_idempotent_sameMonthReturnsSameInstance() {
+        ReservedBudget rb = aluguel().skipMonth(AUGUST);
+        assertThat(rb.skipMonth(AUGUST)).isSameAs(rb);
+    }
+
+    @Test
+    void unskipMonth_revertsSkip() {
+        ReservedBudget skipped = aluguel().skipMonth(AUGUST);
+        ReservedBudget unskipped = skipped.unskipMonth(AUGUST);
+
+        assertThat(unskipped.getSkippedMonths()).isEmpty();
+        assertThat(unskipped.isApplicable(AUGUST)).isTrue();
+    }
+
+    @Test
+    void unskipMonth_notSkipped_returnsSameInstance() {
+        ReservedBudget rb = aluguel();
+        assertThat(rb.unskipMonth(AUGUST)).isSameAs(rb);
+    }
+
+    @Test
+    void resolveAmount_forEndedMonth_stillReturnsVersionAmount_notZeroNotException() {
+        // Proves the two concepts (isApplicable vs resolveAmount) stayed separate.
+        ReservedBudget rb = aluguel().endFrom(AUGUST);
+        assertThat(rb.resolveAmount(AUGUST)).isEqualTo(Money.of("2000.00", BRL));
+    }
+
+    @Test
+    void endFromAndSkipMonth_doNotAlterVersionsLinksStartMonthOrDeleted() {
+        // Non-retroactivity proof: field-by-field, not just behavioral.
+        ReservedBudgetLink link = new ReservedBudgetLink(ReservedBudgetLinkSourceType.SUBSCRIPTION, "sub-1", MARCH);
+        ReservedBudget base = aluguel().addLink(link);
+
+        ReservedBudget ended = base.endFrom(AUGUST);
+        assertThat(ended.getVersions()).isEqualTo(base.getVersions());
+        assertThat(ended.getLinks()).isEqualTo(base.getLinks());
+        assertThat(ended.getStartMonth()).isEqualTo(base.getStartMonth());
+        assertThat(ended.isDeleted()).isEqualTo(base.isDeleted());
+
+        ReservedBudget skipped = base.skipMonth(AUGUST);
+        assertThat(skipped.getVersions()).isEqualTo(base.getVersions());
+        assertThat(skipped.getLinks()).isEqualTo(base.getLinks());
+        assertThat(skipped.getStartMonth()).isEqualTo(base.getStartMonth());
+        assertThat(skipped.isDeleted()).isEqualTo(base.isDeleted());
+    }
+
+    @Test
+    void create_hasNoEndMonthAndEmptySkippedMonths() {
+        ReservedBudget rb = aluguel();
+        assertThat(rb.getEndMonth()).isNull();
+        assertThat(rb.getSkippedMonths()).isEmpty();
+    }
+
     @Test
     void applyPatch_changingAmount_addsVersionFromCurrentMonth() {
         ReservedBudget rb = aluguel();
@@ -173,7 +321,9 @@ class ReservedBudgetTest {
                 List.of(),
                 false,
                 null,
-                FlagEnum.NONE
+                FlagEnum.NONE,
+                null,
+                Set.of()
         );
 
         assertThat(rb.getId()).isEqualTo("rb-1");
@@ -290,7 +440,7 @@ class ReservedBudgetTest {
                 "rb-1", "owner-1", "Aluguel", null, BRL, MARCH,
                 List.of(new ReservedBudgetVersion(MARCH, Money.of("2000.00", BRL))),
                 List.of(l1, l2),
-                false, null, FlagEnum.NONE))
+                false, null, FlagEnum.NONE, null, Set.of()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("duplicate");
     }
@@ -314,9 +464,9 @@ class ReservedBudgetTest {
     @Test
     void equalsAndHashCode_basedOnIdAndOwner() {
         ReservedBudget a = ReservedBudget.rebuild("rb-1", "owner-1", "A", null, BRL, MARCH,
-                List.of(new ReservedBudgetVersion(MARCH, Money.of("2000.00", BRL))), List.of(), false, null, FlagEnum.NONE);
+                List.of(new ReservedBudgetVersion(MARCH, Money.of("2000.00", BRL))), List.of(), false, null, FlagEnum.NONE, null, Set.of());
         ReservedBudget b = ReservedBudget.rebuild("rb-1", "owner-1", "Different desc", "x", BRL, MARCH,
-                List.of(new ReservedBudgetVersion(MARCH, Money.of("9999.00", BRL))), List.of(), true, LocalDateTime.now(), FlagEnum.NONE);
+                List.of(new ReservedBudgetVersion(MARCH, Money.of("9999.00", BRL))), List.of(), true, LocalDateTime.now(), FlagEnum.NONE, null, Set.of());
 
         assertThat(a).isEqualTo(b);
         assertThat(a.hashCode()).isEqualTo(b.hashCode());

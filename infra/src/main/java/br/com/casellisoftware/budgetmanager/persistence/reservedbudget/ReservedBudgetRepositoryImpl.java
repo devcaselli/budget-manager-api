@@ -61,10 +61,17 @@ public class ReservedBudgetRepositoryImpl implements ReservedBudgetRepository {
         if (months.isEmpty()) {
             return List.of();
         }
-        // A reserved budget has no end, so "active for any of these months" reduces to
-        // startMonth <= max(months). Callers filter per-month via ReservedBudget.isApplicable.
+        // "Started by any of these months" reduces to startMonth <= max(months). Deliberately
+        // uses findStartedBy (NOT findActiveFor): the endMonth/skippedMonths filters are
+        // relative to a single target month, and applying them against maxMonth here would
+        // wrongly exclude an RB that is still active in an earlier requested month but already
+        // ended by maxMonth. Callers filter per-month via ReservedBudget.isApplicable.
         YearMonth maxMonth = months.stream().max(YearMonth::compareTo).orElseThrow();
-        return findActiveFor(maxMonth, ownerId);
+        String maxMonthAsString = maxMonth.toString();
+        return reservedBudgetMongoRepository.findStartedBy(maxMonthAsString, ownerId)
+                .stream()
+                .map(mapper::toDomain)
+                .toList();
     }
 
     @Override

@@ -7,6 +7,7 @@ import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Currency;
 import java.util.HashSet;
@@ -14,6 +15,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -50,6 +53,8 @@ public final class ReservedBudget implements FlagAware {
     private final boolean deleted;
     private final LocalDateTime deletedAt;
     private final FlagEnum flag;
+    private final YearMonth endMonth;
+    private final SortedSet<YearMonth> skippedMonths;
 
     private ReservedBudget(String id,
                            String ownerId,
@@ -61,7 +66,9 @@ public final class ReservedBudget implements FlagAware {
                            List<ReservedBudgetLink> links,
                            boolean deleted,
                            LocalDateTime deletedAt,
-                           FlagEnum flag) {
+                           FlagEnum flag,
+                           YearMonth endMonth,
+                           Set<YearMonth> skippedMonths) {
         this.id = Objects.requireNonNull(id, "id must not be null");
         this.ownerId = requireNonBlank(ownerId, "ownerId");
         this.description = validateDescription(description);
@@ -76,6 +83,12 @@ public final class ReservedBudget implements FlagAware {
         this.deleted = deleted;
         this.deletedAt = deletedAt;
         this.flag = flag == null ? FlagEnum.NONE : flag;
+        if (endMonth != null && endMonth.isBefore(this.startMonth)) {
+            throw new IllegalArgumentException(
+                    "endMonth must not be before startMonth: " + endMonth + " < " + this.startMonth);
+        }
+        this.endMonth = endMonth;
+        this.skippedMonths = normalizeSkippedMonths(this.startMonth, skippedMonths);
     }
 
     public static ReservedBudget create(String description,
@@ -99,7 +112,9 @@ public final class ReservedBudget implements FlagAware {
                 List.of(),
                 false,
                 null,
-                flag
+                flag,
+                null,
+                Set.of()
         );
     }
 
@@ -113,8 +128,10 @@ public final class ReservedBudget implements FlagAware {
                                          List<ReservedBudgetLink> links,
                                          boolean deleted,
                                          LocalDateTime deletedAt,
-                                         FlagEnum flag) {
-        return new ReservedBudget(id, ownerId, description, details, currency, startMonth, versions, links, deleted, deletedAt, flag);
+                                         FlagEnum flag,
+                                         YearMonth endMonth,
+                                         Set<YearMonth> skippedMonths) {
+        return new ReservedBudget(id, ownerId, description, details, currency, startMonth, versions, links, deleted, deletedAt, flag, endMonth, skippedMonths);
     }
 
     public ReservedBudget rename(String description) {
@@ -122,7 +139,7 @@ public final class ReservedBudget implements FlagAware {
         if (Objects.equals(this.description, renamed)) {
             return this;
         }
-        return new ReservedBudget(this.id, this.ownerId, renamed, this.details, this.currency, this.startMonth, this.versions, this.links, this.deleted, this.deletedAt, this.flag);
+        return new ReservedBudget(this.id, this.ownerId, renamed, this.details, this.currency, this.startMonth, this.versions, this.links, this.deleted, this.deletedAt, this.flag, this.endMonth, this.skippedMonths);
     }
 
     public ReservedBudget withDetails(String details) {
@@ -130,7 +147,7 @@ public final class ReservedBudget implements FlagAware {
         if (Objects.equals(this.details, normalized)) {
             return this;
         }
-        return new ReservedBudget(this.id, this.ownerId, this.description, normalized, this.currency, this.startMonth, this.versions, this.links, this.deleted, this.deletedAt, this.flag);
+        return new ReservedBudget(this.id, this.ownerId, this.description, normalized, this.currency, this.startMonth, this.versions, this.links, this.deleted, this.deletedAt, this.flag, this.endMonth, this.skippedMonths);
     }
 
     /**
@@ -160,7 +177,7 @@ public final class ReservedBudget implements FlagAware {
                 .collect(Collectors.toCollection(ArrayList::new));
         updatedVersions.add(newVersion);
 
-        return new ReservedBudget(this.id, this.ownerId, this.description, this.details, this.currency, this.startMonth, updatedVersions, this.links, this.deleted, this.deletedAt, this.flag);
+        return new ReservedBudget(this.id, this.ownerId, this.description, this.details, this.currency, this.startMonth, updatedVersions, this.links, this.deleted, this.deletedAt, this.flag, this.endMonth, this.skippedMonths);
     }
 
     /**
@@ -176,7 +193,7 @@ public final class ReservedBudget implements FlagAware {
 
         ReservedBudget patched = this;
         if (patch.flag().isPresent() && !Objects.equals(this.flag, patch.flag().get())) {
-            patched = new ReservedBudget(this.id, this.ownerId, this.description, this.details, this.currency, this.startMonth, this.versions, this.links, this.deleted, this.deletedAt, patch.flag().get());
+            patched = new ReservedBudget(this.id, this.ownerId, this.description, this.details, this.currency, this.startMonth, this.versions, this.links, this.deleted, this.deletedAt, patch.flag().get(), this.endMonth, this.skippedMonths);
         }
         if (patch.description().isPresent()) {
             patched = patched.rename(patch.description().get());
@@ -199,12 +216,18 @@ public final class ReservedBudget implements FlagAware {
         if (this.deleted) {
             return this;
         }
-        return new ReservedBudget(this.id, this.ownerId, this.description, this.details, this.currency, this.startMonth, this.versions, this.links, true, now, this.flag);
+        return new ReservedBudget(this.id, this.ownerId, this.description, this.details, this.currency, this.startMonth, this.versions, this.links, true, now, this.flag, this.endMonth, this.skippedMonths);
     }
 
     /**
      * Returns the reserved amount effective for {@code month}: the amount of the latest
      * version whose {@code effectiveMonth} is not after {@code month}.
+     *
+     * <p>Deliberately does <strong>not</strong> know about {@link #endMonth} or
+     * {@link #skippedMonths}: {@code resolveAmount} answers "how much", {@link #isApplicable}
+     * answers "whether at all" — two different questions. Every caller is expected to check
+     * {@link #isApplicable(YearMonth)} first; calling this for a month that is not applicable
+     * is a caller error, not something this method guards against.</p>
      */
     public Money resolveAmount(YearMonth month) {
         YearMonth targetMonth = Objects.requireNonNull(month, "month must not be null");
@@ -218,11 +241,36 @@ public final class ReservedBudget implements FlagAware {
     }
 
     /**
-     * A reserved budget applies to every month from {@code startMonth} onward (no end).
+     * Indicates whether this reserved budget applies in the given month.
+     *
+     * <p>Validity window: {@code [startMonth, endMonth)} — closed on the left, OPEN on the
+     * right. {@code endMonth} stores the <strong>first dead month</strong>, not the last live
+     * one: a reserved budget with {@code endMonth = 2026-08} is applicable through 2026-07 and
+     * NOT applicable in 2026-08. Product consequence: clicking "End" in August makes the
+     * reserved budget disappear already in August. {@code endMonth == null} means no end.
+     * {@code endMonth == startMonth} is valid and means the reserved budget never got to apply.
+     *
+     * <p>Avoid the word "inclusive" when describing this field: it reads oppositely depending
+     * on whether it refers to behavior (the clicked month IS included in the ending) or storage
+     * (the stored month IS included in the window). Use "first dead month" instead.
+     *
+     * <p>Months in {@code skippedMonths} do not apply, and the following months apply again.
+     *
+     * <p>This is the single point of monthly applicability for this aggregate —
+     * {@link #resolveAmount} answers "how much" and presumes this question was already asked.
+     * Calling {@code resolveAmount} without going through here first is a caller error.
+     *
+     * <p>Complexity: O(1).
      */
     public boolean isApplicable(YearMonth month) {
         YearMonth targetMonth = Objects.requireNonNull(month, "month must not be null");
-        return !targetMonth.isBefore(this.startMonth);
+        if (targetMonth.isBefore(this.startMonth)) {
+            return false;
+        }
+        if (this.endMonth != null && !targetMonth.isBefore(this.endMonth)) {
+            return false;
+        }
+        return !this.skippedMonths.contains(targetMonth);
     }
 
     public String getId() {
@@ -285,7 +333,7 @@ public final class ReservedBudget implements FlagAware {
                 .collect(Collectors.toCollection(ArrayList::new));
         updated.add(link);
         return new ReservedBudget(this.id, this.ownerId, this.description, this.details, this.currency,
-                this.startMonth, this.versions, updated, this.deleted, this.deletedAt, this.flag);
+                this.startMonth, this.versions, updated, this.deleted, this.deletedAt, this.flag, this.endMonth, this.skippedMonths);
     }
 
     /**
@@ -302,7 +350,83 @@ public final class ReservedBudget implements FlagAware {
             return this;
         }
         return new ReservedBudget(this.id, this.ownerId, this.description, this.details, this.currency,
-                this.startMonth, this.versions, updated, this.deleted, this.deletedAt, this.flag);
+                this.startMonth, this.versions, updated, this.deleted, this.deletedAt, this.flag, this.endMonth, this.skippedMonths);
+    }
+
+    // ── Modalidade A (End) / Modalidade B (Skip month) ─────────────────────
+
+    /**
+     * Ends this reserved budget from {@code month} onward: {@code month} becomes the new
+     * {@link #endMonth} ("first dead month"), per the convention documented on
+     * {@link #isApplicable(YearMonth)}.
+     *
+     * <p><strong>No calendar arithmetic.</strong> The month received is stored verbatim — the
+     * caller passes the month the user clicked on (the wallet's effective month), which by the
+     * chosen convention is already the first dead month. This method must never call
+     * {@code plusMonths}/{@code minusMonths}; if that ever seems necessary here, the convention
+     * has been read backward.</p>
+     *
+     * <p>Idempotent: ending again on the same month returns {@code this}. Ending on a month
+     * earlier than an existing {@code endMonth} (bringing the end forward) or later (pushing it
+     * out) is both permitted — the domain does not invent a restriction the requirement never
+     * asked for.</p>
+     */
+    public ReservedBudget endFrom(YearMonth month) {
+        YearMonth normalizedMonth = Objects.requireNonNull(month, "month must not be null");
+        if (Objects.equals(this.endMonth, normalizedMonth)) {
+            return this;
+        }
+        return new ReservedBudget(this.id, this.ownerId, this.description, this.details, this.currency,
+                this.startMonth, this.versions, this.links, this.deleted, this.deletedAt, this.flag,
+                normalizedMonth, this.skippedMonths);
+    }
+
+    /**
+     * Removes any {@link #endMonth}, reverting a previous {@link #endFrom}. Not exposed by any
+     * endpoint today (reactivation is out of scope), but kept tested so the decision is
+     * reversible without a data migration if ever needed.
+     */
+    public ReservedBudget clearEnd() {
+        if (this.endMonth == null) {
+            return this;
+        }
+        return new ReservedBudget(this.id, this.ownerId, this.description, this.details, this.currency,
+                this.startMonth, this.versions, this.links, this.deleted, this.deletedAt, this.flag,
+                null, this.skippedMonths);
+    }
+
+    /**
+     * Skips this reserved budget in {@code month} only (Modalidade B) — the month is added to
+     * {@link #skippedMonths}; {@code month + 1} applies again normally. Idempotent: skipping an
+     * already-skipped month returns {@code this}.
+     */
+    public ReservedBudget skipMonth(YearMonth month) {
+        YearMonth normalizedMonth = Objects.requireNonNull(month, "month must not be null");
+        if (this.skippedMonths.contains(normalizedMonth)) {
+            return this;
+        }
+        SortedSet<YearMonth> updated = new TreeSet<>(this.skippedMonths);
+        updated.add(normalizedMonth);
+        return new ReservedBudget(this.id, this.ownerId, this.description, this.details, this.currency,
+                this.startMonth, this.versions, this.links, this.deleted, this.deletedAt, this.flag,
+                this.endMonth, updated);
+    }
+
+    /**
+     * Removes {@code month} from {@link #skippedMonths}, reverting a previous {@link #skipMonth}.
+     * Not exposed by any endpoint today, for the same reason as {@link #clearEnd()}. No-op if
+     * the month was not skipped.
+     */
+    public ReservedBudget unskipMonth(YearMonth month) {
+        YearMonth normalizedMonth = Objects.requireNonNull(month, "month must not be null");
+        if (!this.skippedMonths.contains(normalizedMonth)) {
+            return this;
+        }
+        SortedSet<YearMonth> updated = new TreeSet<>(this.skippedMonths);
+        updated.remove(normalizedMonth);
+        return new ReservedBudget(this.id, this.ownerId, this.description, this.details, this.currency,
+                this.startMonth, this.versions, this.links, this.deleted, this.deletedAt, this.flag,
+                this.endMonth, updated);
     }
 
     public boolean isDeleted() {
@@ -311,6 +435,23 @@ public final class ReservedBudget implements FlagAware {
 
     public LocalDateTime getDeletedAt() {
         return deletedAt;
+    }
+
+    /**
+     * The first month in which this reserved budget no longer applies, or {@code null} if it
+     * has no end. See {@link #isApplicable(YearMonth)} for the full convention.
+     */
+    public YearMonth getEndMonth() {
+        return endMonth;
+    }
+
+    /**
+     * Months in which this reserved budget does not apply despite being within
+     * {@code [startMonth, endMonth)}. Never {@code null}; empty when nothing was skipped.
+     * Stable, ascending order.
+     */
+    public SortedSet<YearMonth> getSkippedMonths() {
+        return skippedMonths;
     }
 
     @Override
@@ -354,6 +495,31 @@ public final class ReservedBudget implements FlagAware {
             throw new IllegalArgumentException("description must not be blank");
         }
         return description;
+    }
+
+    /**
+     * Normalizes {@code skippedMonths}: {@code null} becomes an empty set, and months before
+     * {@code startMonth} are silently dropped rather than rejected — unlike {@code endMonth},
+     * a skipped month outside the window is inert (it would never be consulted), and failing
+     * loudly here would break reading a document whose {@code startMonth} was patched forward
+     * after the skip was recorded. Months {@code >= endMonth} are redundant but harmless and
+     * are intentionally kept as-is (not stripped): {@link #isApplicable} already answers
+     * correctly in both cases, and removing them would require recomputing the set on every
+     * {@code endMonth} change and would lose information if the end were ever reversed.
+     */
+    private static SortedSet<YearMonth> normalizeSkippedMonths(YearMonth startMonth, Set<YearMonth> skippedMonths) {
+        if (skippedMonths == null || skippedMonths.isEmpty()) {
+            return Collections.emptySortedSet();
+        }
+        SortedSet<YearMonth> filtered = new TreeSet<>();
+        for (YearMonth month : skippedMonths) {
+            Objects.requireNonNull(month, "skippedMonths must not contain null");
+            if (!month.isBefore(startMonth)) {
+                filtered.add(month);
+            }
+            // else: silently discarded — see javadoc above.
+        }
+        return Collections.unmodifiableSortedSet(filtered);
     }
 
     private static List<ReservedBudgetVersion> normalizeVersions(List<ReservedBudgetVersion> versions) {
