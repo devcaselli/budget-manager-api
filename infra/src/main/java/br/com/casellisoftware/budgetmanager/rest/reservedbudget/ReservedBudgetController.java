@@ -1,6 +1,7 @@
 package br.com.casellisoftware.budgetmanager.rest.reservedbudget;
 
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetBoundary;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetInput;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindActiveReservedBudgetsByMonthBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindAllReservedBudgetsBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindReservedBudgetByIdBoundary;
@@ -12,6 +13,7 @@ import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.UnlinkReservedBudgetSourceBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.UnlinkReservedBudgetSourceInput;
 import br.com.casellisoftware.budgetmanager.application.shared.AuthenticatedUser;
+import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetDeleteMode;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.PagedReservedBudgetResponseDto;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.ReservedBudgetLinkRequestDto;
@@ -22,6 +24,7 @@ import br.com.casellisoftware.budgetmanager.rest.reservedbudget.mappers.Reserved
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -81,11 +84,27 @@ public class ReservedBudgetController {
         return ResponseEntity.ok(mapper.toResponse(output));
     }
 
+    /**
+     * Ends ({@code mode=END}, Modalidade A) or skips a single month ({@code mode=SKIP_MONTH},
+     * Modalidade B) on this reserved budget. {@code walletId} defines the current month
+     * (decision 5, never {@code YearMonth.now()}).
+     *
+     * <p>Contract change from the previous month-blind hard soft-delete: {@code mode} and
+     * {@code walletId} are now required query params (400 if either is missing/invalid — there
+     * is no default {@code mode}), and the response is {@code 200} + the updated reserved
+     * budget rather than {@code 204}, since the frontend needs the new {@code endMonth}/
+     * {@code skippedMonths} state to decide what to render.</p>
+     *
+     * @return 200 OK with the updated reserved budget
+     */
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@PathVariable String id,
-                                       AuthenticatedUser authenticatedUser) {
-        deleteReservedBudgetBoundary.execute(id, authenticatedUser.ownerId());
-        return ResponseEntity.noContent().build();
+    public ResponseEntity<ReservedBudgetResponseDto> delete(@PathVariable String id,
+                                                             @RequestParam ReservedBudgetDeleteMode mode,
+                                                             @RequestParam @NotBlank String walletId,
+                                                             AuthenticatedUser authenticatedUser) {
+        DeleteReservedBudgetInput input = new DeleteReservedBudgetInput(id, walletId, mode, authenticatedUser.ownerId());
+        ReservedBudgetOutput output = deleteReservedBudgetBoundary.execute(input);
+        return ResponseEntity.ok(mapper.toResponse(output));
     }
 
     @GetMapping("/{id}")

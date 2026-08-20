@@ -16,6 +16,7 @@ import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.L
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.PatchReservedBudgetUseCase;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.ReservedBudgetConsumptionQuery;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.ReservedBudgetLinkValidationService;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.ReservedBudgetMigrationQuery;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.SaveReservedBudgetUseCase;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase.UnlinkReservedBudgetSourceUseCase;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalDeleteReservedBudgetBoundary;
@@ -23,12 +24,14 @@ import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalL
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalPatchReservedBudgetBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalSaveReservedBudgetBoundary;
 import br.com.casellisoftware.budgetmanager.configs.transactional.TransactionalUnlinkReservedBudgetSourceBoundary;
+import br.com.casellisoftware.budgetmanager.domain.bullet.BulletRepository;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetRepository;
 import br.com.casellisoftware.budgetmanager.domain.installment.InstallmentRepository;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetLinkCapValidator;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetRepository;
 import br.com.casellisoftware.budgetmanager.domain.sharing.ShareRepository;
 import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository;
+import br.com.casellisoftware.budgetmanager.domain.wallet.WalletRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -64,6 +67,11 @@ public class ReservedBudgetBeanConfiguration {
     }
 
     @Bean
+    public ReservedBudgetMigrationQuery reservedBudgetMigrationQuery(ExtraBudgetRepository extraBudgetRepository) {
+        return new ReservedBudgetMigrationQuery(extraBudgetRepository);
+    }
+
+    @Bean
     public SaveReservedBudgetBoundary saveReservedBudgetBoundary(ReservedBudgetRepository reservedBudgetRepository,
                                                                  Clock clock) {
         SaveReservedBudgetUseCase useCase = new SaveReservedBudgetUseCase(reservedBudgetRepository, clock);
@@ -81,8 +89,14 @@ public class ReservedBudgetBeanConfiguration {
 
     @Bean
     public DeleteReservedBudgetBoundary deleteReservedBudgetBoundary(ReservedBudgetRepository reservedBudgetRepository,
+                                                                     WalletRepository walletRepository,
+                                                                     ReservedBudgetMigrationQuery reservedBudgetMigrationQuery,
+                                                                     ReservedBudgetConsumptionQuery reservedBudgetConsumptionQuery,
+                                                                     BulletRepository bulletRepository,
                                                                      Clock clock) {
-        DeleteReservedBudgetUseCase useCase = new DeleteReservedBudgetUseCase(reservedBudgetRepository, clock);
+        DeleteReservedBudgetUseCase useCase = new DeleteReservedBudgetUseCase(
+                reservedBudgetRepository, walletRepository, reservedBudgetMigrationQuery,
+                reservedBudgetConsumptionQuery, bulletRepository, clock);
         return new TransactionalDeleteReservedBudgetBoundary(useCase);
     }
 

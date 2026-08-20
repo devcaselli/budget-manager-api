@@ -21,6 +21,8 @@ import br.com.casellisoftware.budgetmanager.domain.payment.AmountExceedsRemainin
 import br.com.casellisoftware.budgetmanager.domain.payment.CurrencyMismatchException;
 import br.com.casellisoftware.budgetmanager.domain.payment.PaymentNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.payment.PaymentNotRevertableException;
+import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetHasActiveMigrationsException;
+import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetNotActiveInMonthException;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetNotFoundException;
 import br.com.casellisoftware.budgetmanager.domain.payment.WalletMismatchException;
 import br.com.casellisoftware.budgetmanager.domain.payer.PayerLifecycleChangeNotAllowedException;
@@ -269,6 +271,25 @@ public class GlobalExceptionHandler {
                 "Required request parameter is missing: " + ex.getParameterName()
         );
         problem.setTitle("Missing request parameter");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        return problemResponse(HttpStatus.BAD_REQUEST, problem);
+    }
+
+    /**
+     * A request parameter could not be converted to its target type — notably an invalid enum
+     * value on a query param (e.g. {@code mode=FOO} on {@code DELETE /reserved-budgets/{id}}).
+     * Without this handler the conversion failure escapes as an unchecked exception and falls
+     * through to {@link #handleGeneric}, surfacing as a 500 instead of the 400 an invalid
+     * client-supplied value should produce.
+     */
+    @ExceptionHandler(org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ProblemDetail> handleMethodArgumentTypeMismatch(
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST,
+                "Request parameter '" + ex.getName() + "' has an invalid value: " + ex.getValue()
+        );
+        problem.setTitle("Invalid request parameter");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
         return problemResponse(HttpStatus.BAD_REQUEST, problem);
     }
@@ -743,6 +764,57 @@ public class GlobalExceptionHandler {
         problem.setTitle("Reserved budget link not found");
         problem.setProperty(CORRELATION_ID, newCorrelationId());
         return problemResponse(HttpStatus.NOT_FOUND, problem);
+    }
+
+    /**
+     * 409 for {@code END}/{@code SKIP_MONTH} blocked by a live migration in the target month.
+     * Same payload shape for both modes (RBM-B7): only {@code detail} differs, everything else
+     * — including {@code mode}, which exists purely for log/telemetry granularity — is
+     * field-for-field identical, so the frontend handles a single case.
+     */
+    @ExceptionHandler(ReservedBudgetHasActiveMigrationsException.class)
+    public ResponseEntity<ProblemDetail> handleReservedBudgetHasActiveMigrations(
+            ReservedBudgetHasActiveMigrationsException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.CONFLICT,
+                ex.getMessage()
+        );
+        problem.setTitle("Reserved budget has active migrations");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        problem.setProperty("reservedBudgetId", ex.getReservedBudgetId());
+        problem.setProperty("mode", ex.getMode().name());
+        problem.setProperty("month", ex.getMonth().toString());
+        problem.setProperty("migrationCount", ex.getMigrationCount());
+        problem.setProperty("migrations", ex.getMigrations().stream()
+                .map(m -> {
+                    // LinkedHashMap (not Map.of): bulletDescription may be null when bullet
+                    // batch-resolution is unavailable, and the frontend needs to see a real
+                    // null to fall back to its own bullet store — not an empty string, which
+                    // would be indistinguishable from "the bullet genuinely has no description".
+                    // Map.of() rejects null values outright, so a mutable map is required here.
+                    java.util.Map<String, Object> migration = new java.util.LinkedHashMap<>();
+                    migration.put("extraBudgetId", m.extraBudgetId());
+                    migration.put("bulletId", m.bulletId());
+                    migration.put("bulletDescription", m.bulletDescription());
+                    migration.put("amount", m.amount().amount());
+                    return migration;
+                })
+                .toList());
+        return problemResponse(HttpStatus.CONFLICT, problem);
+    }
+
+    @ExceptionHandler(ReservedBudgetNotActiveInMonthException.class)
+    public ResponseEntity<ProblemDetail> handleReservedBudgetNotActiveInMonth(
+            ReservedBudgetNotActiveInMonthException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.UNPROCESSABLE_ENTITY,
+                ex.getMessage()
+        );
+        problem.setTitle("Reserved budget not active in month");
+        problem.setProperty(CORRELATION_ID, newCorrelationId());
+        problem.setProperty("reservedBudgetId", ex.getReservedBudgetId());
+        problem.setProperty("month", ex.getMonth().toString());
+        return problemResponse(HttpStatus.UNPROCESSABLE_ENTITY, problem);
     }
 
     @ExceptionHandler(DataAccessException.class)

@@ -1,6 +1,7 @@
 package br.com.casellisoftware.budgetmanager.rest.reservedbudget;
 
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetBoundary;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetInput;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindActiveReservedBudgetsByMonthBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindAllReservedBudgetsBoundary;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.FindReservedBudgetByIdBoundary;
@@ -11,7 +12,11 @@ import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.ReservedBudgetVersionOutput;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.SaveReservedBudgetBoundary;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
+import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetDeleteMode;
+import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetHasActiveMigrationsException;
+import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetNotActiveInMonthException;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetNotFoundException;
+import br.com.casellisoftware.budgetmanager.domain.shared.Money;
 import br.com.casellisoftware.budgetmanager.domain.shared.PageResult;
 import br.com.casellisoftware.budgetmanager.rest.advice.GlobalExceptionHandler;
 import br.com.casellisoftware.budgetmanager.rest.reservedbudget.dtos.PagedReservedBudgetResponseDto;
@@ -201,11 +206,125 @@ class ReservedBudgetControllerTest {
     }
 
     @Test
-    void delete_returns204AndDelegatesSoftDelete() throws Exception {
-        mockMvc.perform(delete(PATH + "/rb-1"))
-                .andExpect(status().isNoContent());
+    void delete_end_returns200WithBody() throws Exception {
+        ReservedBudgetOutput output = output("rb-1", "Aluguel");
+        ReservedBudgetResponseDto response = response("rb-1", "Aluguel");
+        DeleteReservedBudgetInput expectedInput = new DeleteReservedBudgetInput("rb-1", "wallet-1", ReservedBudgetDeleteMode.END, "legacy");
 
-        verify(deleteReservedBudgetBoundary).execute("rb-1", "legacy");
+        when(deleteReservedBudgetBoundary.execute(expectedInput)).thenReturn(output);
+        when(mapper.toResponse(output)).thenReturn(response);
+
+        mockMvc.perform(delete(PATH + "/rb-1").param("mode", "END").param("walletId", "wallet-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("rb-1"));
+
+        verify(deleteReservedBudgetBoundary).execute(expectedInput);
+    }
+
+    @Test
+    void delete_skipMonth_returns200WithBody() throws Exception {
+        ReservedBudgetOutput output = output("rb-1", "Aluguel");
+        ReservedBudgetResponseDto response = response("rb-1", "Aluguel");
+        DeleteReservedBudgetInput expectedInput = new DeleteReservedBudgetInput("rb-1", "wallet-1", ReservedBudgetDeleteMode.SKIP_MONTH, "legacy");
+
+        when(deleteReservedBudgetBoundary.execute(expectedInput)).thenReturn(output);
+        when(mapper.toResponse(output)).thenReturn(response);
+
+        mockMvc.perform(delete(PATH + "/rb-1").param("mode", "SKIP_MONTH").param("walletId", "wallet-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("rb-1"));
+
+        verify(deleteReservedBudgetBoundary).execute(expectedInput);
+    }
+
+    @Test
+    void delete_modeMissing_returns400() throws Exception {
+        mockMvc.perform(delete(PATH + "/rb-1").param("walletId", "wallet-1"))
+                .andExpect(status().isBadRequest());
+
+        verify(deleteReservedBudgetBoundary, never()).execute(any());
+    }
+
+    @Test
+    void delete_modeInvalid_returns400() throws Exception {
+        mockMvc.perform(delete(PATH + "/rb-1").param("mode", "FOO").param("walletId", "wallet-1"))
+                .andExpect(status().isBadRequest());
+
+        verify(deleteReservedBudgetBoundary, never()).execute(any());
+    }
+
+    @Test
+    void delete_walletIdMissing_returns400() throws Exception {
+        mockMvc.perform(delete(PATH + "/rb-1").param("mode", "END"))
+                .andExpect(status().isBadRequest());
+
+        verify(deleteReservedBudgetBoundary, never()).execute(any());
+    }
+
+    @Test
+    void delete_end_activeMigrations_returns409WithFullProblemDetail() throws Exception {
+        DeleteReservedBudgetInput expectedInput = new DeleteReservedBudgetInput("rb-1", "wallet-1", ReservedBudgetDeleteMode.END, "legacy");
+        ReservedBudgetHasActiveMigrationsException.BlockingMigration blocking =
+                new ReservedBudgetHasActiveMigrationsException.BlockingMigration("eb-777", "bullet-42", "Lazer", Money.of("500.00", java.util.Currency.getInstance("BRL")));
+        ReservedBudgetHasActiveMigrationsException exception = new ReservedBudgetHasActiveMigrationsException(
+                "rb-1", YearMonth.of(2026, 8), ReservedBudgetDeleteMode.END, List.of(blocking));
+
+        when(deleteReservedBudgetBoundary.execute(expectedInput)).thenThrow(exception);
+
+        mockMvc.perform(delete(PATH + "/rb-1").param("mode", "END").param("walletId", "wallet-1"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType(PROBLEM_JSON))
+                .andExpect(jsonPath("$.title").value("Reserved budget has active migrations"))
+                .andExpect(jsonPath("$.reservedBudgetId").value("rb-1"))
+                .andExpect(jsonPath("$.mode").value("END"))
+                .andExpect(jsonPath("$.month").value("2026-08"))
+                .andExpect(jsonPath("$.migrationCount").value(1))
+                .andExpect(jsonPath("$.migrations[0].extraBudgetId").value("eb-777"))
+                .andExpect(jsonPath("$.migrations[0].bulletId").value("bullet-42"))
+                .andExpect(jsonPath("$.migrations[0].bulletDescription").value("Lazer"))
+                .andExpect(jsonPath("$.migrations[0].amount").value(500.00))
+                .andExpect(jsonPath("$.correlationId").exists());
+    }
+
+    @Test
+    void delete_skipMonth_activeMigrations_returns409WithFullProblemDetail() throws Exception {
+        DeleteReservedBudgetInput expectedInput = new DeleteReservedBudgetInput("rb-1", "wallet-1", ReservedBudgetDeleteMode.SKIP_MONTH, "legacy");
+        ReservedBudgetHasActiveMigrationsException.BlockingMigration blocking =
+                new ReservedBudgetHasActiveMigrationsException.BlockingMigration("eb-777", "bullet-42", "Lazer", Money.of("500.00", java.util.Currency.getInstance("BRL")));
+        ReservedBudgetHasActiveMigrationsException exception = new ReservedBudgetHasActiveMigrationsException(
+                "rb-1", YearMonth.of(2026, 8), ReservedBudgetDeleteMode.SKIP_MONTH, List.of(blocking));
+
+        when(deleteReservedBudgetBoundary.execute(expectedInput)).thenThrow(exception);
+
+        mockMvc.perform(delete(PATH + "/rb-1").param("mode", "SKIP_MONTH").param("walletId", "wallet-1"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentType(PROBLEM_JSON))
+                .andExpect(jsonPath("$.mode").value("SKIP_MONTH"))
+                .andExpect(jsonPath("$.migrationCount").value(1))
+                .andExpect(jsonPath("$.correlationId").exists());
+    }
+
+    @Test
+    void delete_notActiveInMonth_returns422() throws Exception {
+        DeleteReservedBudgetInput expectedInput = new DeleteReservedBudgetInput("rb-1", "wallet-1", ReservedBudgetDeleteMode.END, "legacy");
+        when(deleteReservedBudgetBoundary.execute(expectedInput))
+                .thenThrow(new ReservedBudgetNotActiveInMonthException("rb-1", YearMonth.of(2025, 1)));
+
+        mockMvc.perform(delete(PATH + "/rb-1").param("mode", "END").param("walletId", "wallet-1"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentType(PROBLEM_JSON))
+                .andExpect(jsonPath("$.title").value("Reserved budget not active in month"))
+                .andExpect(jsonPath("$.correlationId").exists());
+    }
+
+    @Test
+    void delete_notFound_returns404() throws Exception {
+        DeleteReservedBudgetInput expectedInput = new DeleteReservedBudgetInput("rb-1", "wallet-1", ReservedBudgetDeleteMode.END, "legacy");
+        when(deleteReservedBudgetBoundary.execute(expectedInput))
+                .thenThrow(new ReservedBudgetNotFoundException("rb-1"));
+
+        mockMvc.perform(delete(PATH + "/rb-1").param("mode", "END").param("walletId", "wallet-1"))
+                .andExpect(status().isNotFound());
     }
 
     private static ReservedBudgetOutput output(String id, String description) {

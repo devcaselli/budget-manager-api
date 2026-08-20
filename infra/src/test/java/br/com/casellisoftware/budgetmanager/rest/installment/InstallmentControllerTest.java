@@ -263,17 +263,17 @@ class InstallmentControllerTest {
     }
 
     @Test
-    void exportByWalletId_withInvalidSort_matchesExistingEnumConversionBehavior() throws Exception {
-        // Same behavior as GET /installments/wallet/{walletId}/all for an invalid
-        // sort value: Spring's enum conversion failure is not caught by a
-        // dedicated handler in GlobalExceptionHandler (no MethodArgumentTypeMismatch/
-        // ConversionNotSupportedException handler exists project-wide), so it falls
-        // through to the generic Exception.class handler -> 500. Not creating a new
-        // handler here per task scope; documenting the actual behavior instead of
-        // the 400 assumption in the task spec.
+    void exportByWalletId_withInvalidSort_returns400() throws Exception {
+        // Updated by RBM-B7 (reserved-budget-migrations epic): GlobalExceptionHandler gained a
+        // MethodArgumentTypeMismatchException handler to make an invalid mode=FOO query param
+        // on DELETE /reserved-budgets/{id} return 400 instead of 500. That handler is generic
+        // (keyed on the Spring exception type, not on any reserved-budget-specific type), so it
+        // fixes every enum query-param conversion failure project-wide, this one included. The
+        // previous version of this test documented the pre-fix 500 as "existing behavior" —
+        // that behavior no longer exists.
         mockMvc.perform(get(INSTALLMENTS_PATH + "/wallet/wallet-1/export")
                         .param("sort", "NOT_A_SORT"))
-                .andExpect(status().isInternalServerError());
+                .andExpect(status().isBadRequest());
 
         verify(exportInstallmentsBoundary, never()).execute(any(), any(), any(), any());
     }

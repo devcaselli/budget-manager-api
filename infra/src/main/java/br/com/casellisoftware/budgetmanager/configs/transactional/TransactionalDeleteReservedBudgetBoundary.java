@@ -1,6 +1,8 @@
 package br.com.casellisoftware.budgetmanager.configs.transactional;
 
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetBoundary;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.DeleteReservedBudgetInput;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.ReservedBudgetOutput;
 import org.springframework.transaction.annotation.Transactional;
 
 public class TransactionalDeleteReservedBudgetBoundary implements DeleteReservedBudgetBoundary {
@@ -13,7 +15,7 @@ public class TransactionalDeleteReservedBudgetBoundary implements DeleteReserved
 
     @Override
     @Transactional
-    public void execute(String id, String ownerId) {
-        delegate.execute(id, ownerId);
+    public ReservedBudgetOutput execute(DeleteReservedBudgetInput input) {
+        return delegate.execute(input);
     }
 }
