@@ -5,6 +5,9 @@ import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.PatchReservedBudgetInputAssembler;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.ReservedBudgetOutput;
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.ReservedBudgetOutputAssembler;
+import br.com.casellisoftware.budgetmanager.domain.bullet.Bullet;
+import br.com.casellisoftware.budgetmanager.domain.bullet.BulletRepository;
+import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudget;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudget;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetMigrationCapExceededException;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetNotFoundException;
@@ -16,7 +19,10 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.YearMonth;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * Use case: patch a reserved budget's description/details/flag/amount.
@@ -44,6 +50,16 @@ import java.util.Objects;
  * constructor this class used to expose (with validation silently disabled) was already a DIP
  * violation the codebase does not want to multiply (see backend-tasks.md achado 0(f)); adding a
  * second, similarly nullable dependency here would have repeated it.</p>
+ *
+ * <p>Post-epic fix (RBM-B8 closeout): the response is assembled via
+ * {@link ReservedBudgetOutputAssembler#fromWithMigrations} — the same call every other RB
+ * read/write path uses (see {@code FindReservedBudgetByIdUseCase}, {@code CreateReservedBudgetMigrationUseCase})
+ * — instead of the bare {@link ReservedBudgetOutputAssembler#from(ReservedBudget)} overload, which
+ * always reports {@code remainingAmount}/{@code migratedAmount}/{@code migrations} as {@code null}.
+ * This use case was the only RB endpoint still doing that, a contract asymmetry the frontend
+ * would otherwise observe right after a PATCH. {@code effectiveMonth} is reused as-is (computed
+ * once above for the validation guards) rather than recomputed, so the figures returned are for
+ * the same month the guards just validated against.</p>
  */
 public class PatchReservedBudgetUseCase implements PatchReservedBudgetBoundary {
 
@@ -53,15 +69,21 @@ public class PatchReservedBudgetUseCase implements PatchReservedBudgetBoundary {
     private final Clock clock;
     private final ReservedBudgetLinkValidationService linkValidationService;
     private final ReservedBudgetMigrationQuery migrationQuery;
+    private final ReservedBudgetConsumptionQuery consumptionQuery;
+    private final BulletRepository bulletRepository;
 
     public PatchReservedBudgetUseCase(ReservedBudgetRepository reservedBudgetRepository,
                                       Clock clock,
                                       ReservedBudgetLinkValidationService linkValidationService,
-                                      ReservedBudgetMigrationQuery migrationQuery) {
+                                      ReservedBudgetMigrationQuery migrationQuery,
+                                      ReservedBudgetConsumptionQuery consumptionQuery,
+                                      BulletRepository bulletRepository) {
         this.reservedBudgetRepository = Objects.requireNonNull(reservedBudgetRepository, "reservedBudgetRepository must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.linkValidationService = Objects.requireNonNull(linkValidationService, "linkValidationService must not be null");
         this.migrationQuery = Objects.requireNonNull(migrationQuery, "migrationQuery must not be null");
+        this.consumptionQuery = Objects.requireNonNull(consumptionQuery, "consumptionQuery must not be null");
+        this.bulletRepository = Objects.requireNonNull(bulletRepository, "bulletRepository must not be null");
     }
 
     @Override
@@ -101,6 +123,22 @@ public class PatchReservedBudgetUseCase implements PatchReservedBudgetBoundary {
         ReservedBudget saved = reservedBudgetRepository.save(patched);
         log.info("Reserved budget patched successfully, id={}", saved.getId());
 
-        return ReservedBudgetOutputAssembler.from(saved);
+        // Assemble with consumption/migrations for effectiveMonth — same value already used by
+        // the guards above, never recomputed — so the response matches every other RB read/write
+        // path (RBM-B9 fromWithMigrations) instead of returning null remaining/migrated/migrations.
+        ReservedBudgetConsumptionQuery.ReservedBudgetConsumption consumption =
+                consumptionQuery.consume(saved, effectiveMonth, input.ownerId());
+        List<ExtraBudget> monthMigrations = migrationQuery.findFor(saved.getId(), effectiveMonth, input.ownerId());
+        List<String> bulletIds = monthMigrations.stream()
+                .map(eb -> eb.getAllocations().getFirst().bulletId())
+                .distinct()
+                .toList();
+        Map<String, String> bulletDescriptionsById = bulletIds.isEmpty()
+                ? Map.of()
+                : bulletRepository.findAllByIds(bulletIds, input.ownerId()).stream()
+                        .collect(Collectors.toMap(Bullet::getId, Bullet::getDescription));
+
+        return ReservedBudgetOutputAssembler.fromWithMigrations(
+                saved, consumption.consumed(), consumption.remaining(), monthMigrations, bulletDescriptionsById);
     }
 }

@@ -1,6 +1,8 @@
 package br.com.casellisoftware.budgetmanager.application.reservedbudget.usecase;
 
 import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.PatchReservedBudgetInput;
+import br.com.casellisoftware.budgetmanager.application.reservedbudget.boundary.ReservedBudgetOutput;
+import br.com.casellisoftware.budgetmanager.domain.bullet.BulletRepository;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudget;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetAllocation;
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetRepository;
@@ -34,8 +36,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -63,8 +65,12 @@ class PatchReservedBudgetUseCaseTest {
     @Mock
     private ShareRepositoryStub shareRepository;
 
+    @Mock
+    private BulletRepository bulletRepository;
+
     private ReservedBudgetLinkValidationService linkValidationService;
     private ReservedBudgetMigrationQuery migrationQuery;
+    private ReservedBudgetConsumptionQuery consumptionQuery;
     private PatchReservedBudgetUseCase useCase;
 
     @BeforeEach
@@ -76,7 +82,9 @@ class PatchReservedBudgetUseCaseTest {
                 new br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetLinkCapValidator(),
                 extraBudgetRepository);
         migrationQuery = new ReservedBudgetMigrationQuery(extraBudgetRepository);
-        useCase = new PatchReservedBudgetUseCase(reservedBudgetRepository, clock, linkValidationService, migrationQuery);
+        consumptionQuery = new ReservedBudgetConsumptionQuery(subscriptionRepository, installmentRepository, shareRepository);
+        useCase = new PatchReservedBudgetUseCase(
+                reservedBudgetRepository, clock, linkValidationService, migrationQuery, consumptionQuery, bulletRepository);
     }
 
     private static ReservedBudget rentJune1600() {
@@ -183,9 +191,15 @@ class PatchReservedBudgetUseCaseTest {
         when(reservedBudgetRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         stubMigrationsFor(rb.getId(), JUNE, List.of(migration(rb, JUNE, "500.00")));
 
-        useCase.execute(amountPatch(rb.getId(), "1500.00", JUNE)); // 1500 >= 500 migrated, plenty of headroom
+        ReservedBudgetOutput output = useCase.execute(amountPatch(rb.getId(), "1500.00", JUNE)); // 1500 >= 500 migrated, plenty of headroom
 
         verify(reservedBudgetRepository).save(any());
+        // RBM-B8 closeout fix: PATCH must return the same populated consumption/migrations
+        // contract as every other RB read/write path (fromWithMigrations), not nulls.
+        assertThat(output.consumedAmount()).isEqualByComparingTo(BigDecimal.ZERO); // no links on this RB
+        assertThat(output.migratedAmount()).isEqualByComparingTo("500.00");
+        assertThat(output.remainingAmount()).isEqualByComparingTo("1000.00"); // 1500 ceiling - 500 migrated
+        assertThat(output.migrations()).hasSize(1);
     }
 
     @Test
@@ -230,17 +244,26 @@ class PatchReservedBudgetUseCaseTest {
     }
 
     @Test
-    void execute_patchWithoutNewAmount_neverConsultsMigrations() {
+    void execute_patchWithoutNewAmount_skipsMigrationsGuard_butStillAssemblesMigrationsInResponse() {
         ReservedBudget rb = travelRb2000();
         when(reservedBudgetRepository.findById(rb.getId(), OWNER)).thenReturn(Optional.of(rb));
         when(reservedBudgetRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        stubNoMigrations(rb.getId(), JUNE);
 
         PatchReservedBudgetInput descriptionOnlyPatch = new PatchReservedBudgetInput(
                 rb.getId(), "Nova descrição", null, null, null, null, OWNER);
 
-        useCase.execute(descriptionOnlyPatch);
+        ReservedBudgetOutput output = useCase.execute(descriptionOnlyPatch);
 
-        verifyNoInteractions(extraBudgetRepository);
+        // The migrations GUARD (sumFor, gated on patch.newAmount().isPresent()) never ran — but
+        // the response is still assembled via fromWithMigrations post-save (this fix's whole
+        // point), which calls findFor exactly once. Net effect: exactly one call to the shared
+        // repository primitive both methods delegate to, not the guard's call plus the
+        // assembly's — proving the guard itself was skipped for a non-amount patch.
+        verify(extraBudgetRepository, times(1))
+                .findActiveMigrationsByReservedBudgetIds(List.of(rb.getId()), JUNE, OWNER);
+        assertThat(output.remainingAmount()).isNotNull();
+        assertThat(output.migrations()).isEmpty();
         verify(reservedBudgetRepository).save(any());
     }
 
