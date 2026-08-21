@@ -131,6 +131,10 @@ public final class Wallet implements FlagAware {
     /**
      * Applies an explicit partial update. Financial state derived from debits
      * ({@code remaining}) and lifecycle identity ({@code startDate}) are not patchable.
+     *
+     * <p>State transitions are validated against the fully patched result (e.g. if the
+     * same patch sets both {@code state} and {@code closed}, the transition rules see
+     * the new {@code closed} value, not the value persisted before the patch).</p>
      */
     public Wallet patch(WalletPatch patch) {
         Objects.requireNonNull(patch, "patch must not be null");
@@ -148,22 +152,21 @@ public final class Wallet implements FlagAware {
 
         WalletState patchedState = patch.state().orElse(this.state);
 
-        Wallet base = this;
         if (patchedState != this.state) {
-            base = base.transitionTo(patchedState);
+            validateTransition(this.state, patchedState, patchedClosed);
         }
 
-        if (Objects.equals(base.description, patchedDescription)
-                && Objects.equals(base.budget, patchedBudget)
-                && Objects.equals(base.closedDate, patchedClosedDate)
-                && Objects.equals(base.closed, patchedClosed)
-                && Objects.equals(base.state, patchedState)
-                && Objects.equals(base.flag, patchedFlag)) {
-            return base;
+        if (Objects.equals(this.description, patchedDescription)
+                && Objects.equals(this.budget, patchedBudget)
+                && Objects.equals(this.closedDate, patchedClosedDate)
+                && Objects.equals(this.closed, patchedClosed)
+                && Objects.equals(this.state, patchedState)
+                && Objects.equals(this.flag, patchedFlag)) {
+            return this;
         }
 
-        return new Wallet(base.id, base.ownerId, patchedDescription, patchedBudget, base.remaining,
-                base.startDate, patchedClosedDate, patchedClosed, base.effectiveMonth, patchedState, patchedFlag);
+        return new Wallet(this.id, this.ownerId, patchedDescription, patchedBudget, this.remaining,
+                this.startDate, patchedClosedDate, patchedClosed, this.effectiveMonth, patchedState, patchedFlag);
     }
 
     private void validatePatchedState(Money budget) {
@@ -209,32 +212,41 @@ public final class Wallet implements FlagAware {
         if (this.state == target) {
             return this;
         }
-        if (this.state == WalletState.REVIEW) {
-            throw new IllegalWalletStateTransitionException(this.state, target, "REVIEW is terminal");
+        validateTransition(this.state, target, this.closed);
+        return new Wallet(this.id, this.ownerId, this.description, this.budget, this.remaining,
+                this.startDate, this.closedDate, this.closed, this.effectiveMonth, target, this.flag);
+    }
+
+    /**
+     * Validates whether moving from {@code current} to {@code target} is legal, given
+     * the {@code resultingClosed} value that will be in effect once the transition is
+     * applied (which may come from the same patch that changes {@code state}).
+     */
+    private static void validateTransition(WalletState current, WalletState target, Boolean resultingClosed) {
+        if (current == WalletState.REVIEW) {
+            throw new IllegalWalletStateTransitionException(current, target, "REVIEW is terminal");
         }
-        switch (this.state) {
+        switch (current) {
             case PRODUCTION -> {
                 if (target == WalletState.REVIEW) {
-                    if (!Boolean.TRUE.equals(this.closed)) {
-                        throw new IllegalWalletStateTransitionException(this.state, target,
+                    if (!Boolean.TRUE.equals(resultingClosed)) {
+                        throw new IllegalWalletStateTransitionException(current, target,
                                 "wallet must be closed before moving to REVIEW");
                     }
                 } else if (target == WalletState.PREVIEW) {
-                    throw new IllegalWalletStateTransitionException(this.state, target,
+                    throw new IllegalWalletStateTransitionException(current, target,
                             "PRODUCTION cannot demote to PREVIEW");
                 }
             }
             case PREVIEW -> {
                 if (target == WalletState.REVIEW) {
-                    throw new IllegalWalletStateTransitionException(this.state, target,
+                    throw new IllegalWalletStateTransitionException(current, target,
                             "PREVIEW cannot transition to REVIEW directly");
                 }
                 // PREVIEW -> PRODUCTION allowed; uniqueness validated by caller policy.
             }
             default -> { /* unreachable */ }
         }
-        return new Wallet(this.id, this.ownerId, this.description, this.budget, this.remaining,
-                this.startDate, this.closedDate, this.closed, this.effectiveMonth, target, this.flag);
     }
 
     public String getId() {

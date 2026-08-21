@@ -205,6 +205,49 @@ class PatchWalletUseCaseTest {
         assertThat(output.remaining()).isEqualByComparingTo("2000.00");
     }
 
+    @Test
+    void execute_stateReviewAndClosedInSamePatch_transitionsWithoutException() {
+        Wallet existing = new Wallet(
+                "wallet-1",
+                "may",
+                Money.of("1000.00"),
+                Money.of("700.00"),
+                LocalDate.of(2026, 5, 1),
+                null,
+                false,
+                YearMonth.of(2026, 5),
+                WalletState.PRODUCTION,
+                FlagEnum.NONE
+        );
+        PatchWalletInput input = new PatchWalletInput(
+                "wallet-1",
+                null,
+                null,
+                null,
+                LocalDate.of(2026, 5, 31),
+                true,
+                WalletState.REVIEW
+        );
+
+        when(walletRepository.findById("wallet-1", "legacy")).thenReturn(Optional.of(existing));
+        when(walletRepository.save(any(Wallet.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        WalletOutput output = useCase.execute(input);
+
+        ArgumentCaptor<Wallet> captor = ArgumentCaptor.forClass(Wallet.class);
+        verify(walletRepository).save(captor.capture());
+        Wallet saved = captor.getValue();
+
+        assertThat(saved.getState()).isEqualTo(WalletState.REVIEW);
+        assertThat(saved.getClosed()).isTrue();
+        assertThat(saved.getClosedDate()).isEqualTo(LocalDate.of(2026, 5, 31));
+        assertThat(output.id()).isEqualTo("wallet-1");
+
+        // WalletUniquenessPolicy must short-circuit: the saved wallet is REVIEW, not
+        // PRODUCTION, so it should never query for an open-production conflict.
+        verify(walletRepository, never()).existsOpenProductionFor(any(), any(), any(), any());
+    }
+
     private static Installment installment(String amount, YearMonth sourceMonth) {
         return Installment.create(
                 "Notebook",
