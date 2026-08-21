@@ -32,6 +32,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -184,6 +187,95 @@ class ReservedBudgetConsumptionQueryTest {
         // installmentValue = 1000.00
         assertThat(result.consumed()).isEqualTo(Money.of("1000.00", BRL));
         assertThat(result.remaining()).isEqualTo(Money.of("1000.00", BRL));
+    }
+
+    // ─── consumeAll ──────────────────────────────────────────────────────────
+
+    @Test
+    void consumeAll_emptyList_returnsEmptyMap_noQueries() {
+        Map<String, ReservedBudgetConsumptionQuery.ReservedBudgetConsumption> result =
+                query.consumeAll(List.of(), JUN_2025, OWNER);
+
+        assertThat(result).isEmpty();
+        verifyNoInteractions(subscriptionRepository, installmentRepository);
+    }
+
+    @Test
+    void consumeAll_matchesPerRbConsume_forEachRbInTheList() {
+        Subscription netflix = subscription("Netflix");
+        Subscription spotify = subscription("Spotify");
+        ReservedBudget rbWithLinks = rb().addLink(
+                new ReservedBudgetLink(ReservedBudgetLinkSourceType.SUBSCRIPTION, netflix.getId(), JUN_2025));
+        ReservedBudget rbNoLinks = rb();
+        ReservedBudget rbTwoLinks = rb()
+                .addLink(new ReservedBudgetLink(ReservedBudgetLinkSourceType.SUBSCRIPTION, netflix.getId(), JUN_2025))
+                .addLink(new ReservedBudgetLink(ReservedBudgetLinkSourceType.SUBSCRIPTION, spotify.getId(), JUN_2025));
+
+        when(subscriptionRepository.findAllByIds(any(), eq(OWNER)))
+                .thenReturn(Map.of(netflix.getId(), netflix, spotify.getId(), spotify));
+
+        Map<String, ReservedBudgetConsumptionQuery.ReservedBudgetConsumption> result =
+                query.consumeAll(List.of(rbWithLinks, rbNoLinks, rbTwoLinks), JUN_2025, OWNER);
+
+        assertThat(result).hasSize(3);
+        assertThat(result.get(rbWithLinks.getId()).consumed()).isEqualTo(Money.of("500.00", BRL));
+        assertThat(result.get(rbWithLinks.getId()).remaining()).isEqualTo(Money.of("1500.00", BRL));
+        assertThat(result.get(rbNoLinks.getId()).consumed()).isEqualTo(Money.of("0.00", BRL));
+        assertThat(result.get(rbNoLinks.getId()).remaining()).isEqualTo(Money.of("2000.00", BRL));
+        assertThat(result.get(rbTwoLinks.getId()).consumed()).isEqualTo(Money.of("1000.00", BRL));
+        assertThat(result.get(rbTwoLinks.getId()).remaining()).isEqualTo(Money.of("1000.00", BRL));
+    }
+
+    @Test
+    void consumeAll_unionsLinkIdsAcrossRbs_issuesEachBatchQueryExactlyOnce() {
+        Subscription netflix = subscription("Netflix");
+        Subscription spotify = subscription("Spotify");
+        ReservedBudget rb1 = rb().addLink(
+                new ReservedBudgetLink(ReservedBudgetLinkSourceType.SUBSCRIPTION, netflix.getId(), JUN_2025));
+        ReservedBudget rb2 = rb().addLink(
+                new ReservedBudgetLink(ReservedBudgetLinkSourceType.SUBSCRIPTION, spotify.getId(), JUN_2025));
+
+        when(subscriptionRepository.findAllByIds(any(), eq(OWNER)))
+                .thenReturn(Map.of(netflix.getId(), netflix, spotify.getId(), spotify));
+
+        query.consumeAll(List.of(rb1, rb2), JUN_2025, OWNER);
+
+        // Anti-N+1 proof: exactly one batch call for the union of both RBs' link ids, not one per RB.
+        verify(subscriptionRepository, times(1)).findAllByIds(any(), eq(OWNER));
+        verify(shareRepository, times(1))
+                .findActiveBySourceIds(eq(ShareSourceType.SUBSCRIPTION), any(), eq(OWNER));
+    }
+
+    @Test
+    void consumeAll_bitForBitIdenticalTo_perRbConsumeLoop() {
+        Subscription netflix = subscription("Netflix");
+        Subscription spotify = subscription("Spotify");
+        Installment notebook = installment("Notebook", MAY_2025);
+        List<ReservedBudget> rbs = List.of(
+                rb().addLink(new ReservedBudgetLink(ReservedBudgetLinkSourceType.SUBSCRIPTION, netflix.getId(), JUN_2025)),
+                rb().addLink(new ReservedBudgetLink(ReservedBudgetLinkSourceType.SUBSCRIPTION, spotify.getId(), JUN_2025))
+                        .addLink(new ReservedBudgetLink(ReservedBudgetLinkSourceType.INSTALLMENT, notebook.getId(), MAY_2025)),
+                rb());
+
+        lenient().when(subscriptionRepository.findAllByIds(any(), eq(OWNER)))
+                .thenReturn(Map.of(netflix.getId(), netflix, spotify.getId(), spotify));
+        lenient().when(installmentRepository.findAllByIds(any(), eq(OWNER)))
+                .thenReturn(Map.of(notebook.getId(), notebook));
+
+        // Plural, one shot.
+        Map<String, ReservedBudgetConsumptionQuery.ReservedBudgetConsumption> plural =
+                query.consumeAll(rbs, JUN_2025, OWNER);
+
+        // Singular, one call per RB (fresh query instance so mocks aren't double-consumed/affected).
+        ReservedBudgetConsumptionQuery singularQuery = new ReservedBudgetConsumptionQuery(
+                subscriptionRepository, installmentRepository, shareRepository);
+        for (ReservedBudget rb : rbs) {
+            ReservedBudgetConsumptionQuery.ReservedBudgetConsumption singular =
+                    singularQuery.consume(rb, JUN_2025, OWNER);
+            ReservedBudgetConsumptionQuery.ReservedBudgetConsumption fromPlural = plural.get(rb.getId());
+            assertThat(fromPlural.consumed()).isEqualTo(singular.consumed());
+            assertThat(fromPlural.remaining()).isEqualTo(singular.remaining());
+        }
     }
 
     // ─── helpers ─────────────────────────────────────────────────────────────

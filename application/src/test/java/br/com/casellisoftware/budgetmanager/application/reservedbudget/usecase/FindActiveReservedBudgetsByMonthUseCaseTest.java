@@ -9,8 +9,13 @@ import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetReposi
 import br.com.casellisoftware.budgetmanager.domain.extrabudget.ExtraBudgetSourceType;
 import br.com.casellisoftware.budgetmanager.domain.flag.FlagEnum;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudget;
+import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetLink;
+import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetLinkSourceType;
 import br.com.casellisoftware.budgetmanager.domain.reservedbudget.ReservedBudgetRepository;
 import br.com.casellisoftware.budgetmanager.domain.shared.Money;
+import br.com.casellisoftware.budgetmanager.domain.sharing.ShareSourceType;
+import br.com.casellisoftware.budgetmanager.domain.subscription.Subscription;
+import br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionState;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -20,12 +25,15 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Currency;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -185,6 +193,43 @@ class FindActiveReservedBudgetsByMonthUseCaseTest {
         assertThat(output.migratedAmount()).isEqualByComparingTo("0.00");
         assertThat(output.migrations()).isNotNull().isEmpty();
         verify(bulletRepository, org.mockito.Mockito.never()).findAllByIds(anyList(), eq(OWNER));
+    }
+
+    @Test
+    void execute_fiveRbsEachWithASubscriptionLink_resolvesConsumptionInExactlyOneBatchCallEach() {
+        List<ReservedBudget> rbs = new ArrayList<>();
+        List<Subscription> subs = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            Subscription sub = Subscription.create("Sub " + i, BRL, Money.of("100.00", BRL),
+                    JANUARY, SubscriptionState.PRODUCTION, FlagEnum.NONE, OWNER, "cc-test");
+            subs.add(sub);
+            ReservedBudget budget = rb("rb-" + i, "RB " + i, "2000.00")
+                    .addLink(new ReservedBudgetLink(ReservedBudgetLinkSourceType.SUBSCRIPTION, sub.getId(), JANUARY));
+            rbs.add(budget);
+        }
+        Map<String, Subscription> subsById = new HashMap<>();
+        subs.forEach(s -> subsById.put(s.getId(), s));
+
+        when(reservedBudgetRepository.findActiveFor(AUGUST, OWNER)).thenReturn(rbs);
+        when(extraBudgetRepository.findActiveMigrationsByReservedBudgetIds(anyList(), eq(AUGUST), eq(OWNER)))
+                .thenReturn(List.of());
+        when(subscriptionRepository.findAllByIds(anyList(), eq(OWNER))).thenReturn(subsById);
+
+        List<ReservedBudgetOutput> result = useCase.execute(AUGUST, OWNER);
+
+        assertThat(result).hasSize(5);
+        // Anti-N+1 proof (mirrors RBM-B9's pattern): exactly one batch call for consumption's
+        // subscription/installment/share lookups, regardless of how many RBs have links —
+        // not once per RB via ReservedBudgetConsumptionQuery#consume in a loop.
+        verify(subscriptionRepository, times(1)).findAllByIds(anyList(), eq(OWNER));
+        verify(installmentRepository, never()).findAllByIds(anyList(), eq(OWNER));
+        verify(shareRepository, times(1))
+                .findActiveBySourceIds(eq(ShareSourceType.SUBSCRIPTION), anyList(), eq(OWNER));
+
+        for (ReservedBudgetOutput output : result) {
+            assertThat(output.consumedAmount()).isEqualByComparingTo("100.00");
+            assertThat(output.remainingAmount()).isEqualByComparingTo("1900.00");
+        }
     }
 
     private interface SubscriptionRepositoryStub extends br.com.casellisoftware.budgetmanager.domain.subscription.SubscriptionRepository { }

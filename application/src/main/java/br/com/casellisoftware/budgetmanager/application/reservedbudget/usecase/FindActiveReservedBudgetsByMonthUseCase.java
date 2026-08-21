@@ -21,19 +21,13 @@ import java.util.stream.Collectors;
  * Lists reserved budgets active in a month, with per-RB consumption, migrations and derived
  * remaining balance — all resolved without N+1.
  *
- * <p>DB access strategy for the migrations/bullets side of the payload (RBM-B9): exactly two
- * queries regardless of how many RBs are returned —
- * {@link ReservedBudgetMigrationQuery#findForAll} (one batch call, RBM-B3's primitive) and one
- * batch {@link BulletRepository#findAllByIds} for the distinct bullets referenced by those
- * migrations. Both are called at most once per {@link #execute} invocation, never once per RB.</p>
- *
- * <p><strong>Pre-existing N+1, not introduced or fixed by this task:</strong>
- * {@link ReservedBudgetConsumptionQuery#consume} still runs once per RB inside the loop, and it
- * can issue up to 4 queries on its own (subscriptions/installments/shares). This was already the
- * shape of this use case before RBM-B9 — see backend-tasks.md RBM-B9 item 4. Registered as
- * technical debt rather than fixed here (fixing it means reworking
- * {@code ReservedBudgetConsumptionQuery} itself, out of this task's scope). What RBM-B9
- * guarantees is that migrations do not make this worse: they cost O(1) queries total, not O(N).</p>
+ * <p>DB access strategy: N+1-free end to end, regardless of how many RBs are returned.
+ * {@link ReservedBudgetMigrationQuery#findForAll} resolves migrations in one batch call
+ * (RBM-B3's primitive), one batch {@link BulletRepository#findAllByIds} resolves the distinct
+ * bullets referenced by those migrations (RBM-B9), and
+ * {@link ReservedBudgetConsumptionQuery#consumeAll} resolves consumed/remaining for every RB
+ * with its own ≤ 4 batch queries issued once for the whole list — not once per RB. Each of these
+ * three calls happens at most once per {@link #execute} invocation.</p>
  */
 public class FindActiveReservedBudgetsByMonthUseCase implements FindActiveReservedBudgetsByMonthBoundary {
 
@@ -80,16 +74,20 @@ public class FindActiveReservedBudgetsByMonthUseCase implements FindActiveReserv
                 : bulletRepository.findAllByIds(bulletIds, ownerId).stream()
                         .collect(Collectors.toMap(Bullet::getId, Bullet::getDescription));
 
+        // 1 call, ≤ 4 queries total: consumption for every RB, unioned link ids loaded once.
+        Map<String, ReservedBudgetConsumptionQuery.ReservedBudgetConsumption> consumptionByRbId =
+                consumptionQuery.consumeAll(reservedBudgets, targetMonth, ownerId);
+
         return reservedBudgets.stream()
-                .map(rb -> toOutput(rb, targetMonth, ownerId, migrationsByRbId, bulletDescriptionsById))
+                .map(rb -> toOutput(rb, migrationsByRbId, bulletDescriptionsById, consumptionByRbId))
                 .toList();
     }
 
-    private ReservedBudgetOutput toOutput(ReservedBudget rb, YearMonth month, String ownerId,
+    private ReservedBudgetOutput toOutput(ReservedBudget rb,
                                           Map<String, List<ExtraBudget>> migrationsByRbId,
-                                          Map<String, String> bulletDescriptionsById) {
-        ReservedBudgetConsumptionQuery.ReservedBudgetConsumption consumption =
-                consumptionQuery.consume(rb, month, ownerId);
+                                          Map<String, String> bulletDescriptionsById,
+                                          Map<String, ReservedBudgetConsumptionQuery.ReservedBudgetConsumption> consumptionByRbId) {
+        ReservedBudgetConsumptionQuery.ReservedBudgetConsumption consumption = consumptionByRbId.get(rb.getId());
         List<ExtraBudget> migrations = migrationsByRbId.getOrDefault(rb.getId(), List.of());
         return ReservedBudgetOutputAssembler.fromWithMigrations(
                 rb, consumption.consumed(), consumption.remaining(), migrations, bulletDescriptionsById);
