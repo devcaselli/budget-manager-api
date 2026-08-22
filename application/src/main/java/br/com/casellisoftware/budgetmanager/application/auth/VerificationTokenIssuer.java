@@ -202,7 +202,10 @@ public class VerificationTokenIssuer {
             String htmlBody = renderEmail.apply(user.getDisplayName(), actionUrl);
             emailSender.send(emailType, new SendEmailCommand(user.getEmail(), subject, htmlBody));
         } catch (RuntimeException e) {
-            log.error("Failed to render/send {} email to {}: {}", emailType, user.getEmail(), e.getMessage(), e);
+            // Tema C post-review MINOR: log the userId, not the email — this codebase's
+            // minimal-PII log policy (established for audit logging in Tema E) applies to
+            // ERROR-level logs too, not just audit trails specifically.
+            log.error("Failed to render/send {} email to user {}: {}", emailType, user.getId(), e.getMessage(), e);
         }
 
         return tokenHash;

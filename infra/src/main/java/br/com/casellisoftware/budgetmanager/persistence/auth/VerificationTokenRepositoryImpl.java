@@ -35,7 +35,7 @@ public class VerificationTokenRepositoryImpl implements VerificationTokenPort {
     }
 
     @Override
-    public boolean tryConsume(String tokenHash, Instant consumedAt) {
+    public boolean tryConsume(String tokenHash, TokenPurpose purpose, Instant now, Instant consumedAt) {
         // Sword & Shield Tema B review, M1 — atomic compare-and-swap via Mongo's
         // findAndModify: the query filters on consumedAt == null, so only a document
         // that is STILL unconsumed at the instant Mongo evaluates the filter gets
@@ -44,8 +44,17 @@ public class VerificationTokenRepositoryImpl implements VerificationTokenPort {
         // already flipped consumedAt to non-null), so at most one caller ever observes
         // a non-null returned document. This is the same guarantee a WHERE-clause-gated
         // UPDATE gives in SQL; findAndModify is Mongo's equivalent atomic primitive.
+        //
+        // Tema C post-review MAJOR 1: purpose and expiresAt are now part of the SAME
+        // atomic filter, not validated separately by the caller beforehand. This closes
+        // the window where a token could cross expiresAt between a caller's read-only
+        // pre-check and this call, and makes wrong-purpose consumption impossible by
+        // construction rather than by caller discipline — see VerificationTokenPort
+        // javadoc.
         Query query = Query.query(Criteria.where("tokenHash").is(tokenHash)
-                .and("consumedAt").isNull());
+                .and("consumedAt").isNull()
+                .and("purpose").is(purpose)
+                .and("expiresAt").gt(now));
         Update update = Update.update("consumedAt", consumedAt);
 
         VerificationTokenDocument updated = mongoTemplate.findAndModify(

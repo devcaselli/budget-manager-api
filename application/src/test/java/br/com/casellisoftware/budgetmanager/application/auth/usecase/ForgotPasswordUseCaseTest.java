@@ -3,12 +3,14 @@ package br.com.casellisoftware.budgetmanager.application.auth.usecase;
 import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenIssuer;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ForgotPasswordInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenPort;
+import br.com.casellisoftware.budgetmanager.application.shared.boundary.AsyncTaskRunnerPort;
 import br.com.casellisoftware.budgetmanager.domain.user.User;
 import br.com.casellisoftware.budgetmanager.domain.user.UserRepository;
 import br.com.casellisoftware.budgetmanager.domain.verification.TokenPurpose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -19,7 +21,9 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -56,12 +60,27 @@ class ForgotPasswordUseCaseTest {
     @Mock private UserRepository userRepository;
     @Mock private VerificationTokenPort verificationTokenPort;
     @Mock private VerificationTokenIssuer verificationTokenIssuer;
+    @Mock private AsyncTaskRunnerPort asyncTaskRunner;
 
     private ForgotPasswordUseCase useCase;
 
     @BeforeEach
     void setUp() {
-        useCase = new ForgotPasswordUseCase(userRepository, verificationTokenPort, verificationTokenIssuer);
+        useCase = new ForgotPasswordUseCase(
+                userRepository, verificationTokenPort, verificationTokenIssuer, asyncTaskRunner);
+        // Default: run the submitted task synchronously, on the calling thread, so every
+        // pre-existing branch-3 test below (which asserts on issuer/port interactions
+        // immediately after execute() returns) keeps working unmodified. The dedicated
+        // tests further down override this default to prove the submission itself is
+        // genuinely asynchronous (task captured, not run inline) — see
+        // execute_verifiedEmail_submitsWorkAsynchronously_doesNotRunInline. lenient()
+        // because branches 1/2 (unknown/unverified email) never reach asyncTaskRunner at
+        // all — this stub is legitimately unused on those paths, not a test smell.
+        lenient().doAnswer(invocation -> {
+            Runnable task = invocation.getArgument(0);
+            task.run();
+            return null;
+        }).when(asyncTaskRunner).execute(any(Runnable.class));
     }
 
     private User verifiedUser() {
@@ -92,6 +111,7 @@ class ForgotPasswordUseCaseTest {
 
         verifyNoInteractions(verificationTokenPort);
         verifyNoInteractions(verificationTokenIssuer);
+        verifyNoInteractions(asyncTaskRunner);
     }
 
     // -----------------------------------------------------------------------
@@ -114,6 +134,7 @@ class ForgotPasswordUseCaseTest {
 
         verifyNoInteractions(verificationTokenPort);
         verifyNoInteractions(verificationTokenIssuer);
+        verifyNoInteractions(asyncTaskRunner);
     }
 
     // -----------------------------------------------------------------------
@@ -177,5 +198,61 @@ class ForgotPasswordUseCaseTest {
         useCase.execute(new ForgotPasswordInput(EMAIL));
 
         verify(verificationTokenIssuer, never()).issueAndSendEmailVerification(any());
+    }
+
+    // -----------------------------------------------------------------------
+    // Tema C post-review MAJOR 2 — async dispatch closes the timing oracle
+    // -----------------------------------------------------------------------
+
+    /**
+     * Proves the submission is genuinely asynchronous — execute() hands a task to {@link
+     * AsyncTaskRunnerPort#execute} and returns without the issuer/port ever having been
+     * called, UNLESS whatever is on the other end of that port chooses to run the task
+     * (which, in production, happens on a different thread, off the calling one). This
+     * test overrides the class-level default stub (which runs tasks synchronously purely
+     * for the convenience of every other branch-3 test) to prove the real contract: if
+     * nothing runs the captured task, the issuer is never touched by {@code execute}
+     * itself — the only call {@code execute} makes synchronously is the submission itself.
+     */
+    @Test
+    void execute_verifiedEmail_submitsWorkAsynchronously_doesNotRunInline() {
+        reset(asyncTaskRunner); // drop the class-level synchronous-by-default stub
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(verifiedUser()));
+
+        useCase.execute(new ForgotPasswordInput(EMAIL));
+
+        ArgumentCaptor<Runnable> taskCaptor = ArgumentCaptor.forClass(Runnable.class);
+        verify(asyncTaskRunner, times(1)).execute(taskCaptor.capture());
+        verifyNoInteractions(verificationTokenIssuer);
+        verifyNoInteractions(verificationTokenPort);
+
+        // Running the captured task now (simulating the pool thread executing it later)
+        // is what actually triggers the issuer/port work — proving the task itself still
+        // does the right thing, just not on execute()'s own thread.
+        taskCaptor.getValue().run();
+        verify(verificationTokenIssuer, times(1)).issueAndSendPasswordReset(any(User.class));
+    }
+
+    /**
+     * The submitted task wraps issuer/port work in its own try/catch (see {@link
+     * ForgotPasswordUseCase#execute} javadoc) since nothing is listening for a thrown
+     * exception by the time the task runs on a pool thread. Proves a failure inside the
+     * task does not propagate out of {@code Runnable#run()} — it would otherwise be
+     * swallowed silently by the default thread-pool uncaught-exception handling with no
+     * application-level log line at all.
+     */
+    @Test
+    void execute_verifiedEmail_issuerThrowsInsideAsyncTask_doesNotPropagate() {
+        reset(asyncTaskRunner);
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(verifiedUser()));
+        when(verificationTokenIssuer.issueAndSendPasswordReset(any(User.class)))
+                .thenThrow(new RuntimeException("Resend is down"));
+
+        useCase.execute(new ForgotPasswordInput(EMAIL));
+
+        ArgumentCaptor<Runnable> taskCaptor = ArgumentCaptor.forClass(Runnable.class);
+        verify(asyncTaskRunner).execute(taskCaptor.capture());
+
+        assertThatCode(() -> taskCaptor.getValue().run()).doesNotThrowAnyException();
     }
 }

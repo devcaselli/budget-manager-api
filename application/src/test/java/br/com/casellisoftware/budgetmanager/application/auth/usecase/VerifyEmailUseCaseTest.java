@@ -91,7 +91,9 @@ class VerifyEmailUseCaseTest {
         when(verificationTokenPort.findByTokenHash(sha256Hex(PLAINTEXT_TOKEN)))
                 .thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(unverifiedUser()));
-        when(verificationTokenPort.tryConsume(sha256Hex(PLAINTEXT_TOKEN), Instant.now(FIXED_CLOCK)))
+        when(verificationTokenPort.tryConsume(
+                sha256Hex(PLAINTEXT_TOKEN), TokenPurpose.EMAIL_VERIFICATION,
+                Instant.now(FIXED_CLOCK), Instant.now(FIXED_CLOCK)))
                 .thenReturn(true);
 
         useCase.execute(new VerifyEmailInput(PLAINTEXT_TOKEN));
@@ -101,7 +103,9 @@ class VerifyEmailUseCaseTest {
         assertThat(userCaptor.getValue().isEmailVerified()).isTrue();
         assertThat(userCaptor.getValue().getId()).isEqualTo(USER_ID);
 
-        verify(verificationTokenPort).tryConsume(sha256Hex(PLAINTEXT_TOKEN), Instant.now(FIXED_CLOCK));
+        verify(verificationTokenPort).tryConsume(
+                sha256Hex(PLAINTEXT_TOKEN), TokenPurpose.EMAIL_VERIFICATION,
+                Instant.now(FIXED_CLOCK), Instant.now(FIXED_CLOCK));
     }
 
     @Test
@@ -109,7 +113,7 @@ class VerifyEmailUseCaseTest {
         when(verificationTokenPort.findByTokenHash(sha256Hex(PLAINTEXT_TOKEN)))
                 .thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(unverifiedUser()));
-        when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
+        when(verificationTokenPort.tryConsume(any(), any(), any(), any())).thenReturn(true);
 
         useCase.execute(new VerifyEmailInput(PLAINTEXT_TOKEN));
 
@@ -121,11 +125,13 @@ class VerifyEmailUseCaseTest {
     void execute_validToken_usesInjectedClockNotSystemClock_forConsumedAtStamp() {
         when(verificationTokenPort.findByTokenHash(any())).thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(unverifiedUser()));
-        when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
+        when(verificationTokenPort.tryConsume(any(), any(), any(), any())).thenReturn(true);
 
         useCase.execute(new VerifyEmailInput(PLAINTEXT_TOKEN));
 
-        verify(verificationTokenPort).tryConsume(eq(sha256Hex(PLAINTEXT_TOKEN)), eq(Instant.parse("2026-08-12T10:00:00Z")));
+        verify(verificationTokenPort).tryConsume(
+                eq(sha256Hex(PLAINTEXT_TOKEN)), eq(TokenPurpose.EMAIL_VERIFICATION),
+                eq(Instant.parse("2026-08-12T10:00:00Z")), eq(Instant.parse("2026-08-12T10:00:00Z")));
     }
 
     // -----------------------------------------------------------------------
@@ -144,7 +150,9 @@ class VerifyEmailUseCaseTest {
         when(verificationTokenPort.findByTokenHash(sha256Hex(PLAINTEXT_TOKEN)))
                 .thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(unverifiedUser()));
-        when(verificationTokenPort.tryConsume(sha256Hex(PLAINTEXT_TOKEN), Instant.now(FIXED_CLOCK)))
+        when(verificationTokenPort.tryConsume(
+                sha256Hex(PLAINTEXT_TOKEN), TokenPurpose.EMAIL_VERIFICATION,
+                Instant.now(FIXED_CLOCK), Instant.now(FIXED_CLOCK)))
                 .thenReturn(false);
 
         assertThatThrownBy(() -> useCase.execute(new VerifyEmailInput(PLAINTEXT_TOKEN)))
@@ -165,7 +173,7 @@ class VerifyEmailUseCaseTest {
                 .isInstanceOf(InvalidOrExpiredTokenException.class);
 
         verify(userRepository, never()).save(any());
-        verify(verificationTokenPort, never()).tryConsume(any(), any());
+        verify(verificationTokenPort, never()).tryConsume(any(), any(), any(), any());
     }
 
     // -----------------------------------------------------------------------
@@ -183,7 +191,7 @@ class VerifyEmailUseCaseTest {
                 .isInstanceOf(InvalidOrExpiredTokenException.class);
 
         verify(userRepository, never()).save(any());
-        verify(verificationTokenPort, never()).tryConsume(any(), any());
+        verify(verificationTokenPort, never()).tryConsume(any(), any(), any(), any());
     }
 
     // -----------------------------------------------------------------------
@@ -202,7 +210,7 @@ class VerifyEmailUseCaseTest {
                 .isInstanceOf(InvalidOrExpiredTokenException.class);
 
         verify(userRepository, never()).save(any());
-        verify(verificationTokenPort, never()).tryConsume(any(), any());
+        verify(verificationTokenPort, never()).tryConsume(any(), any(), any(), any());
     }
 
     // -----------------------------------------------------------------------
@@ -220,7 +228,7 @@ class VerifyEmailUseCaseTest {
                 .isInstanceOf(InvalidOrExpiredTokenException.class);
 
         verify(userRepository, never()).save(any());
-        verify(verificationTokenPort, never()).tryConsume(any(), any());
+        verify(verificationTokenPort, never()).tryConsume(any(), any(), any(), any());
     }
 
     @Test
@@ -234,7 +242,7 @@ class VerifyEmailUseCaseTest {
                 .isInstanceOf(InvalidOrExpiredTokenException.class);
 
         verify(userRepository, never()).save(any());
-        verify(verificationTokenPort, never()).tryConsume(any(), any());
+        verify(verificationTokenPort, never()).tryConsume(any(), any(), any(), any());
     }
 
     // -----------------------------------------------------------------------
@@ -250,6 +258,6 @@ class VerifyEmailUseCaseTest {
                 .isInstanceOf(InvalidOrExpiredTokenException.class);
 
         verify(userRepository, never()).save(any());
-        verify(verificationTokenPort, never()).tryConsume(any(), any());
+        verify(verificationTokenPort, never()).tryConsume(any(), any(), any(), any());
     }
 }

@@ -24,6 +24,7 @@ import br.com.casellisoftware.budgetmanager.application.email.BestEffortEmailSen
 import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailContentRendererPort;
 import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailPort;
 import br.com.casellisoftware.budgetmanager.application.email.boundary.SendEmailCommand;
+import br.com.casellisoftware.budgetmanager.application.shared.boundary.AsyncTaskRunnerPort;
 import br.com.casellisoftware.budgetmanager.configs.security.BCryptPasswordEncoderAdapter;
 import br.com.casellisoftware.budgetmanager.domain.user.User;
 import br.com.casellisoftware.budgetmanager.domain.user.exception.InvalidCredentialsException;
@@ -252,6 +253,25 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
         }
     }
 
+    /**
+     * Runs the submitted task synchronously, on the calling thread, instead of on a real
+     * thread pool. Added for Sword &amp; Shield Tema C post-review MAJOR 2: {@link
+     * ForgotPasswordUseCase} now submits its token-issuance work to {@link
+     * br.com.casellisoftware.budgetmanager.application.shared.boundary.AsyncTaskRunnerPort}
+     * rather than running it inline. This test asserts on side effects (the recorded sent
+     * email, the persisted token) immediately after {@code execute()} returns, which would
+     * otherwise race a real background thread — running the task synchronously here keeps
+     * the test deterministic while still exercising the real production code path (the
+     * production adapter differs only in which thread runs the {@code Runnable}, not in
+     * what it does).
+     */
+    private static final class SynchronousAsyncTaskRunner implements AsyncTaskRunnerPort {
+        @Override
+        public void execute(Runnable task) {
+            task.run();
+        }
+    }
+
     private static final class PlainVerificationUrlRenderer implements EmailContentRendererPort {
         @Override
         public String renderVerificationEmail(String displayName, String verificationUrl) {
@@ -404,8 +424,8 @@ class LegacyUserBackfillIntegrationTest extends AbstractMongoIntegrationTest {
         assertThat(refreshTokenRepository.findByToken(preResetLogin.refreshToken())).isPresent();
 
         // (2) Forgot-password -> a genuine PASSWORD_RESET token persisted in real Mongo.
-        ForgotPasswordUseCase forgotPasswordUseCase =
-                new ForgotPasswordUseCase(userRepository, verificationTokenRepository, issuer);
+        ForgotPasswordUseCase forgotPasswordUseCase = new ForgotPasswordUseCase(
+                userRepository, verificationTokenRepository, issuer, new SynchronousAsyncTaskRunner());
         forgotPasswordUseCase.execute(new ForgotPasswordInput(email));
 
         assertThat(emailPort.sent).hasSize(1);

@@ -42,6 +42,15 @@ import java.time.Instant;
  * Tema B review finding C1 showed that assumption didn't hold (the rate limiter itself
  * had a bypass), so this is now closed for real rather than re-documented as accepted
  * risk.</p>
+ *
+ * <h2>Purpose/expiry now part of the atomic gate (Tema C post-review MAJOR 1)</h2>
+ * <p>{@link VerificationTokenPort#tryConsume} now takes {@code purpose} and {@code now}
+ * directly, folding both checks into the same CAS filter that already guarded
+ * {@code consumedAt}. The read-only checks below (lines checking {@code token.purpose()}
+ * and {@code token.expiresAt()}) are kept as a pure UX short-circuit — a faster, more
+ * specific rejection before attempting the write — but are no longer the security
+ * boundary; {@code tryConsume} itself now rejects a wrong-purpose or expired token even
+ * if this pre-check were skipped entirely.</p>
  */
 public class VerifyEmailUseCase implements VerifyEmailBoundary {
 
@@ -80,8 +89,11 @@ public class VerifyEmailUseCase implements VerifyEmailBoundary {
 
         // Atomic gate first: only the caller that genuinely wins the compare-and-swap
         // may proceed to flip emailVerified. A racing loser (consumedAt already set by
-        // the winner between our read above and this call) is rejected uniformly.
-        boolean wonRace = verificationTokenPort.tryConsume(tokenHash, now);
+        // the winner between our read above and this call) is rejected uniformly. purpose
+        // and now are now part of the CAS filter itself (Tema C post-review MAJOR 1) —
+        // this call is the real gate, not just a consumedAt flip.
+        boolean wonRace = verificationTokenPort.tryConsume(
+                tokenHash, TokenPurpose.EMAIL_VERIFICATION, now, now);
         if (!wonRace) {
             throw new InvalidOrExpiredTokenException();
         }

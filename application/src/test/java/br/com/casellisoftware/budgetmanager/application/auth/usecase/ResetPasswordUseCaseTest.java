@@ -119,7 +119,7 @@ class ResetPasswordUseCaseTest {
         when(verificationTokenPort.findByTokenHash(sha256Hex(PLAINTEXT_TOKEN)))
                 .thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
-        when(verificationTokenPort.tryConsume(sha256Hex(PLAINTEXT_TOKEN), Instant.now(FIXED_CLOCK)))
+        when(verificationTokenPort.tryConsume(sha256Hex(PLAINTEXT_TOKEN), TokenPurpose.PASSWORD_RESET, Instant.now(FIXED_CLOCK), Instant.now(FIXED_CLOCK)))
                 .thenReturn(true);
         when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
         when(emailContentRenderer.renderPasswordChangedConfirmation(any())).thenReturn(CONFIRMATION_HTML_BODY);
@@ -137,20 +137,20 @@ class ResetPasswordUseCaseTest {
         when(verificationTokenPort.findByTokenHash(sha256Hex(PLAINTEXT_TOKEN)))
                 .thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
-        when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
+        when(verificationTokenPort.tryConsume(any(), any(), any(), any())).thenReturn(true);
         when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
         when(emailContentRenderer.renderPasswordChangedConfirmation(any())).thenReturn(CONFIRMATION_HTML_BODY);
 
         useCase.execute(input());
 
-        verify(verificationTokenPort).tryConsume(eq(sha256Hex(PLAINTEXT_TOKEN)), eq(Instant.now(FIXED_CLOCK)));
+        verify(verificationTokenPort).tryConsume(eq(sha256Hex(PLAINTEXT_TOKEN)), eq(TokenPurpose.PASSWORD_RESET), eq(Instant.now(FIXED_CLOCK)), eq(Instant.now(FIXED_CLOCK)));
     }
 
     @Test
     void execute_validToken_revokesAllRefreshTokensForTheUser() {
         when(verificationTokenPort.findByTokenHash(any())).thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
-        when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
+        when(verificationTokenPort.tryConsume(any(), any(), any(), any())).thenReturn(true);
         when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
         when(emailContentRenderer.renderPasswordChangedConfirmation(any())).thenReturn(CONFIRMATION_HTML_BODY);
 
@@ -164,7 +164,7 @@ class ResetPasswordUseCaseTest {
         when(verificationTokenPort.findByTokenHash(sha256Hex(PLAINTEXT_TOKEN)))
                 .thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
-        when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
+        when(verificationTokenPort.tryConsume(any(), any(), any(), any())).thenReturn(true);
         when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
         when(emailContentRenderer.renderPasswordChangedConfirmation(any())).thenReturn(CONFIRMATION_HTML_BODY);
 
@@ -185,14 +185,14 @@ class ResetPasswordUseCaseTest {
     void execute_validToken_ordersConsumeThenPasswordSaveThenSessionRevocationThenConfirmationEmail() {
         when(verificationTokenPort.findByTokenHash(any())).thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
-        when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
+        when(verificationTokenPort.tryConsume(any(), any(), any(), any())).thenReturn(true);
         when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
         when(emailContentRenderer.renderPasswordChangedConfirmation(any())).thenReturn(CONFIRMATION_HTML_BODY);
 
         useCase.execute(input());
 
         InOrder order = inOrder(verificationTokenPort, userRepository, refreshTokenPort, emailSender);
-        order.verify(verificationTokenPort).tryConsume(any(), any());
+        order.verify(verificationTokenPort).tryConsume(any(), any(), any(), any());
         order.verify(userRepository).save(any());
         order.verify(refreshTokenPort).deleteAllByUserId(USER_ID);
         order.verify(emailSender).send(any(), any());
@@ -206,7 +206,7 @@ class ResetPasswordUseCaseTest {
     void execute_validToken_sendsPasswordChangedConfirmationEmailExactlyOnceToCorrectRecipient() {
         when(verificationTokenPort.findByTokenHash(any())).thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
-        when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
+        when(verificationTokenPort.tryConsume(any(), any(), any(), any())).thenReturn(true);
         when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
         when(emailContentRenderer.renderPasswordChangedConfirmation(existingUser().getDisplayName()))
                 .thenReturn(CONFIRMATION_HTML_BODY);
@@ -223,7 +223,7 @@ class ResetPasswordUseCaseTest {
     void execute_validToken_rendersConfirmationEmailUsingRendererPort_sendsThroughBestEffortSender() {
         when(verificationTokenPort.findByTokenHash(any())).thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
-        when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
+        when(verificationTokenPort.tryConsume(any(), any(), any(), any())).thenReturn(true);
         when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
         when(emailContentRenderer.renderPasswordChangedConfirmation(any())).thenReturn(CONFIRMATION_HTML_BODY);
 
@@ -253,7 +253,7 @@ class ResetPasswordUseCaseTest {
     void execute_confirmationRendererThrows_passwordAndSessionRevocationStillCommitted_failureSwallowed() {
         when(verificationTokenPort.findByTokenHash(any())).thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
-        when(verificationTokenPort.tryConsume(any(), any())).thenReturn(true);
+        when(verificationTokenPort.tryConsume(any(), any(), any(), any())).thenReturn(true);
         when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_PASSWORD_HASH);
         when(emailContentRenderer.renderPasswordChangedConfirmation(any()))
                 .thenThrow(new RuntimeException("template rendering blew up"));
@@ -281,7 +281,7 @@ class ResetPasswordUseCaseTest {
         when(verificationTokenPort.findByTokenHash(sha256Hex(PLAINTEXT_TOKEN)))
                 .thenReturn(Optional.of(validToken()));
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(existingUser()));
-        when(verificationTokenPort.tryConsume(sha256Hex(PLAINTEXT_TOKEN), Instant.now(FIXED_CLOCK)))
+        when(verificationTokenPort.tryConsume(sha256Hex(PLAINTEXT_TOKEN), TokenPurpose.PASSWORD_RESET, Instant.now(FIXED_CLOCK), Instant.now(FIXED_CLOCK)))
                 .thenReturn(false);
 
         assertThatThrownBy(() -> useCase.execute(input()))
@@ -306,7 +306,7 @@ class ResetPasswordUseCaseTest {
                 .isInstanceOf(InvalidOrExpiredTokenException.class);
 
         verify(userRepository, never()).save(any());
-        verify(verificationTokenPort, never()).tryConsume(any(), any());
+        verify(verificationTokenPort, never()).tryConsume(any(), any(), any(), any());
         verifyNoInteractions(passwordEncoder);
         verifyNoInteractions(refreshTokenPort);
         verifyNoInteractions(emailSender);
@@ -328,7 +328,7 @@ class ResetPasswordUseCaseTest {
                 .isInstanceOf(InvalidOrExpiredTokenException.class);
 
         verify(userRepository, never()).save(any());
-        verify(verificationTokenPort, never()).tryConsume(any(), any());
+        verify(verificationTokenPort, never()).tryConsume(any(), any(), any(), any());
         verifyNoInteractions(passwordEncoder);
         verifyNoInteractions(refreshTokenPort);
         verifyNoInteractions(emailSender);
@@ -351,7 +351,7 @@ class ResetPasswordUseCaseTest {
                 .isInstanceOf(InvalidOrExpiredTokenException.class);
 
         verify(userRepository, never()).save(any());
-        verify(verificationTokenPort, never()).tryConsume(any(), any());
+        verify(verificationTokenPort, never()).tryConsume(any(), any(), any(), any());
         verifyNoInteractions(passwordEncoder);
         verifyNoInteractions(refreshTokenPort);
         verifyNoInteractions(emailSender);
@@ -373,7 +373,7 @@ class ResetPasswordUseCaseTest {
                 .isInstanceOf(InvalidOrExpiredTokenException.class);
 
         verify(userRepository, never()).save(any());
-        verify(verificationTokenPort, never()).tryConsume(any(), any());
+        verify(verificationTokenPort, never()).tryConsume(any(), any(), any(), any());
         verifyNoInteractions(passwordEncoder);
         verifyNoInteractions(refreshTokenPort);
         verifyNoInteractions(emailSender);
@@ -391,7 +391,7 @@ class ResetPasswordUseCaseTest {
                 .isInstanceOf(InvalidOrExpiredTokenException.class);
 
         verify(userRepository, never()).save(any());
-        verify(verificationTokenPort, never()).tryConsume(any(), any());
+        verify(verificationTokenPort, never()).tryConsume(any(), any(), any(), any());
         verifyNoInteractions(passwordEncoder);
         verifyNoInteractions(refreshTokenPort);
         verifyNoInteractions(emailSender);
@@ -411,7 +411,7 @@ class ResetPasswordUseCaseTest {
                 .isInstanceOf(InvalidOrExpiredTokenException.class);
 
         verify(userRepository, never()).save(any());
-        verify(verificationTokenPort, never()).tryConsume(any(), any());
+        verify(verificationTokenPort, never()).tryConsume(any(), any(), any(), any());
         verifyNoInteractions(passwordEncoder);
         verifyNoInteractions(refreshTokenPort);
         verifyNoInteractions(emailSender);

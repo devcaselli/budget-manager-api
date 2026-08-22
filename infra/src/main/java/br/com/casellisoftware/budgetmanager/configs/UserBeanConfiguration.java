@@ -21,6 +21,8 @@ import br.com.casellisoftware.budgetmanager.application.auth.usecase.ResetPasswo
 import br.com.casellisoftware.budgetmanager.application.auth.usecase.VerifyEmailUseCase;
 import br.com.casellisoftware.budgetmanager.application.email.BestEffortEmailSender;
 import br.com.casellisoftware.budgetmanager.application.email.boundary.EmailContentRendererPort;
+import br.com.casellisoftware.budgetmanager.application.shared.boundary.AsyncTaskRunnerPort;
+import br.com.casellisoftware.budgetmanager.concurrency.ThreadPoolAsyncTaskRunner;
 import br.com.casellisoftware.budgetmanager.domain.user.UserRepository;
 import br.com.casellisoftware.budgetmanager.persistence.user.UserMongoRepository;
 import br.com.casellisoftware.budgetmanager.persistence.user.UserRepositoryImpl;
@@ -28,6 +30,8 @@ import br.com.casellisoftware.budgetmanager.persistence.user.mappers.UserPersist
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.time.Clock;
 
@@ -68,16 +72,47 @@ public class UserBeanConfiguration {
     }
 
     /**
+     * Sword &amp; Shield Tema C post-review, MAJOR 2 — backs {@link
+     * #forgotPasswordBoundary}'s async dispatch of the Resend call so the response no
+     * longer waits on it. A dedicated, small, named pool rather than the JVM
+     * {@code ForkJoinPool.commonPool()} or an unbounded {@code Executors.newCachedThreadPool()}:
+     * this task is a single outbound HTTP call with no CPU-bound work and no risk of
+     * unbounded growth from this one caller, so a small fixed-ish pool is sufficient and
+     * keeps this workload isolated from any other async work the app might add later.
+     */
+    @Bean
+    public TaskExecutor forgotPasswordAsyncExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(8);
+        executor.setQueueCapacity(100);
+        executor.setThreadNamePrefix("forgot-password-async-");
+        executor.initialize();
+        return executor;
+    }
+
+    @Bean
+    public AsyncTaskRunnerPort asyncTaskRunnerPort(TaskExecutor forgotPasswordAsyncExecutor) {
+        return new ThreadPoolAsyncTaskRunner(forgotPasswordAsyncExecutor);
+    }
+
+    /**
      * Sword &amp; Shield C1 — reuses the same {@link VerificationTokenIssuer} bean as
      * email verification (Tema B4/B6); the class was generalized in C1 specifically so a
      * second use case could share it without a near-duplicate class or a second bean.
+     *
+     * <p>Tema C post-review MAJOR 2 — now also takes {@link AsyncTaskRunnerPort} so token
+     * issuance/send runs off the calling thread; see {@link ForgotPasswordUseCase}'s class
+     * javadoc for the timing-oracle rationale.</p>
      */
     @Bean
     public ForgotPasswordBoundary forgotPasswordBoundary(
             UserRepository userRepository,
             VerificationTokenPort verificationTokenPort,
-            VerificationTokenIssuer verificationTokenIssuer) {
-        return new ForgotPasswordUseCase(userRepository, verificationTokenPort, verificationTokenIssuer);
+            VerificationTokenIssuer verificationTokenIssuer,
+            AsyncTaskRunnerPort asyncTaskRunnerPort) {
+        return new ForgotPasswordUseCase(
+                userRepository, verificationTokenPort, verificationTokenIssuer, asyncTaskRunnerPort);
     }
 
     @Bean

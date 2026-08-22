@@ -4,9 +4,12 @@ import br.com.casellisoftware.budgetmanager.application.auth.VerificationTokenIs
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ForgotPasswordBoundary;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.ForgotPasswordInput;
 import br.com.casellisoftware.budgetmanager.application.auth.boundary.VerificationTokenPort;
+import br.com.casellisoftware.budgetmanager.application.shared.boundary.AsyncTaskRunnerPort;
 import br.com.casellisoftware.budgetmanager.domain.user.User;
 import br.com.casellisoftware.budgetmanager.domain.user.UserRepository;
 import br.com.casellisoftware.budgetmanager.domain.verification.TokenPurpose;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Optional;
 
@@ -40,31 +43,51 @@ import java.util.Optional;
  * <p>This mirrors the precedent set by {@link ResendVerificationUseCase} (Sword &amp;
  * Shield B6): a caller must not be able to distinguish "no such account" from "account not
  * yet verified" from "a real reset email was sent" — any such distinction would let an
- * attacker enumerate registered or verified email addresses. Timing reasoning is identical
- * to {@code ResendVerificationUseCase}'s (single indexed lookup plus, on the real branch,
- * microseconds of extra token-issuance work — not a practically exploitable oracle next to
- * BCrypt's ~200 ms bar already established by {@code RegisterUserUseCase}).</p>
+ * attacker enumerate registered or verified email addresses.</p>
  *
- * <h2>Ordering — issue before delete</h2>
+ * <h2>Timing — async dispatch closes the oracle (Tema C post-review, MAJOR 2)</h2>
+ * <p>Branch 3 (verified user) used to call {@link
+ * VerificationTokenIssuer#issueAndSendPasswordReset} synchronously — a real, blocking HTTP
+ * call to Resend — before returning, while branches 1 and 2 return immediately after a
+ * single indexed {@code findByEmail}. That is a genuinely different, and measurable, timing
+ * profile between branches: unlike {@code RegisterUserUseCase}, where BCrypt's ~200 ms cost
+ * runs on every path and flattens the timing signal, here only the real branch paid the
+ * network cost, making it a real (if narrow) account-existence-plus-verification-status
+ * oracle. This is now fixed, not merely documented as accepted risk: token issuance and the
+ * subsequent invalidation of prior tokens are submitted to {@link AsyncTaskRunnerPort} and
+ * {@code execute} returns immediately after submission, before the Resend call — or
+ * anything else in that submitted task — actually runs. This collapses the dominant timing
+ * term across all three branches (all now return after O(1) indexed work) and is desirable
+ * independent of the security angle: a slow or unstable Resend call no longer adds latency
+ * to a response the caller receives regardless of what Resend does.</p>
+ *
+ * <h2>Ordering — issue before delete, now inside the async task</h2>
  * <p>Same lesson as Tema B review finding M2 (originally found in {@code
  * ResendVerificationUseCase}, applied here from the start rather than repeating the
  * mistake): issue the new token first, then invalidate prior unconsumed {@code
  * PASSWORD_RESET} tokens via {@link VerificationTokenPort#deleteByUserIdAndPurposeExcept}.
  * A crash between the two steps leaves at worst two valid tokens (never zero), and both
- * remain single-use regardless via {@code tryConsume}'s CAS gate (Tema C3).</p>
+ * remain single-use regardless via {@code tryConsume}'s CAS gate (Tema C3). Both steps now
+ * run inside the same submitted task, off the calling thread, preserving this exact
+ * ordering — only the fact that {@code execute} no longer waits for them changed.</p>
  */
 public class ForgotPasswordUseCase implements ForgotPasswordBoundary {
+
+    private static final Logger log = LoggerFactory.getLogger(ForgotPasswordUseCase.class);
 
     private final UserRepository userRepository;
     private final VerificationTokenPort verificationTokenPort;
     private final VerificationTokenIssuer verificationTokenIssuer;
+    private final AsyncTaskRunnerPort asyncTaskRunner;
 
     public ForgotPasswordUseCase(UserRepository userRepository,
                                   VerificationTokenPort verificationTokenPort,
-                                  VerificationTokenIssuer verificationTokenIssuer) {
+                                  VerificationTokenIssuer verificationTokenIssuer,
+                                  AsyncTaskRunnerPort asyncTaskRunner) {
         this.userRepository = userRepository;
         this.verificationTokenPort = verificationTokenPort;
         this.verificationTokenIssuer = verificationTokenIssuer;
+        this.asyncTaskRunner = asyncTaskRunner;
     }
 
     @Override
@@ -79,8 +102,21 @@ public class ForgotPasswordUseCase implements ForgotPasswordBoundary {
             return;
         }
 
-        String newTokenHash = verificationTokenIssuer.issueAndSendPasswordReset(user);
-        verificationTokenPort.deleteByUserIdAndPurposeExcept(
-                user.getId(), TokenPurpose.PASSWORD_RESET, newTokenHash);
+        // Tema C post-review MAJOR 2: submitted, not awaited — execute() returns as soon
+        // as this task is handed off, before the Resend call inside issueAndSendPasswordReset
+        // runs, so this branch's response time no longer depends on that call's latency.
+        // Failures inside the task are caught and logged here rather than propagated,
+        // since nothing is listening by the time they could occur — the caller already
+        // has its response.
+        asyncTaskRunner.execute(() -> {
+            try {
+                String newTokenHash = verificationTokenIssuer.issueAndSendPasswordReset(user);
+                verificationTokenPort.deleteByUserIdAndPurposeExcept(
+                        user.getId(), TokenPurpose.PASSWORD_RESET, newTokenHash);
+            } catch (RuntimeException e) {
+                log.error("Failed to issue/send password reset token for user {}: {}",
+                        user.getId(), e.getMessage(), e);
+            }
+        });
     }
 }

@@ -40,11 +40,15 @@ import java.time.Instant;
  * <h2>Order of operations — why this order, specifically</h2>
  * <ol>
  *   <li><b>Atomically consume the token first</b> via {@link VerificationTokenPort#tryConsume}
- *       (the same Mongo CAS gate {@code VerifyEmailUseCase} uses, from Tema B review M1).
- *       If this fails — unknown/expired/consumed/wrong-purpose, or a racing loser —
- *       reject immediately and do nothing else: no password change attempted, no
- *       sessions touched. This is the single security-relevant gate the rest of the
- *       method is conditioned on.</li>
+ *       (the same Mongo CAS gate {@code VerifyEmailUseCase} uses, from Tema B review M1;
+ *       extended in the Tema C post-review MAJOR 1 fix to take {@code purpose} and
+ *       {@code now} directly, so the CAS filter itself — not a separate prior read — is
+ *       what rejects wrong-purpose or expired tokens). If this fails —
+ *       unknown/expired/consumed/wrong-purpose, or a racing loser — reject immediately
+ *       and do nothing else: no password change attempted, no sessions touched. This is
+ *       the single security-relevant gate the rest of the method is conditioned on; the
+ *       read-only pre-check below (via {@code findByTokenHash}) is kept only as a UX
+ *       short-circuit for a more specific rejection message, not as the real boundary.</li>
  *   <li><b>Only if the CAS won</b>: look up the user via the consumed token's
  *       {@code userId}, re-hash {@code newPassword} via {@link PasswordEncoderPort}, and
  *       save the user with the new hash.</li>
@@ -170,8 +174,11 @@ public class ResetPasswordUseCase implements ResetPasswordBoundary {
         // may proceed to change the password and revoke sessions. A racing loser
         // (consumedAt already set by the winner between our read above and this call)
         // is rejected uniformly, with no side effects — same discipline as
-        // VerifyEmailUseCase (Tema B review M1).
-        boolean wonRace = verificationTokenPort.tryConsume(tokenHash, now);
+        // VerifyEmailUseCase (Tema B review M1). purpose and now are now part of the CAS
+        // filter itself (Tema C post-review MAJOR 1) — this call is the real gate against
+        // wrong-purpose/expired tokens, not just a consumedAt flip.
+        boolean wonRace = verificationTokenPort.tryConsume(
+                tokenHash, TokenPurpose.PASSWORD_RESET, now, now);
         if (!wonRace) {
             throw new InvalidOrExpiredTokenException();
         }
@@ -199,8 +206,11 @@ public class ResetPasswordUseCase implements ResetPasswordBoundary {
             emailSender.send(PASSWORD_CHANGED_EMAIL_TYPE,
                     new SendEmailCommand(user.getEmail(), PASSWORD_CHANGED_SUBJECT, htmlBody));
         } catch (RuntimeException e) {
-            log.error("Failed to render/send {} email to {}: {}",
-                    PASSWORD_CHANGED_EMAIL_TYPE, user.getEmail(), e.getMessage(), e);
+            // Tema C post-review MINOR: log the userId, not the email — this codebase's
+            // minimal-PII log policy (established for audit logging in Tema E) applies to
+            // ERROR-level logs too, not just audit trails specifically.
+            log.error("Failed to render/send {} email to user {}: {}",
+                    PASSWORD_CHANGED_EMAIL_TYPE, user.getId(), e.getMessage(), e);
         }
     }
 }

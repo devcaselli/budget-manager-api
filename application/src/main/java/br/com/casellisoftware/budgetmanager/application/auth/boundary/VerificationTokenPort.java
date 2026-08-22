@@ -40,9 +40,11 @@ public interface VerificationTokenPort {
 
     /**
      * Marks the token identified by {@code tokenHash} as consumed, stamping
-     * {@code consumedAt}, but ONLY if it is not already consumed — an atomic
-     * (Mongo {@code findAndModify}-style) compare-and-swap on {@code consumedAt == null},
-     * not a read-then-write.
+     * {@code consumedAt}, but ONLY if it is not already consumed, matches the given
+     * {@code purpose}, AND has not yet expired as of {@code now} — an atomic (Mongo
+     * {@code findAndModify}-style) compare-and-swap on
+     * {@code {tokenHash, consumedAt == null, purpose, expiresAt > now}}, not a
+     * read-then-write.
      *
      * <p>Added for Sword &amp; Shield Tema B review finding M1: {@link #markConsumed}
      * below is a plain fetch-then-resave with no CAS, so two concurrent callers can both
@@ -53,15 +55,33 @@ public interface VerificationTokenPort {
      * as the authoritative gate, not {@link #findByTokenHash} + a manual
      * {@code consumedAt != null} check followed by {@link #markConsumed}.</p>
      *
+     * <p>Extended for Sword &amp; Shield Tema C post-review (2 MAJOR fix round, finding
+     * MAJOR 1): {@code purpose} and {@code expiresAt} used to be validated only by a
+     * separate, non-atomic read performed by the caller BEFORE calling this method (see
+     * {@code ResetPasswordUseCase}/{@code VerifyEmailUseCase}'s original javadoc). That
+     * left a real, if narrow, race window — a token could cross {@code expiresAt} between
+     * the caller's read and this call, and nothing in this method's signature stopped a
+     * wrong-purpose token from being consumed; it only worked because every existing
+     * caller remembered to pre-check. Folding both checks into the CAS filter itself makes
+     * this method the sole, genuinely-by-construction security gate its javadoc already
+     * claimed to be — a future caller (e.g. Tema E's {@code ACCOUNT_DELETION} flow) cannot
+     * silently reintroduce the race by forgetting a pre-check, because there is no longer
+     * a pre-check to forget. Callers should still perform the equivalent read-only checks
+     * before calling this method purely for UX (a specific, timely rejection message) —
+     * that pre-check is no longer a security boundary, only a short-circuit.</p>
+     *
+     * @param now the instant against which {@code expiresAt} is compared — SHOULD come
+     *     from the caller's injected {@link java.time.Clock}, never a raw
+     *     {@code Instant.now()}, so tests can control it deterministically.
      * @return {@code true} if this call was the one that consumed the token (i.e. it was
-     *     found, unconsumed, and is now marked consumed by this call); {@code false} if
-     *     no such unconsumed token exists — either the hash doesn't exist at all, or it
-     *     was already consumed (by this call's loser in a race, or a genuine replay).
-     *     Callers cannot and should not distinguish those two {@code false} cases from
-     *     the return value alone — same anti-enumeration discipline as {@link
+     *     found, unconsumed, of the given {@code purpose}, not yet expired as of
+     *     {@code now}, and is now marked consumed by this call); {@code false} otherwise —
+     *     the hash doesn't exist, was already consumed, has the wrong purpose, or has
+     *     expired. Callers cannot and should not distinguish those {@code false} cases
+     *     from the return value alone — same anti-enumeration discipline as {@link
      *     br.com.casellisoftware.budgetmanager.application.auth.usecase.VerifyEmailUseCase}.
      */
-    boolean tryConsume(String tokenHash, Instant consumedAt);
+    boolean tryConsume(String tokenHash, TokenPurpose purpose, Instant now, Instant consumedAt);
 
     /**
      * Marks the token identified by {@code tokenHash} as consumed, stamping

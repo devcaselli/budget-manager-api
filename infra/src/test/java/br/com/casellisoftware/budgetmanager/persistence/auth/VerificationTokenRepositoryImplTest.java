@@ -177,7 +177,8 @@ class VerificationTokenRepositoryImplTest extends AbstractMongoIntegrationTest {
                 TOKEN_HASH, USER_ID, TokenPurpose.EMAIL_VERIFICATION, EXPIRES_AT, null));
         Instant consumedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS);
 
-        boolean won = repository.tryConsume(TOKEN_HASH, consumedAt);
+        boolean won = repository.tryConsume(
+                TOKEN_HASH, TokenPurpose.EMAIL_VERIFICATION, consumedAt, consumedAt);
 
         assertThat(won).isTrue();
         VerificationTokenData found = repository.findByTokenHash(TOKEN_HASH).orElseThrow();
@@ -193,7 +194,8 @@ class VerificationTokenRepositoryImplTest extends AbstractMongoIntegrationTest {
         repository.save(new VerificationTokenData(
                 TOKEN_HASH, USER_ID, TokenPurpose.EMAIL_VERIFICATION, EXPIRES_AT, firstConsumedAt));
 
-        boolean won = repository.tryConsume(TOKEN_HASH, Instant.now().truncatedTo(ChronoUnit.MILLIS));
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        boolean won = repository.tryConsume(TOKEN_HASH, TokenPurpose.EMAIL_VERIFICATION, now, now);
 
         assertThat(won).isFalse();
         assertThat(repository.findByTokenHash(TOKEN_HASH).orElseThrow().consumedAt())
@@ -202,9 +204,54 @@ class VerificationTokenRepositoryImplTest extends AbstractMongoIntegrationTest {
 
     @Test
     void tryConsume_unknownTokenHash_returnsFalse_noException() {
-        boolean won = repository.tryConsume("unknown-hash", Instant.now()); // must not throw
+        Instant now = Instant.now();
+        boolean won = repository.tryConsume(
+                "unknown-hash", TokenPurpose.EMAIL_VERIFICATION, now, now); // must not throw
 
         assertThat(won).isFalse();
+    }
+
+    /**
+     * Sword &amp; Shield Tema C post-review, MAJOR 1: proves the PORT itself — not just
+     * the calling use case — rejects an expired token. A token is populated directly in
+     * the repository with {@code expiresAt} already in the past, then {@code tryConsume}
+     * is called directly (bypassing any use-case-level pre-check) with a {@code now} after
+     * that expiry. Before this fix, {@code tryConsume}'s CAS filter didn't look at
+     * {@code expiresAt} at all, so this exact call would have returned {@code true} and
+     * consumed an expired token — safe only because every current caller happened to
+     * pre-check expiry first. This test proves the gate is safe by construction, not by
+     * caller discipline.
+     */
+    @Test
+    void tryConsume_expiredToken_rejectedByPortItself_regardlessOfCallerPreCheck() {
+        Instant past = Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MILLIS);
+        repository.save(new VerificationTokenData(
+                TOKEN_HASH, USER_ID, TokenPurpose.PASSWORD_RESET, past, null));
+
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        boolean won = repository.tryConsume(TOKEN_HASH, TokenPurpose.PASSWORD_RESET, now, now);
+
+        assertThat(won).isFalse();
+        assertThat(repository.findByTokenHash(TOKEN_HASH).orElseThrow().consumedAt()).isNull();
+    }
+
+    /**
+     * Sword &amp; Shield Tema C post-review, MAJOR 1: proves the PORT itself rejects a
+     * token whose {@code purpose} doesn't match the one requested, independent of any
+     * use-case-level pre-check. A token is saved as {@code EMAIL_VERIFICATION} and
+     * {@code tryConsume} is called directly requesting {@code PASSWORD_RESET} — the CAS
+     * filter must reject it and leave the token unconsumed.
+     */
+    @Test
+    void tryConsume_wrongPurpose_rejectedByPortItself_regardlessOfCallerPreCheck() {
+        repository.save(new VerificationTokenData(
+                TOKEN_HASH, USER_ID, TokenPurpose.EMAIL_VERIFICATION, EXPIRES_AT, null));
+
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        boolean won = repository.tryConsume(TOKEN_HASH, TokenPurpose.PASSWORD_RESET, now, now);
+
+        assertThat(won).isFalse();
+        assertThat(repository.findByTokenHash(TOKEN_HASH).orElseThrow().consumedAt()).isNull();
     }
 
     /**
@@ -235,7 +282,9 @@ class VerificationTokenRepositoryImplTest extends AbstractMongoIntegrationTest {
                 futures.add(pool.submit(() -> {
                     ready.countDown();
                     go.await();
-                    boolean won = repository.tryConsume(TOKEN_HASH, Instant.now().truncatedTo(ChronoUnit.MILLIS));
+                    Instant attemptNow = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+                    boolean won = repository.tryConsume(
+                            TOKEN_HASH, TokenPurpose.EMAIL_VERIFICATION, attemptNow, attemptNow);
                     if (won) {
                         winners.incrementAndGet();
                     }
