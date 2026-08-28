@@ -21,7 +21,7 @@ app:
   security:
     enabled: ${APP_SECURITY_ENABLED:true}
   cors:
-    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173,http://localhost:4200}
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173,http://localhost:4200, http://localhost:5173}
   # JWT keys: apontar para arquivos PEM no filesystem (não commitar as chaves).
   # Gerar com: openssl genrsa -out ~/bm-private.pem 2048 && openssl rsa -in ~/bm-private.pem -pubout -out ~/bm-public.pem
   # No IntelliJ: Environment Variables → APP_JWT_PRIVATE_KEY_PATH=/home/seu-user/bm-private.pem

@@ -1,8 +1,15 @@
 - [User profile](user_profile.md) — Developer values clean-arch/SOLID rigor, Big-O analysis, and code-size reduction; communicates in Portuguese
 - [Project conventions](project_conventions.md) — Plain use-case classes wired via @Bean config (no @Service), records for all DTOs, hand-written assemblers
-- [Architectural findings](payment_module_issues.md) — 2026-04-14 issues RESOLVED; 2026-07-06 review: N+1 enricher, handler OCP, refresh-token expiry/plaintext, DIP leftovers
+- [Architectural findings](payment_module_issues.md) — 2026-08-11 full audit: refresh-token plaintext/expiry, handler OCP (724L/49), N+1 enricher, DIP ×3 still open
 - [No cron for sub charges](feedback_no_cron_for_subs.md) — User rejected scheduled reconciler; sub→wallet materialization must be synchronous, mirroring SaveBulletUseCase
 - [Installments review](installments_review_findings.md) — 2026-05-12 issues all RESOLVED 2026-07-06 (tx decorators, WalletDeductionsQuery port, back-link)
 - [Sharing propagation model](sharing_propagation_model.md) — Share ownerRatio is owner-global, applied at read time across wallets (not replicated); stoppedFromMonth design for per-wallet month-forward stop
 - [ReservedBudget review](reservedbudget_review_findings.md) — 2026-06-10 issues all RESOLVED 2026-06-13 (build green, 393 tests)
 - [ReservedBudget amount-version month](reservedbudget_amount_version_month.md) — amount-edit must use caller-supplied effectiveMonth, not now() — owner-confirmed rule
+- [Revert-payment B5/B6 review](revert_payment_review_findings.md) — 2026-08-07: premise verified sound (not another B4); open C1 Location 404, M1 paymentIds, M2 null-bullet guard
+- [Obligations monthlyAmount review](obligations_monthly_amount_review.md) — R1/R2 fixed; R3 2026-08-10: M1's expense batch reopened header/panel divergence for EXPENSE + duplicate query
+- [Sword & Shield Tema A review](sword_shield_tema_a_review.md) — 2026-08-11: A8 splicing defense verified sound; open User mutable recovery codes + ResendEmailClient exception gap
+- [Sword & Shield Tema B review](sword_shield_tema_b_review.md) — 2026-08-13: all 6 findings FULLY FIXED at 19a45c6; getServletPath() empty under default `/` mapping is the reusable trap
+- [Sword & Shield Tema C review](sword_shield_tema_c_review.md) — 2026-08-14: M1/m1/m2 all VERIFIED FIXED at 46faeaf; guard the shared step, not the call site (2021 tests green)
+- [isApplicable test seam](reservedbudget_isapplicable_test_seam.md) — RB read model can't catch an endMonth off-by-one; only the wallet LIST path reaches isApplicable (gap CLOSED by B15 — see RBM closing review)
+- [RBM epic closing review](rbm_epic_closing_review.md) — 2026-08-21: live-migration trava exists only on delete; patch down-edit leaks money out of the containment (verified vs real Mongo)

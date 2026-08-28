@@ -15,11 +15,19 @@ metadata:
 - DIP cascade in wallet: fixed via `WalletDeductionsQuery` port + `RepositoryBackedWalletDeductionsQuery` batch caches.
 - SaaS gaps: ownerId multi-tenancy, `@Version` optimistic locking, `@Indexed`/`@CompoundIndex`, Spring Security (dual filter chains, JWT RSA + jti revocation + audience validator), CORS restrito, rate-limit filter — all present now.
 
-## 2026-07-06 full review — standing issues (1135 unit tests green, ITs not run)
-1. **N+1** `ExpenseOutputEnricher.installmentNumbers` (application/expense/usecase) — per-id `findById` loop; `InstallmentRepository.findAllByIds` exists but unused.
-2. **OCP** `GlobalExceptionHandler` 621 lines, ~15 copy-paste NotFound + Conflict handlers — needs common base exception + single handler.
-3. **Refresh token**: `RefreshUseCase`/`RefreshTokenRepositoryImpl` never check `expiresAt` at read (relies on lazy Mongo TTL, ≥60s lag) + token stored plaintext as `_id` (should store SHA-256 hash).
-4. **DIP leftovers**: `MaterializePluggyTransactionsUseCase` ctor does `new FetchPluggyTransactionsForItemUseCase(...)`; `SaveExpenseUseCase` convenience ctor does `new InstallmentExpenseSaver(...)`.
-5. Nullable `shareRepository` param overloads in `SubscriptionWalletBalanceCalculator`/`InstallmentWalletBalanceCalculator` (null-as-optional-dependency smell).
+## 2026-07-06 full review — statuses re-verified in 2026-08-11 full audit
+1. **N+1** `ExpenseOutputEnricher.installmentNumbers` — **STILL OPEN** (per-id `findById` loop at line 37; `findAllByIds` exists unused).
+2. **OCP** `GlobalExceptionHandler` — **STILL OPEN, grew**: now 724 lines / 49 `@ExceptionHandler`s. Needs base `DomainNotFoundException`/`DomainConflictException` + single handler each.
+3. **Refresh token** — **STILL OPEN**: `RefreshUseCase.execute` never checks `expiresAt` at read (Mongo TTL lag ≥60s) + token stored plaintext as `_id` (should be SHA-256 hash). Top security item of 2026-08-11 audit.
+4. **DIP leftovers** — **STILL OPEN**, now 3 sites: `FindPluggyTransactionsUseCase:40` and `MaterializePluggyTransactionsUseCase:61` (`new FetchPluggyTransactionsForItemUseCase`), `SaveExpenseUseCase:49` (`new InstallmentExpenseSaver`).
+5. Nullable `shareRepository` overloads — **RESOLVED** (grep finds no null-checked shareRepository in domain calculators).
 
-**How to apply:** on next review, verify items 1–5 before re-flagging; wallet deduction batching is already O(distinct owner-month keys) — don't flag it.
+## 2026-08-11 full audit — additional standing items
+- `FindWalletPayersUseCase` O(P): `PayerAmountDueCalculator.calculate` per payer, now 4 repos (~4 queries/payer). Known tech debt, pre-existing.
+- No OpenAPI/springdoc, no actuator/micrometer in any pom — observability limited to logs + `MdcAuthenticationFilter`.
+- No API versioning (`/expenses`, not `/v1/...`).
+- CSV export (`GET /expenses/mine/export`) buffers all expenses into one String — fine solo, streaming needed at scale.
+- Rate limiting (Bucket4j+Caffeine, bounded) is per-instance — needs distributed store if scaled horizontally.
+- Maturity assessed: senior→architect level; blockers to "architect": refresh-token storage, handler OCP, observability.
+
+**How to apply:** verify each before re-flagging; wallet deduction batching O(distinct owner-month keys) and FindWalletSharesUseCase batched queries are verified-good — don't flag.
